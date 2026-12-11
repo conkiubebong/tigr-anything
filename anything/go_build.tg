@@ -1,0 +1,279 @@
+"""Select Go source files for an explicit target and build-tag set."""
+
+from .go_tag_chars import GO_TAG_RANGES
+
+_GOOS: list[str] = ["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"]
+_GOARCH: list[str] = ["386", "amd64", "amd64p32", "arm", "armbe", "arm64", "arm64be", "loong64", "mips", "mipsle", "mips64", "mips64le", "mips64p32", "mips64p32le", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm"]
+_UNIX: list[str] = ["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "linux", "netbsd", "openbsd", "solaris"]
+
+
+def _tag_char(char: str) -> bool:
+    if char == "." or char == "_" or "a" <= char <= "z" or "A" <= char <= "Z" or "0" <= char <= "9":
+        return True
+    code: int = ord(char)
+    if code < 128:
+        return False
+    lo: int = 0
+    hi: int = len(GO_TAG_RANGES) // 2
+    while lo < hi:
+        center: int = (lo + hi) // 2
+        if code < GO_TAG_RANGES[center * 2]:
+            hi = center
+        elif code > GO_TAG_RANGES[center * 2 + 1]:
+            lo = center + 1
+        else:
+            return True
+    return False
+
+
+def _valid_tag(tag: str) -> bool:
+    if tag == "":
+        return False
+    for char in tag:
+        if not _tag_char(char):
+            return False
+    return True
+
+
+def _space(char: str) -> bool:
+    code: int = ord(char)
+    return 9 <= code <= 13 or code in [32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288] or 8192 <= code <= 8202
+
+
+def _trim(value: str) -> str:
+    start: int = 0
+    end: int = len(value)
+    while start < end and _space(value[start]):
+        start += 1
+    while end > start and _space(value[end - 1]):
+        end -= 1
+    return value[start:end]
+
+
+def _filename_tags(path: str) -> list[str]:
+    filename: list[str] = path.split("/")
+    name: str = filename[len(filename) - 1]
+    dot: int = name.find(".")
+    if dot >= 0:
+        name = name[:dot]
+    suffixes: list[str] = name.split("_")
+    if suffixes[len(suffixes) - 1] == "test":
+        suffixes.pop()
+    last: int = len(suffixes) - 1
+    if last >= 2 and suffixes[last - 1] in _GOOS and suffixes[last] in _GOARCH:
+        return [suffixes[last - 1], suffixes[last]]
+    if last >= 1 and (suffixes[last] in _GOOS or suffixes[last] in _GOARCH):
+        return [suffixes[last]]
+    return []
+
+
+class _GoTarget:
+    goos: str
+    goarch: str
+    tags: set[str]
+
+    def __init__(self, goos: str, goarch: str, tags: list[str]):
+        self.goos = goos
+        self.goarch = goarch
+        self.tags = set()
+        for tag in tags:
+            if not _valid_tag(tag):
+                raise ValueError("invalid Go build tag")
+            self.tags.add(tag)
+
+    def matches_tag(self, tag: str) -> bool:
+        if tag == self.goos or tag == self.goarch:
+            return True
+        if self.goos == "android" and tag == "linux":
+            return True
+        if self.goos == "ios" and tag == "darwin":
+            return True
+        if self.goos == "illumos" and tag == "solaris":
+            return True
+        if tag == "unix" and self.goos in _UNIX:
+            return True
+        key: str = "goexperiment.boringcrypto" if tag == "boringcrypto" else tag
+        return key in self.tags
+
+    def accepts_name(self, path: str) -> bool:
+        parts: list[str] = path.split("/")
+        name: str = parts[len(parts) - 1]
+        if name.startswith(".") or name.startswith("_") or not name.endswith(".go"):
+            return False
+        for tag in _filename_tags(path):
+            if not self.matches_tag(tag):
+                return False
+        return True
+
+
+def _go_target(goos: str, goarch: str, tags: list[str]) -> _GoTarget:
+    if goos not in _GOOS or goarch not in _GOARCH:
+        raise ValueError("unknown Go target OS or architecture")
+    return _GoTarget(goos, goarch, tags)
+
+
+class _Expression:
+    source: str
+    cursor: int
+    terms: int
+    target: _GoTarget
+
+    def __init__(self, source: str, target: _GoTarget):
+        self.source = source
+        self.cursor = 0
+        self.terms = 0
+        self.target = target
+
+    def _skip(self) -> None:
+        while self.cursor < len(self.source) and self.source[self.cursor] in " \t":
+            self.cursor += 1
+
+    def _take(self, token: str) -> bool:
+        self._skip()
+        if self.source[self.cursor:self.cursor + len(token)] == token:
+            self.cursor += len(token)
+            return True
+        return False
+
+    def _disjunction(self) -> bool:
+        value: bool = self._conjunction()
+        while self._take("||"):
+            other: bool = self._conjunction()
+            value = value or other
+        return value
+
+    def _conjunction(self) -> bool:
+        value: bool = self._term()
+        while self._take("&&"):
+            other: bool = self._term()
+            value = value and other
+        return value
+
+    def _term(self) -> bool:
+        self.terms += 1
+        if self.terms > 1000:
+            raise ValueError("Go build expression is too complex")
+        negated: bool = self._take("!")
+        value: bool = False
+        if self._take("("):
+            value = self._disjunction()
+            if not self._take(")"):
+                raise ValueError("missing closing parenthesis in Go build expression")
+        else:
+            start: int = self.cursor
+            while self.cursor < len(self.source) and _tag_char(self.source[self.cursor]):
+                self.cursor += 1
+            if start == self.cursor:
+                raise ValueError("expected a tag in Go build expression")
+            value = self.target.matches_tag(self.source[start:self.cursor])
+        return not value if negated else value
+
+    def evaluate(self) -> bool:
+        value: bool = self._disjunction()
+        self._skip()
+        if self.cursor != len(self.source):
+            raise ValueError("unexpected token in Go build expression")
+        return value
+
+
+def _legacy_literal(text: str, target: _GoTarget) -> bool:
+    if text == "!" or text.startswith("!!"):
+        return target.matches_tag("ignore")
+    negative: bool = text.startswith("!")
+    name: str = text[1:] if negative else text
+    enabled: bool = target.matches_tag(name if _valid_tag(name) else "ignore")
+    return not enabled if negative else enabled
+
+
+def _legacy_line(text: str, target: _GoTarget) -> bool:
+    index: int = 0
+    literals: int = 0
+    matches: bool = False
+    while index < len(text):
+        start: int = index
+        while index < len(text) and not _space(text[index]):
+            index += 1
+        and_terms: list[str] = text[start:index].split(",")
+        literals += len(and_terms)
+        if literals > 101:
+            # Go ignores legacy expressions with more than 100 operators.
+            return True
+        clause: bool = True
+        for term in and_terms:
+            if not _legacy_literal(term, target):
+                clause = False
+        matches = matches or clause
+        while index < len(text) and _space(text[index]):
+            index += 1
+    return target.matches_tag("ignore") if literals == 0 else matches
+
+
+def _directive(line: str, prefix: str) -> bool:
+    if not line.startswith(prefix):
+        return False
+    return len(line) == len(prefix) or _space(line[len(prefix)])
+
+
+def _accepts_header(source: str, target: _GoTarget) -> bool:
+    modern: str = ""
+    has_modern: bool = False
+    legacy: list[str] = []
+    legacy_end: int = 0
+    in_block: bool = False
+    leading_line_comments: bool = True
+    text: str = source[1:] if len(source) > 0 and ord(source[0]) == 65279 else source
+    for raw_line in text.split("\n"):
+        line: str = _trim(raw_line)
+        if line == "" and leading_line_comments:
+            legacy_end = len(legacy)
+            continue
+        if not in_block and line.startswith("//"):
+            if _directive(line, "//go:build"):
+                if has_modern:
+                    raise ValueError("multiple Go build expressions")
+                has_modern = True
+                modern = _trim(line[10:])
+            elif leading_line_comments:
+                comment: str = _trim(line[2:])
+                if _directive(comment, "+build"):
+                    legacy.append(_trim(comment[6:]))
+            continue
+        leading_line_comments = False
+        while line != "":
+            if in_block:
+                end: int = line.find("*/")
+                if end < 0:
+                    break
+                in_block = False
+                line = _trim(line[end + 2:])
+            elif line.startswith("/*"):
+                in_block = True
+                line = _trim(line[2:])
+            elif line.startswith("//"):
+                break
+            else:
+                if has_modern:
+                    expression: _Expression = _Expression(modern, target)
+                    return expression.evaluate()
+                return _check_legacy(legacy, legacy_end, target)
+    if has_modern:
+        expression: _Expression = _Expression(modern, target)
+        return expression.evaluate()
+    return _check_legacy(legacy, legacy_end, target)
+
+
+def _check_legacy(legacy: list[str], count: int, target: _GoTarget) -> bool:
+    for index in range(count):
+        if not _legacy_line(legacy[index], target):
+            return False
+    return True
+
+
+def matches_go_file(path: str, source: str, goos: str, goarch: str, tags: list[str]) -> bool:
+    """Match a Go filename and leading build constraints for one target.
+
+    The caller supplies extra tags, including toolchain, version and cgo tags.
+    Invalid targets or modern build expressions raise ValueError.
+    """
+    target: _GoTarget = _go_target(goos, goarch, tags)
+    return target.accepts_name(path) and _accepts_header(source, target)

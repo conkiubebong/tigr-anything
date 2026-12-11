@@ -47,7 +47,13 @@ The CLI returns 0 for a successful analysis or matching recordings, 1 for a beha
 ./tigr-anything analyze-go tests/fixtures/go_project internal/calc/calc.go internal/calc/calc_test.go
 ```
 
-Supply one module root containing `go.mod` and 1 to 256 project-relative files selected for the intended build. Include the packages you want resolved and any tests to associate with them. The report lists package imports, command entries, migration waves and starting packages. It distinguishes imports outside the module from module imports missing from the supplied inventory. It flags build constraints and blocks import cycles, `unsafe` and cgo. The analyzer only reads the listed source and the module directive. Use the original Go build to select files for specific targets and tags, resolve dependencies, and find the complete exported API. The lexical export list covers simple top-level function and type declarations.
+Supply one module root containing `go.mod` and 1 to 256 project-relative files. Add `--target GOOS GOARCH` before the filenames to select files by suffix and by modern `//go:build` or legacy `// +build` constraints. Repeat `--tag NAME` for user or toolchain tags. The selector derives OS, architecture and Unix tags from the target. Pass version, feature and cgo tags explicitly when they apply.
+
+```sh
+./tigr-anything analyze-go tests/fixtures/go_project --target linux amd64 internal/platform/offset_linux.go internal/platform/offset_windows.go internal/rules/rules.go
+```
+
+The report lists excluded files, package imports, command entries, migration waves and starting packages. It distinguishes nonlocal imports from module imports missing from the inventory and blocks import cycles, `unsafe` and cgo. With no target, it analyzes the supplied inventory as preselected. The analyzer reads source without running Go. Package loading, implicit cgo file exclusion, directory discovery and full exported API extraction remain with the original build.
 
 ### Plan a Python port with the CLI
 
@@ -99,7 +105,7 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | MCP tool | Input | Result |
 | --- | --- | --- |
 | `analyze_rust` | `root`, optional `entry` | The same dependency-first report as CLI `analyze-rust`. |
-| `analyze_go` | `root`, `files` | CLI-equivalent report plus structured module, packages, command entries, dependency waves and suggested starts. |
+| `analyze_go` | `root`, `files`, optional `target` object with `goos`, `goarch` and optional `tags` | CLI-equivalent report plus structured module, packages, command entries, waves and starts. With a target it includes `excludedFiles`. |
 | `analyze_python` | `root`, `files`, optional `sourceRoot` and `entries` | CLI-equivalent report plus structured `entryPaths`, `startHere`, `groups` and `units`, including import, risk and wave data. |
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
 | `diff_library_recordings` | `reference`, `candidate` | Match boolean and the same library-call mismatch report as CLI `diff-library`. |
@@ -119,7 +125,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Task | Public import and runtime |
 | --- | --- |
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
-| Analyze a Go module's package imports, flag blockers and rank dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `from anything import analyze_go_project`. |
+| Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |

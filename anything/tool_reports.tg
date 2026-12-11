@@ -89,6 +89,12 @@ def python_report(plan: PythonPortPlan) -> str:
 def go_report(plan: GoPortPlan) -> str:
     """Render package imports, review risks and dependency-first migration waves."""
     lines: list[str] = ["module " + plan.module]
+    if plan.goos != "":
+        lines.append("target " + plan.goos + "/" + plan.goarch)
+        if len(plan.tags) > 0:
+            lines.append("tags " + ", ".join(plan.tags))
+        for path in plan.excluded_files:
+            lines.append("excluded " + path)
     for entry in plan.entries:
         lines.append("entry " + entry)
     for group in plan.groups:

@@ -61,6 +61,36 @@ def verify_go_tools(cli, fixture, scratch, oracle, result, env):
     native = subprocess.check_output([cli, "analyze-go", str(root), *files], cwd=scratch, env=env)
     assert plan["report"] == "\n".join(native.decode().splitlines())
 
+    goos = oracle.stem.rsplit("-", 1)[1]
+    feature = root / "internal/calc/feature.go"
+    feature.write_text("//go:build feature\n\npackage calc\n\nfunc Feature() bool { return true }\n", encoding="utf-8")
+    candidates = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.go"))
+    target = {"goos": goos, "goarch": "amd64"}
+    selected_plan = result(81, "analyze_go", {"root": str(root), "files": candidates, "target": target})["structuredContent"]
+    assert selected_plan["target"] == {**target, "tags": []}
+    assert selected_plan["packages"] == plan["packages"] and selected_plan["groups"] == plan["groups"]
+    assert selected_plan["excludedFiles"] == sorted(set(candidates) - set(files))
+    native = subprocess.check_output(
+        [cli, "analyze-go", str(root), "--target", goos, "amd64", *candidates], cwd=scratch, env=env,
+    )
+    assert selected_plan["report"] == "\n".join(native.decode().splitlines())
+    tagged = result(82, "analyze_go", {
+        "root": str(root), "files": candidates, "target": {**target, "tags": ["feature"]},
+    })["structuredContent"]
+    assert tagged["target"]["tags"] == ["feature"]
+    assert "internal/calc/feature.go" not in tagged["excludedFiles"]
+    native = subprocess.check_output(
+        [cli, "analyze-go", str(root), "--target", goos, "amd64", "--tag", "feature", *candidates], cwd=scratch, env=env,
+    )
+    assert tagged["report"] == "\n".join(native.decode().splitlines())
+    for index, invalid_target in enumerate(({"goos": goos}, {"goos": goos, "goarch": "invalid"}, {**target, "tags": [3]}), 83):
+        response = result(index, "analyze_go", {"root": str(root), "files": candidates, "target": invalid_target})
+        assert response["isError"]
+    proc = subprocess.run([cli, "analyze-go", str(root), "--tag", "feature", *candidates],
+                          cwd=scratch, env=env, capture_output=True)
+    assert proc.returncode == 2
+    print("PASS Go target inventory filtering matches go list with optional tags and exclusions")
+
     # The lexical analyzer can report invalid or incomplete inventories too.
     for package, text in {
         "foreign": 'package foreign\nimport "C"\n',

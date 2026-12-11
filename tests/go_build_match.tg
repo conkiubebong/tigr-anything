@@ -1,0 +1,39 @@
+"""Compare target file selection with Go's independent MatchFile outputs."""
+
+import fs
+import sys
+from anything import matches_go_file
+
+
+def _validate(parts: list[str], source: str) -> str:
+    tags: list[str] = parts[2].split(",") if parts[2] != "" else []
+    try:
+        included: bool = matches_go_file(parts[3], source, parts[0], parts[1], tags)
+        return "1" if included else "0"
+    except ValueError:
+        return "!"
+
+
+def main(root: str) -> None:
+    source: str = fs.read_text(root + "/matches.tsv")
+    count: int = 0
+    included: int = 0
+    rejected: int = 0
+    for line in source.replace("\r\n", "\n").split("\n"):
+        if line != "":
+            parts: list[str] = line.split("\t")
+            assert len(parts) == 5
+            result: str = _validate(parts, fs.read_text(root + "/" + parts[3]))
+            if result != parts[4]:
+                print("mismatch", line, "Tigr:", result)
+                assert False
+            count += 1
+            if result == "1":
+                included += 1
+            elif result == "!":
+                rejected += 1
+    assert count == 342 and included > 0 and rejected > 0
+    print("PASS", count, "Go MatchFile outcomes", included, "included", rejected, "malformed")
+
+
+main(sys.argv[len(sys.argv) - 1])

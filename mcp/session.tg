@@ -1,7 +1,7 @@
 """JSON-RPC lifecycle and read-only MCP tool dispatch."""
 
 from tigr_json import JsonObject
-from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project
+from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project, analyze_go_target
 from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 from json_wire import framed_object, json_string, json_text
 from toolkit_version import TOOLKIT_VERSION
@@ -15,8 +15,9 @@ _TOOL_CATALOG: str = '{"tools":[' + (
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"entry":{"type":"string"}},"required":["root"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
     '{"name":"analyze_go","description":"Plan a Tigr port of a listed Go module without executing its code.",' +
-    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256}},' +
-    '"required":["root","files"],"additionalProperties":false},"annotations":{"readOnlyHint":true}},' +
+    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
+    '"target":{"type":"object","properties":{"goos":{"type":"string"},"goarch":{"type":"string"},"tags":{"type":"array","items":{"type":"string"},"maxItems":256}},' +
+    '"required":["goos","goarch"],"additionalProperties":false}},"required":["root","files"],"additionalProperties":false},"annotations":{"readOnlyHint":true}},' +
     '{"name":"analyze_python","description":"Plan a Tigr port from an explicit Python inventory without running its code.",' +
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"sourceRoot":{"type":"string"},' +
     '"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
@@ -88,10 +89,21 @@ def _diff_result(failures: list[CaseMismatch], detail: str) -> str:
 
 
 def _analyze_go(args: JsonObject) -> str:
-    if len(args.values) != 2 or not args.has("root") or not args.has("files"):
-        raise ValueError("expected root and files")
+    if len(args.values) != 2 + int(args.has("target")) or not args.has("root") or not args.has("files"):
+        raise ValueError("expected root, files and optional target")
     files: list[str] = path_array(args.raw("files", ""))
-    plan: GoPortPlan = analyze_go_project(_argument(args, "root"), files)
+    root: str = _argument(args, "root")
+    if args.has("target"):
+        target: JsonObject = framed_object(args.raw("target", ""))
+        if len(target.values) != 2 + int(target.has("tags")) or not target.has("goos") or not target.has("goarch"):
+            raise ValueError("Go target requires goos, goarch and optional tags")
+        tags: list[str] = path_array(target.raw("tags", "[]"))
+        selected: GoPortPlan = analyze_go_target(root, files, _argument(target, "goos"), _argument(target, "goarch"), tags)
+        return _go_result(selected)
+    return _go_result(analyze_go_project(root, files))
+
+
+def _go_result(plan: GoPortPlan) -> str:
     report: str = go_report(plan)
     return _tool_result(report, '"report":' + json_string(report) + "," + go_plan_fields(plan), False)
 

@@ -2,11 +2,9 @@
 
 import fs
 from .analysis_graph import CondensedGraph, condense_dependencies
+from .go_build import _GoTarget, _accepts_header, _filename_tags, _go_target
 from .go_scan import GoFacts, go_module_path, scan_go
 from .port_plan import PortGroup, rank_groups
-
-_GOOS: list[str] = ["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"]
-_GOARCH: list[str] = ["386", "amd64", "amd64p32", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle", "ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm"]
 
 
 class GoPackage:
@@ -43,6 +41,10 @@ class GoPortPlan:
     """A module's package inventory, entry packages, waves and suggested starts."""
 
     module: str
+    goos: str
+    goarch: str
+    tags: list[str]
+    excluded_files: list[str]
     packages: list[GoPackage]
     entries: list[str]
     groups: list[PortGroup]
@@ -52,6 +54,10 @@ class GoPortPlan:
                  groups: list[PortGroup], start_here: list[str]):
         """Store the audited inventory and its migration ordering."""
         self.module = module
+        self.goos = ""
+        self.goarch = ""
+        self.tags = []
+        self.excluded_files = []
         self.packages = packages
         self.entries = entries
         self.groups = groups
@@ -86,27 +92,30 @@ def _package_path(module: str, file: str) -> str:
     return module if len(parts) == 0 else module + "/" + "/".join(parts)
 
 
-def _target_file(path: str) -> bool:
-    parts: list[str] = path.split("/")
-    file: str = parts[len(parts) - 1]
-    suffixes: list[str] = file[:len(file) - 3].split("_")
-    suffix: str = suffixes[len(suffixes) - 1]
-    return len(suffixes) > 1 and (suffix in _GOOS or suffix in _GOARCH)
-
-
-def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int]) -> list[GoPackage]:
+def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int],
+             target: _GoTarget, excluded: list[str]) -> list[GoPackage]:
     packages: list[GoPackage] = []
     tests: list[str] = []
     for file in paths:
         disk: str = root + "/" + file
         if not fs.exists(disk) or fs.exists(disk + "/"):
             raise ValueError("Go source does not exist: " + file)
-        if file.endswith("_test.go"):
+        test_file: bool = file.endswith("_test.go")
+        if target.goos == "" and test_file:
             tests.append(file)
+            continue
+        if target.goos != "" and not target.accepts_name(file):
+            excluded.append(file)
             continue
         text: str = fs.read_text(disk)
         if len(text) > 65536:
             raise ValueError("Go source exceeds 65536 characters: " + file)
+        if target.goos != "" and not _accepts_header(text, target):
+            excluded.append(file)
+            continue
+        if test_file:
+            tests.append(file)
+            continue
         facts: GoFacts = scan_go(text)
         path: str = _package_path(module, file)
         if path not in by_path:
@@ -123,7 +132,7 @@ def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int]) 
             _unique(package.imports, import_path)
         for risk in facts.risks:
             _unique(package.risks, risk)
-        if _target_file(file):
+        if len(_filename_tags(file)) > 0:
             _unique(package.risks, "build-constraint")
     for file in tests:
         path: str = _package_path(module, file)
@@ -226,9 +235,22 @@ def analyze_go_project(root: str, files: list[str]) -> GoPortPlan:
 
     Use an inventory for the intended build configuration. Tests are associated
     with their package, and Go build tags or filename constraints are flagged.
-    The analyzer does not run Go, build code, fetch dependencies or evaluate tags.
+    Use analyze_go_target to evaluate filename rules and build tags.
     Invalid inventories or go.mod directives raise ValueError.
     """
+    return _analyze_go(root, files, _GoTarget("", "", []), [])
+
+
+def analyze_go_target(root: str, files: list[str], goos: str, goarch: str, tags: list[str]) -> GoPortPlan:
+    """Filter an explicit Go inventory for the target and plan its selected packages.
+
+    The caller supplies additional toolchain, release, cgo and user tags. This
+    reads source only and does not load Go packages or evaluate cgo imports.
+    """
+    return _analyze_go(root, files, _go_target(goos, goarch, tags), tags)
+
+
+def _analyze_go(root: str, files: list[str], target: _GoTarget, tags: list[str]) -> GoPortPlan:
     if root == "" or "\0" in root or "\r" in root or "\n" in root or not fs.exists(root + "/"):
         raise ValueError("Go project directory does not exist or is invalid")
     if len(files) == 0 or len(files) > 256:
@@ -244,7 +266,8 @@ def analyze_go_project(root: str, files: list[str]) -> GoPortPlan:
         if paths[index - 1] == paths[index]:
             raise ValueError("duplicate Go source path: " + paths[index])
     by_path: dict[str, int] = {}
-    packages: list[GoPackage] = _collect(root, module, paths, by_path)
+    excluded: list[str] = []
+    packages: list[GoPackage] = _collect(root, module, paths, by_path, target, excluded)
     if len(packages) == 0:
         raise ValueError("Go inventory has no production package")
     edges: list[list[int]] = _connect(module, packages, by_path)
@@ -254,4 +277,9 @@ def analyze_go_project(root: str, files: list[str]) -> GoPortPlan:
     for group in groups:
         if group.wave == 0 and group.reachable and group.status == "ready" and group.exports > 0:
             starters.append(group.id)
-    return GoPortPlan(module, packages, entries, groups, starters)
+    plan: GoPortPlan = GoPortPlan(module, packages, entries, groups, starters)
+    plan.goos = target.goos
+    plan.goarch = target.goarch
+    plan.tags = tags[:]
+    plan.excluded_files = excluded
+    return plan

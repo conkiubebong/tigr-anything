@@ -25,8 +25,14 @@ def go_plan_fields(plan: GoPortPlan) -> str:
     packages: list[str] = []
     for package in plan.packages:
         packages.append(_package_json(package))
+    target: str = ""
+    if plan.goos != "":
+        target = (
+            ',"target":{"goos":' + json_string(plan.goos) + ',"goarch":' + json_string(plan.goarch) +
+            ',"tags":' + json_strings(plan.tags) + '},"excludedFiles":' + json_strings(plan.excluded_files)
+        )
     return (
         '"language":"go","module":' + json_string(plan.module) +
         ',"entries":' + json_strings(plan.entries) + ',"startHere":' + json_strings(plan.start_here) +
-        ',"groups":[' + ",".join(groups) + '],"packages":[' + ",".join(packages) + ']'
+        ',"groups":[' + ",".join(groups) + '],"packages":[' + ",".join(packages) + ']' + target
     )
