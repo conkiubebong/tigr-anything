@@ -1,0 +1,28 @@
+"""Inputs and captured results for a batch of CLI cases."""
+
+class Capture:
+    """Captured bytes and signed 32-bit exit status for one completed CLI invocation."""
+    status: int
+    stdout: list[int]
+    stderr: list[int]
+
+    def __init__(self, status: int, stdout: list[int], stderr: list[int]) -> None:
+        """Store the exit status and both byte streams. The caller supplies owned lists."""
+        self.status = status
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class CliCase:
+    """A case ID, its invocation (arguments after the executable and stdin), and its capture."""
+    name: str
+    args: list[str]
+    stdin: list[int]
+    result: Capture
+
+    def __init__(self, name: str, args: list[str], stdin: list[int], result: Capture) -> None:
+        """Store the invocation and completed result. Treat the lists as read-only afterwards."""
+        self.name = name
+        self.args = args
+        self.stdin = stdin
+        self.result = result

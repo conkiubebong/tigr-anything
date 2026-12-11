@@ -1,0 +1,22 @@
+id: ONO-0514
+component: tigr-anything
+objective: Verify the CLI capture and replay workflow and add a native process runner for Windows and Linux x64.
+branch: main
+working_checkout: primary module checkout
+publication: local commits only
+scope:
+  - anything/
+  - anything.tg
+  - examples/
+  - tests/
+  - planning/
+  - README.md
+  - MODULE_MAP.md
+acceptance:
+  - Run the comparison and workflow fixtures in the interpreter and as Windows and Linux native executables.
+  - Build and run the native process fixture on Windows and Linux x64.
+  - Verify exact argument boundaries and bytes on stdin, stdout and stderr.
+  - Distinguish native exit, timeout and launch errors.
+notes:
+  - The ticket and handoff are maintained in this module repository.
+  - Use the primary local main and keep package metadata at the published version until release.

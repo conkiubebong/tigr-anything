@@ -1,0 +1,118 @@
+"""Versioned byte encoding and filesystem I/O for CLI recordings."""
+
+import fs
+from .cases import Capture, CliCase
+
+
+def _put_int(data: list[int], value: int) -> None:
+    for shift in [0, 8, 16, 24]:
+        data.append((value >> shift) & 255)
+
+
+def _put_text(data: list[int], value: str) -> None:
+    _put_int(data, len(value))
+    for char in value:
+        _put_int(data, ord(char))
+
+
+def _put_bytes(data: list[int], value: list[int]) -> None:
+    _put_int(data, len(value))
+    for byte in value:
+        if byte < 0 or byte > 255:
+            raise ValueError("recording stream contains a non-byte")
+        data.append(byte)
+
+
+class _Reader:
+    data: list[int]
+    cursor: int
+
+    def __init__(self, data: list[int]) -> None:
+        self.data = data
+        self.cursor = 0
+
+    def integer(self) -> int:
+        if len(self.data) - self.cursor < 4:
+            raise ValueError("truncated recording integer")
+        value: int = 0
+        for shift in [0, 8, 16, 24]:
+            value = value | (self.data[self.cursor] << shift)
+            self.cursor += 1
+        return value
+
+    def count(self, minimum_width: int) -> int:
+        value: int = self.integer()
+        if value > (len(self.data) - self.cursor) // minimum_width:
+            raise ValueError("truncated recording field")
+        return value
+
+    def text(self) -> str:
+        size: int = self.count(4)
+        chars: list[str] = []
+        for index in range(size):
+            code: int = self.integer()
+            if code > 1114111 or (code >= 55296 and code <= 57343):
+                raise ValueError("invalid recording character")
+            chars.append(chr(code))
+        return "".join(chars)
+
+    def stream(self) -> list[int]:
+        size: int = self.count(1)
+        start: int = self.cursor
+        self.cursor += size
+        return self.data[start:self.cursor]
+
+
+def write_recording(path: str, cases: list[CliCase]) -> None:
+    """Write one complete recording to path. Serialize before opening the destination.
+    Raise ValueError for duplicate or empty case IDs, non-bytes or out-of-range exit status."""
+    data: list[int] = []
+    _put_int(data, 0x01434154)
+    _put_int(data, len(cases))
+    names: set[str] = set()
+    for case in cases:
+        if case.name == "" or case.name in names:
+            raise ValueError("case names must be nonempty and unique")
+        names.add(case.name)
+        if case.result.status < -2147483648 or case.result.status > 2147483647:
+            raise ValueError("exit status is outside the signed 32-bit range")
+        _put_text(data, case.name)
+        _put_int(data, len(case.args))
+        for arg in case.args:
+            _put_text(data, arg)
+        _put_bytes(data, case.stdin)
+        _put_int(data, case.result.status)
+        _put_bytes(data, case.result.stdout)
+        _put_bytes(data, case.result.stderr)
+    fs.write_bytes(path, data)
+
+
+def read_recording(path: str) -> list[CliCase]:
+    """Read a version 1 recording from path. Raise ValueError for invalid format or case IDs.
+    Filesystem errors follow the selected runtime's fs.read_bytes behavior."""
+    data: list[int] = fs.read_bytes(path)
+    reader: _Reader = _Reader(data)
+    if reader.integer() != 0x01434154:
+        raise ValueError("unknown CLI recording format")
+    total: int = reader.count(24)
+    cases: list[CliCase] = []
+    names: set[str] = set()
+    for index in range(total):
+        name: str = reader.text()
+        if name == "" or name in names:
+            raise ValueError("case names must be nonempty and unique")
+        names.add(name)
+        args: list[str] = []
+        count: int = reader.count(4)
+        for arg in range(count):
+            args.append(reader.text())
+        stdin: list[int] = reader.stream()
+        status: int = reader.integer()
+        if status >= 2147483648:
+            status -= 4294967296
+        stdout: list[int] = reader.stream()
+        stderr: list[int] = reader.stream()
+        cases.append(CliCase(name, args, stdin, Capture(status, stdout, stderr)))
+    if reader.cursor != len(data):
+        raise ValueError("trailing data in CLI recording")
+    return cases

@@ -1,0 +1,2 @@
+{"ticket":"module-layout","summary":"Expose the unchanged anything comparison API through a package initializer and document the upstream workflow still to be ported."}
+{"ticket":"cli-workflow","summary":"Add root manifest inventory and CLI planning, versioned captures, recorded-input replay comparison, suite acceptance and owned process fixtures."}

@@ -1,21 +1,14 @@
 # Module map
 
-Public API and dependency map for **tigr-anything**, checked against `anything.tg`.
+Distribution `tigr-anything`, public import `anything`.
 
-- Distribution/import identifiers: `anything`
+| Owner | Public API | Imports |
+| --- | --- | --- |
+| `anything/__init__.tg` | Compatibility exports and CLI workflow exports | `.cases`, `.comparison`, `.project`, `.recording`, `.replay` |
+| `anything/cases.tg` | `Capture`, `CliCase` | None |
+| `anything/comparison.tg` | `Difference`, `first_difference`, `compare_result` | None |
+| `anything/project.tg` | `CliPlan`, `plan_cli` | Built-in `fs` |
+| `anything/recording.tg` | `read_recording`, `write_recording` | Built-in `fs`, `.cases` |
+| `anything/replay.tg` | `CaseMismatch`, `compare_suite` | `.cases`, `.comparison` |
 
-## Source ownership
-
-- `anything.tg`
-
-## Public API
-
-- `anything.tg` — `first_difference(expected: list[int], actual: list[int])`
-- `anything.tg` — `compare_result(expected_exit, actual_exit, expected_stdout, actual_stdout, expected_stderr, actual_stderr) -> Difference`
-- `anything.tg` — `Difference(channel: str, offset: int)`
-
-`compare_result` calls `first_difference` for each output stream and constructs a `Difference` for the first mismatch or a match.
-
-## Dependencies
-
-- No import edges found.
+The byte comparison has no filesystem or process dependency. The recording module owns the on-disk format. The replay module validates and compares captures from the original and the candidate.

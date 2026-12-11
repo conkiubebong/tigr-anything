@@ -1,0 +1,72 @@
+"""Compare completed CLI invocations against a recorded suite."""
+
+from .cases import Capture, CliCase
+from .comparison import Difference, compare_result, first_difference
+
+
+class CaseMismatch:
+    """The case ID, failing channel and first differing byte or argument index."""
+    name: str
+    channel: str
+    offset: int
+
+    def __init__(self, name: str, channel: str, offset: int) -> None:
+        """Create a diagnostic. Use -1 when no position applies."""
+        self.name = name
+        self.channel = channel
+        self.offset = offset
+
+
+def _index(cases: list[CliCase]) -> dict[str, CliCase]:
+    by_name: dict[str, CliCase] = {}
+    for case in cases:
+        if case.name == "" or case.name in by_name:
+            raise ValueError("case names must be nonempty and unique")
+        by_name[case.name] = case
+    return by_name
+
+
+def _args_difference(expected: list[str], actual: list[str]) -> int:
+    shared: int = min(len(expected), len(actual))
+    for index in range(shared):
+        if expected[index] != actual[index]:
+            return index
+    if len(expected) != len(actual):
+        return shared
+    return -1
+
+
+def compare_suite(reference: list[CliCase], candidate: list[CliCase]) -> list[CaseMismatch]:
+    """Compare a complete candidate suite to a nonempty reference suite by case ID.
+    Return failures in reference order followed by unexpected IDs in candidate order.
+    Raise ValueError for empty reference suites or invalid case IDs."""
+    if len(reference) == 0:
+        raise ValueError("reference suite has no cases")
+    expected_cases: dict[str, CliCase] = _index(reference)
+    actual_cases: dict[str, CliCase] = _index(candidate)
+    failures: list[CaseMismatch] = []
+    for expected in reference:
+        name: str = expected.name
+        if name not in actual_cases:
+            failures.append(CaseMismatch(name, "missing", -1))
+            continue
+        actual: CliCase = actual_cases[name]
+        offset: int = _args_difference(expected.args, actual.args)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "argv", offset))
+            continue
+        offset = first_difference(expected.stdin, actual.stdin)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "stdin", offset))
+            continue
+        difference: Difference = compare_result(
+            expected.result.status, actual.result.status,
+            expected.result.stdout, actual.result.stdout,
+            expected.result.stderr, actual.result.stderr
+        )
+        if difference.channel != "":
+            failures.append(CaseMismatch(name, difference.channel, difference.offset))
+    for actual in candidate:
+        if actual.name not in expected_cases:
+            failures.append(CaseMismatch(actual.name, "unexpected", -1))
+    return failures

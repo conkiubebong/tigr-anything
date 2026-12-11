@@ -1,0 +1,36 @@
+"""Inventory common project manifests and plan a CLI port."""
+
+import fs
+
+
+class CliPlan:
+    """Root project hints and an ordered workflow for a caller-selected CLI entry point."""
+    manifests: list[str]
+    entry_point: str
+    steps: list[str]
+
+    def __init__(self, manifests: list[str], entry_point: str, steps: list[str]) -> None:
+        """Create a plan with manifest paths relative to the project root."""
+        self.manifests = manifests
+        self.entry_point = entry_point
+        self.steps = steps
+
+
+def plan_cli(root: str, entry_point: str) -> CliPlan:
+    """Inventory recognized root manifests without running the project or reading dependencies.
+    Raise ValueError if root is missing or entry_point is empty. The caller selects the entry point."""
+    if root == "" or not fs.exists(root + "/"):
+        raise ValueError("project directory does not exist")
+    if entry_point == "":
+        raise ValueError("choose a CLI entry point")
+    manifests: list[str] = []
+    for name in ["tigr.toml", "pyproject.toml", "package.json", "go.mod", "Cargo.toml", "Gemfile", "composer.json", "pom.xml"]:
+        path: str = root + "/" + name
+        if fs.exists(path) and not fs.exists(path + "/"):
+            manifests.append(name)
+    return CliPlan(manifests, entry_point, [
+        "choose representative argv and stdin cases",
+        "record the original CLI",
+        "run the same cases against the candidate CLI",
+        "require every recorded case to match"
+    ])

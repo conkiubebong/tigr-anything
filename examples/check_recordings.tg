@@ -1,0 +1,28 @@
+"""Exit with 0 for a complete match, 1 for mismatches, or 2 for usage or format errors."""
+
+import sys
+from anything import CaseMismatch, compare_suite, read_recording
+
+
+def main(args: list[str]) -> int:
+    # Native Linux DaoMai 0.2.3 omits the executable from sys.argv.
+    size: int = len(args)
+    if size < 2 or size > 3:
+        print("Usage: check_recordings <reference.tac> <candidate.tac>")
+        return 2
+    try:
+        failures: list[CaseMismatch] = compare_suite(
+            read_recording(args[size - 2]), read_recording(args[size - 1])
+        )
+        for failure in failures:
+            print(failure.name + " " + failure.channel + " " + str(failure.offset))
+        if len(failures) > 0:
+            return 1
+        print("All recorded CLI cases matched")
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+
+
+sys.exit(main(sys.argv))

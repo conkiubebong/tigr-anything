@@ -1,0 +1,141 @@
+import fs
+import sys
+from anything import Capture, CaseMismatch, CliCase, CliPlan, compare_suite, plan_cli, read_recording, write_recording
+
+
+def captured(mode: str, name: str, args: list[str], stdin: list[int]) -> CliCase:
+    prefix: str = mode + "-" + name
+    result: Capture = Capture(
+        int(fs.read_text(prefix + ".exit")),
+        fs.read_bytes(prefix + ".stdout"),
+        fs.read_bytes(prefix + ".stderr")
+    )
+    return CliCase(name, args, stdin, result)
+
+
+def replayed_suite(mode: str) -> list[CliCase]:
+    cases: list[CliCase] = []
+    for name in ["echo", "warn", "invalid"]:
+        prefix: str = "input-" + name
+        args: list[str] = []
+        for index in range(int(fs.read_text(prefix + ".count"))):
+            args.append(fs.read_text(prefix + ".arg-" + str(index)))
+        cases.append(captured(mode, name, args, fs.read_bytes(prefix + ".stdin")))
+    return cases
+
+
+def check_plan() -> None:
+    fs.write_text("pyproject.toml", "[project]\nname = \"fixture\"\n")
+    plan: CliPlan = plan_cli(".", "echo_cli.py")
+    assert plan.entry_point == "echo_cli.py"
+    assert len(plan.manifests) == 1 and plan.manifests[0] == "pyproject.toml"
+    assert len(plan.steps) == 4 and plan.steps[3] == "require every recorded case to match"
+
+
+def record_reference() -> None:
+    original: list[CliCase] = [
+        captured("original", "echo", ["echo", "two \"words\" 🐯", ""], [65, 0, 255]),
+        captured("original", "warn", ["warn"], []),
+        captured("original", "invalid", ["invalid"], [])
+    ]
+    assert original[0].result.stdout[-1] == 255
+    assert original[1].result.stderr[8] == 0
+    assert original[2].result.status == 7
+    write_recording("reference.tac", original)
+    reference: list[CliCase] = read_recording("reference.tac")
+    for case in reference:
+        prefix: str = "input-" + case.name
+        fs.write_text(prefix + ".count", str(len(case.args)))
+        for index in range(len(case.args)):
+            fs.write_text(prefix + ".arg-" + str(index), case.args[index])
+        fs.write_bytes(prefix + ".stdin", case.stdin)
+
+
+def check_capture_replay() -> None:
+    reference: list[CliCase] = read_recording("reference.tac")
+    assert len(reference[0].args) == 3 and reference[0].args[2] == ""
+    assert len(reference[0].stdin) == 3 and reference[0].stdin[2] == 255
+    matching: list[CliCase] = replayed_suite("matching")
+    write_recording("matching.tac", matching)
+    assert len(compare_suite(reference, [matching[2], matching[0], matching[1]])) == 0
+    regressed: list[CliCase] = replayed_suite("regressed")
+    write_recording("regressed.tac", regressed)
+    failures: list[CaseMismatch] = compare_suite(reference, regressed)
+    assert len(failures) == 3
+    assert failures[0].name == "echo" and failures[0].channel == "stdout"
+    assert failures[0].offset == len(reference[0].result.stdout)
+    assert failures[1].name == "warn" and failures[1].channel == "stderr"
+    assert failures[1].offset == len(reference[1].result.stderr)
+    assert failures[2].name == "invalid" and failures[2].channel == "exit"
+    assert failures[2].offset == -1
+
+    altered: CliCase = CliCase("echo", ["echo"], [], matching[0].result)
+    extra: CliCase = CliCase("extra", [], [], matching[0].result)
+    failures = compare_suite(reference, [altered, matching[2], extra])
+    assert len(failures) == 3
+    assert failures[0].channel == "argv" and failures[0].offset == 1
+    assert failures[1].channel == "missing" and failures[1].name == "warn"
+    assert failures[2].channel == "unexpected" and failures[2].name == "extra"
+    altered = CliCase("echo", matching[0].args, [65, 1, 255], matching[0].result)
+    failures = compare_suite(reference, [altered, matching[1], matching[2]])
+    assert len(failures) == 1 and failures[0].channel == "stdin" and failures[0].offset == 1
+
+
+def check_invalid_recordings() -> None:
+    probe: CliCase = CliCase("limits", [""], [], Capture(-2147483648, [], []))
+    write_recording("limits.tac", [probe])
+    read_back: list[CliCase] = read_recording("limits.tac")
+    assert read_back[0].result.status == -2147483648
+    assert read_back[0].args[0] == ""
+    try:
+        write_recording("limits.tac", [probe, probe])
+        assert False
+    except ValueError:
+        pass
+    read_back = read_recording("limits.tac")
+    assert len(read_back) == 1
+    try:
+        compare_suite([], [probe])
+        assert False
+    except ValueError:
+        pass
+    try:
+        compare_suite([probe], [probe, probe])
+        assert False
+    except ValueError:
+        pass
+    complete: list[int] = fs.read_bytes("limits.tac")
+    for size in range(len(complete)):
+        fs.write_bytes("truncated.tac", complete[0:size])
+        try:
+            read_recording("truncated.tac")
+            assert False
+        except ValueError:
+            pass
+    complete.append(0)
+    fs.write_bytes("trailing.tac", complete)
+    try:
+        read_recording("trailing.tac")
+        assert False
+    except ValueError:
+        pass
+    fs.write_bytes("version.tac", [84, 65, 67, 2, 0, 0, 0, 0])
+    try:
+        read_recording("version.tac")
+        assert False
+    except ValueError:
+        pass
+
+
+argc: int = len(sys.argv)
+if argc > 0 and sys.argv[argc - 1] == "record":
+    record_reference()
+    print("PASS recorded and reloaded 3 original CLI invocations")
+else:
+    check_plan()
+    print("PASS project manifest inventory and CLI plan")
+    check_capture_replay()
+    print("PASS 3 matching CLI cases and 3 process regressions; missing, unexpected, argv and stdin mismatches")
+    check_invalid_recordings()
+    print("PASS signed exit status, duplicate/empty suite checks, truncation, trailing data and unknown version")
+sys.exit(0)
