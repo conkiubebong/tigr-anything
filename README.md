@@ -11,7 +11,7 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, C and C++ include graphs, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -65,6 +65,28 @@ Supply `--target TRIPLE` for a resolved graph. Use `--features LIST` with comma-
 Resolved mode uses `cargo metadata --locked --offline --filter-platform`. Keep a current `Cargo.lock` and cache the dependencies needed for offline Cargo resolution. The report includes Cargo's enabled features and resolved edge kinds. Waves use the enabled normal edges between workspace members, including selected optional and target-specific edges. Build and development edges are listed separately. The source inventory skips targets whose required features are absent from the metadata. Source scanning remains lexical, so review per-compilation feature differences, `cfg` branches, generated code and macros with the original build. [Cargo metadata documentation](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
 
 The analyzer accepts up to 256 packages and applies the crate scan limits to each selected target. Verified with Cargo 1.100 on Windows x64 and Cargo 1.85.1 on Debian WSL x64.
+
+### Plan a C or C++ port from compiler includes
+
+Use the native CLI with an absolute path to a compatible GCC executable, the project root, and the JSON inventory. The timeout is per translation unit.
+
+```sh
+./tigr-anything analyze-c /usr/bin/gcc /absolute/project /absolute/inventory.json 5000
+```
+
+```json
+{
+  "includeDirs": ["include"],
+  "units": [
+    {"path": "src/core.c", "headers": ["include/core.h"], "standard": "c11"},
+    {"path": "src/main.cpp", "defines": ["WITH_LOGGING=1"], "standard": "c++17"}
+  ]
+}
+```
+
+List up to 256 translation units using project-relative paths. `headers` assigns each interface header to one source unit. `includeDirs` gives the shared include search order. `defines` supplies per-unit object-like macro definitions, and `standard` optionally selects the compiler language standard. The command runs `gcc -MM` for the chosen configuration and reports preprocessor-observed user headers without building or linking objects. [GCC preprocessing options](https://gcc.gnu.org/onlinedocs/gcc/Preprocessor-Options.html)
+
+The JSON report uses `tigr-anything/c-workspace@1`. It groups cycles and orders units by dependencies inferred from the included headers and their declared owners. `startHere` ranks groups with declared interfaces and no known prerequisite or flagged include. Review unassigned headers, out-of-project includes, and build settings when choosing the port boundary. The report covers one preprocessor configuration and does not infer symbol-level linkage, exported signatures, C++ templates or ABI equivalence. Verified on Windows x64 with MinGW GCC 16.2 and Debian WSL x64 with GCC 14.2.
 
 ### Plan a Go port with the CLI
 
@@ -176,6 +198,7 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | --- | --- |
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
 | Inventory Cargo members and targets, resolve platform and feature dependencies, and rank migration starters | Native CLI `analyze-rust-workspace` with a local Cargo executable. See [Plan a Cargo workspace port](#plan-a-cargo-workspace-port). |
+| Inspect C/C++ user includes and rank translation-unit groups | Native CLI `analyze-c` with a local GCC executable and a JSON inventory. See [Plan a C or C++ port from compiler includes](#plan-a-c-or-c-port-from-compiler-includes). |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |

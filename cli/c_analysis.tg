@@ -1,0 +1,39 @@
+"""Collect GCC dependency rules without compiling translation units."""
+
+from anything.process_result import ProcessResult, check_process_input
+from c_inventory import CInventory, CUnit, absolute_c_path, project_c_path, read_c_inventory
+from c_workspace import add_c_dependencies, c_workspace_json
+from json_wire import utf8_line
+from make_dependencies import read_make_dependencies
+from workflow_host import run_process
+
+
+def analyze_c_workspace(compiler: str, root: str, manifest: str, timeout_ms: int) -> int:
+    """Run one checked GCC preprocessing command per selected translation unit."""
+    if not absolute_c_path(compiler):
+        raise ValueError("C analysis requires an absolute GCC executable")
+    inventory: CInventory = read_c_inventory(root, manifest)
+    for unit in inventory.units:
+        command: list[str] = ["-MM", "-MF", "-", "-MT", "tigr-unit", "-x", unit.language]
+        if unit.standard != "":
+            command.append("-std=" + unit.standard)
+        for directory in inventory.include_dirs:
+            command.append("-I" + directory)
+        for define in unit.defines:
+            command.append("-D" + define)
+        command.append(project_c_path(inventory.root, unit.path))
+        invalid: str = check_process_input(compiler, command, [], timeout_ms)
+        if invalid != "":
+            raise ValueError("invalid GCC dependency scan: " + invalid)
+        result: ProcessResult = run_process(compiler, command, [], timeout_ms)
+        if result.kind != "exit":
+            print("gcc dependencies", unit.path, result.kind, result.operation, result.code)
+            return 2
+        if result.capture.status != 0:
+            print("gcc dependencies", unit.path, "exited", result.capture.status)
+            if len(result.capture.stderr) > 0:
+                print(utf8_line(result.capture.stderr))
+            return 2
+        add_c_dependencies(inventory, unit, read_make_dependencies(utf8_line(result.capture.stdout)))
+    print(c_workspace_json(inventory))
+    return 0

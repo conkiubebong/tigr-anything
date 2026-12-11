@@ -1,0 +1,193 @@
+"""Explicit translation-unit inventory for a C or C++ dependency scan."""
+
+import fs
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+class CUnit:
+    """One source file, its public headers, and its preprocessor definitions."""
+    path: str
+    language: str
+    standard: str
+    headers: list[str]
+    defines: list[str]
+    includes: list[str]
+    external: list[str]
+    dependencies: list[str]
+    unowned: list[str]
+    risks: list[str]
+    group: str
+
+    def __init__(self, path: str, language: str, standard: str, headers: list[str], defines: list[str]):
+        """Store explicit manifest facts before collecting dependencies."""
+        self.path = path
+        self.language = language
+        self.standard = standard
+        self.headers = headers
+        self.defines = defines
+        self.includes = []
+        self.external = []
+        self.dependencies = []
+        self.unowned = []
+        self.risks = []
+        self.group = ""
+
+
+class CInventory:
+    """Project root, preprocessor include search paths and ordered units."""
+    root: str
+    include_dirs: list[str]
+    units: list[CUnit]
+
+    def __init__(self, root: str, include_dirs: list[str], units: list[CUnit]):
+        """Keep path order and source ownership from the manifest."""
+        self.root = root
+        self.include_dirs = include_dirs
+        self.units = units
+
+
+def absolute_c_path(path: str) -> bool:
+    """Recognize a local Windows drive, UNC or Unix absolute path."""
+    normalized: str = path.replace("\\", "/")
+    return "\0" not in path and (normalized.startswith("/") or (len(normalized) >= 3 and normalized[1:3] == ":/"))
+
+
+def c_path_key(path: str) -> str:
+    """Apply case-insensitive comparison to native Windows paths."""
+    if path.startswith("//") or (len(path) >= 3 and path[1:3] == ":/"):
+        return path.lower()
+    return path
+
+
+def normalized_dependency_path(path: str) -> str:
+    """Collapse filesystem path separators and relative components lexically."""
+    value: str = path.replace("\\", "/")
+    if not absolute_c_path(value):
+        return value
+    prefix: str = "/"
+    minimum: int = 0
+    if value.startswith("//"):
+        prefix = "//"
+        value = value[2:]
+        minimum = 2
+    elif value[1:3] == ":/":
+        prefix = value[:3]
+        value = value[3:]
+    else:
+        value = value[1:]
+    parts: list[str] = []
+    for part in value.split("/"):
+        if part not in ["", "."]:
+            if part == "..":
+                if len(parts) > minimum:
+                    parts.pop()
+            else:
+                parts.append(part)
+    return prefix + "/".join(parts)
+
+
+def project_c_path(root: str, relative: str) -> str:
+    """Join a normalized root with an inventory path."""
+    return (root if root.endswith("/") else root + "/") + relative
+
+
+def _relative(path: str) -> str:
+    if ":" in path or "\\" in path or "\0" in path or "\n" in path or "\r" in path:
+        raise ValueError("invalid relative C inventory path: " + path)
+    for part in path.split("/"):
+        if part in ["", ".", ".."]:
+            raise ValueError("expected a project-relative C inventory path: " + path)
+    return path
+
+
+def _file(path: str) -> bool:
+    return fs.exists(path) and not fs.exists(path + "/")
+
+
+def _array(token: str) -> JsonArray:
+    result: JsonArray = parse_array(token)
+    if result.error_code != 0 or len(result.values) > 256:
+        raise ValueError("expected a C inventory array of at most 256 entries")
+    return result
+
+
+def _strings(token: str) -> list[str]:
+    return [json_text(item) for item in _array(token).values]
+
+
+def _check_defines(defines: list[str]) -> None:
+    names: set[str] = set()
+    for define in defines:
+        name: str = define.split("=")[0]
+        if name == "" or name in names or len(define) > 4096:
+            raise ValueError("invalid or duplicate C macro definition")
+        for i in range(len(name)):
+            if name[i] not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_" and (i == 0 or name[i] not in "0123456789"):
+                raise ValueError("invalid C macro name: " + name)
+        if "\0" in define or "\r" in define or "\n" in define:
+            raise ValueError("invalid byte in C macro definition: " + name)
+        names.add(name)
+
+
+def _language(path: str) -> str:
+    if path.endswith(".c"):
+        return "c"
+    for extension in [".C", ".cc", ".cpp", ".cxx", ".c++"]:
+        if path.endswith(extension):
+            return "c++"
+    raise ValueError("unsupported C translation unit extension: " + path)
+
+
+def _standard(value: str) -> str:
+    if len(value) > 32:
+        raise ValueError("invalid C language standard")
+    for char in value:
+        if char not in "abcdefghijklmnopqrstuvwxyz0123456789+":
+            raise ValueError("invalid C language standard")
+    return value
+
+
+def read_c_inventory(root: str, path: str) -> CInventory:
+    """Validate all units, include directories and header ownership before launch."""
+    if not absolute_c_path(root) or not fs.exists(root + "/"):
+        raise ValueError("C analysis requires an absolute project directory")
+    if not absolute_c_path(path) or not _file(path):
+        raise ValueError("C analysis requires an absolute inventory file")
+    root = normalized_dependency_path(root)
+    document: JsonObject = framed_object(fs.read_text(path))
+    if not document.has("units") or len(document.values) != 1 + int(document.has("includeDirs")):
+        raise ValueError("C inventory requires units and optional includeDirs")
+    directories: list[str] = []
+    for entry in _strings(document.raw("includeDirs", "[]")):
+        include: str = project_c_path(root, _relative(entry))
+        if not fs.exists(include + "/"):
+            raise ValueError("C include directory does not exist: " + entry)
+        directories.append(include)
+    units: list[CUnit] = []
+    seen: set[str] = set()
+    owners: set[str] = set()
+    for token in _array(document.raw("units", "")).values:
+        row: JsonObject = framed_object(token)
+        if not row.has("path") or len(row.values) != 1 + int(row.has("headers")) + int(row.has("defines")) + int(row.has("standard")):
+            raise ValueError("C units require path and optional headers, defines and standard")
+        source: str = _relative(json_text(row.raw("path", "")))
+        absolute: str = project_c_path(root, source)
+        key: str = c_path_key(absolute)
+        if key in seen or not _file(absolute):
+            raise ValueError("duplicate or missing C source file: " + source)
+        seen.add(key)
+        headers: list[str] = _strings(row.raw("headers", "[]"))
+        for header in headers:
+            absolute_header: str = project_c_path(root, _relative(header))
+            header_key: str = c_path_key(absolute_header)
+            if header_key in owners or not _file(absolute_header):
+                raise ValueError("duplicate owner or missing C header: " + header)
+            owners.add(header_key)
+        defines: list[str] = _strings(row.raw("defines", "[]"))
+        _check_defines(defines)
+        standard: str = _standard(json_text(row.raw("standard", '""')))
+        units.append(CUnit(source, _language(source), standard, headers, defines))
+    if len(units) == 0:
+        raise ValueError("C inventory requires at least one translation unit")
+    return CInventory(root, directories, units)

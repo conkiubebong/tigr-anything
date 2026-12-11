@@ -1,0 +1,45 @@
+"""Read the single Make dependency rule emitted by GCC -MM."""
+
+def read_make_dependencies(text: str) -> list[str]:
+    """Decode GCC continuations and escaped filename bytes from one rule."""
+    prefix: str = "tigr-unit:"
+    if not text.startswith(prefix):
+        raise ValueError("expected one GCC dependency rule")
+    text = text.replace("\r\n", "\n")
+    result: list[str] = []
+    token: list[str] = []
+    index: int = len(prefix)
+    while index < len(text):
+        char: str = text[index]
+        index += 1
+        if char == "\\" and index < len(text):
+            following: str = text[index]
+            if following == "\n":
+                if len(token) > 0:
+                    result.append("".join(token))
+                    token = []
+                index += 1
+                continue
+            if following in " \t#:\\":
+                token.append(following)
+                index += 1
+                continue
+        if char == "$":
+            if index >= len(text) or text[index] != "$":
+                raise ValueError("invalid dollar escape in GCC dependency rule")
+            index += 1
+        elif char == "#" or char == "\0" or char == "\r":
+            raise ValueError("invalid byte in GCC dependency rule")
+        elif char in " \t\n":
+            if len(token) > 0:
+                result.append("".join(token))
+                token = []
+            if char == "\n" and text[index:].strip() != "":
+                raise ValueError("expected a single GCC dependency rule")
+            continue
+        token.append(char)
+    if len(token) > 0:
+        result.append("".join(token))
+    if len(result) == 0:
+        raise ValueError("empty GCC dependency rule")
+    return result
