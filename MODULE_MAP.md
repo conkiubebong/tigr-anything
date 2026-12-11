@@ -18,7 +18,9 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 | Go module package inventory, local import graph and dependency-first migration waves | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project`, `anything.analyze_go_target`, `GoPortPlan`, `GoPackage` | `go_project.tg`, `go_build.tg`, `go_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
 | Match Go filename suffixes and build constraints for a target | `anything.matches_go_file` | `go_build.tg` |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | CLI `analyze-python`, MCP `analyze_python`, or `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
-| Python workload profiling, function and caller timing, and measured hotspot ranking | Native CLI `profile-python`, MCP `rank_python_profile` for saved stats, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `cli/profile_commands.tg`, `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
+| Rank saved Go CPU profiles by sampled self time, with cumulative time and caller edges joined to the Go plan | Native CLI `rank-go-profile` or `anything.decode_go_cpu_profile` | `cli/go_profile_command.tg`, `anything/go_profile.tg` |
+| Python workload profiling, function and caller timing, and measured hotspot ranking | Native CLI `profile-python`, MCP `rank_python_profile` for saved stats, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `cli/go_profile_command.tg` | Rank and report Go CPU samples from a saved raw file | Built-in `fs`, `anything`, `json_wire`, `portable_commands` |
+| `cli/profile_commands.tg`, `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
 | Generate an opt-in Python-to-native-Tigr bridge for signed integer functions | Source preview. `anything.generate_python_i64_bridge`, `PythonI64Function`, `PythonI64BridgeSources`. The generated Python wrapper requires CPython `ctypes`. | `python_bridge.tg`, `python_bridge_abi.tg` |
 | Manifest inventory and basic CLI planning | `anything.plan_cli` | `project.tg` |
 | Compare binary process results and save or load recorded cases | `anything.compare_result`, `compare_suite`, `read_recording`, `write_recording` | `comparison.tg`, `replay.tg`, `recording.tg` |
@@ -33,10 +35,11 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 
 | Owner | Public API | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.go_build`, `.go_project`, `.rust_project` |
+| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.go_build`, `.go_project`, `.go_profile`, `.rust_project` |
 | `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
 | `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
-| `cli/native.tg` | Native CLI including saved-reference gates and Python profiling | Built-in `fs`, `sys`, `anything`, `case_manifest`, `library_commands`, `portable_commands`, `profile_commands`, platform `workflow_host`, `toolkit_version` |
+| `cli/native.tg` | Native CLI including saved-reference gates and Python profiling | Built-in `fs`, `sys`, `anything`, `case_manifest`, `library_commands`, `portable_commands`, `profile_commands`, `go_profile_command`, platform `workflow_host`, `toolkit_version` |
+| `cli/go_profile_command.tg` | Rank and report Go CPU samples from a saved raw file | Built-in `fs`, `anything`, `json_wire`, `portable_commands` |
 | `cli/profile_commands.tg` | Profile a supplied Python workload and emit a machine-readable ranking | `anything`, `python_profile_json`, `portable_commands`, platform `workflow_host` |
 | `cli/library_commands.tg` | Record stable or verify saved library suites | `anything`, `anything.tool_reports`, `library_manifest`, platform `workflow_host` |
 | `cli/library_manifest.tg` | Signed integer argument inventories | Built-in `fs`, `tigr_json`, `json_wire`, `anything.library_recording` |
@@ -54,6 +57,7 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 | `mcp/windows/mcp_stdin.tg`, `mcp/linux/mcp_stdin.tg` | Platform stdin | Windows UCRT or Linux glibc |
 | `.codex-plugin/plugin.json`, `.mcp.json` | Codex Skill and MCP launch configuration | `skills/tigr-anything`, native `tigr-anything-mcp` on PATH |
 | `anything/rust_project.tg` | Rust inventory and port waves | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.rust_scan` |
+| `anything/go_profile.tg` | `GoCpuFunction`, `GoCpuReport`, `decode_go_cpu_profile` | `.go_project` |
 | `anything/go_build.tg` | Go target aliases, suffix filters and build expressions | `.go_tag_chars` |
 | `anything/go_tag_chars.tg` | Unicode letter and decimal digit ranges for Go tag syntax | None. Generated by `tests/go_build_oracle.go --unicode-table`. |
 | `anything/go_scan.tg` | Go lexical package facts and module directive scanner | None |

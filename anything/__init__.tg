@@ -18,4 +18,5 @@ from .library_recording import encode_i64_recording, read_i64_recording
 from .library_verify import I64UnitCase, I64UnitOutcome, verify_i64_unit
 from .go_build import matches_go_file
 from .go_project import GoPackage, GoPortPlan, analyze_go_project, analyze_go_target
+from .go_profile import GoCpuFunction, GoCpuReport, decode_go_cpu_profile
 from .rust_project import RustUnit, RustPortPlan, analyze_rust_project

@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, saved Go CPU profile ranking, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -54,6 +54,20 @@ Supply one module root containing `go.mod` and 1 to 256 project-relative files. 
 ```
 
 The report lists excluded files, package imports, command entries, migration waves and starting packages. It distinguishes nonlocal imports from module imports missing from the inventory and blocks import cycles, `unsafe` and cgo. With no target, it analyzes the supplied inventory as preselected. The analyzer reads source without running Go. Package loading, implicit cgo file exclusion, directory discovery and full exported API extraction remain with the original build.
+
+### Rank a Go CPU profile
+
+From a scratch copy of the owned [Go profiling fixture](tests/fixtures/go_profile), collect a CPU profile and export its stack samples:
+
+```sh
+go test -run '^$' -bench '^BenchmarkWork$' -benchtime=500ms -o hot.test -cpuprofile cpu.pprof ./hot
+go tool pprof -raw cpu.pprof > cpu.raw
+/path/to/tigr-anything rank-go-profile "$PWD" cpu.raw --target linux amd64 hot/hot.go hot/hot_test.go
+```
+
+On Windows use the native toolkit executable, `hot.test.exe` and `--target windows amd64`. Use the absolute project path recorded in the profile and the same file selection, target and tags as the original Go build. Export the raw text as UTF-8. Profiles with stripped paths that cannot be matched to the inventory require a new capture with source paths.
+
+The native CLI reads the saved CPU sample dump and returns `tigr-anything/go-cpu-profile@1` JSON. It reports total sampled CPU time, project exclusive time, and up to 20 hotspots and eligible candidates. Function rows show exclusive and cumulative nanoseconds and the nearest named inventoried callers. Recursive frames count once for cumulative time in each sample. The original Go benchmark and the raw export run separately. The command accepts Go CPU samples in nanoseconds, supports inline frame records, and requires positive samples attributed to the source inventory.
 
 ### Plan a Python port with the CLI
 
@@ -128,6 +142,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
+| Rank Go CPU hotspots and callers from an existing profile | Native CLI `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
@@ -389,6 +404,7 @@ Import each symbol with `from anything import <name>`.
 | `first_difference(expected: list[int], actual: list[int]) -> int` | Return the first unequal byte index, the shorter length for a prefix mismatch, or `-1` for equality. |
 | `compare_result(expected_exit, actual_exit, expected_stdout, actual_stdout, expected_stderr, actual_stderr) -> Difference` | Check exit status, stdout and stderr in that order. |
 | `CliPlan(manifests, entry_point, steps)`, `plan_cli(root: str, entry_point: str) -> CliPlan` | Inventory recognized manifest filenames in the project root and plan a caller-selected CLI entry point. |
+| `decode_go_cpu_profile(root, plan, raw) -> GoCpuReport` | Attribute saved Go CPU samples to an explicit port inventory. Function and caller weights are integer nanoseconds. |
 | `analyze_python_project(root, source_root, paths, entry_paths) -> PythonPortPlan` | Extract static Python facts from the supplied file inventory, resolve imports and assign dependency waves and starter rankings. |
 | `PythonPortPlan`, `PythonUnit`, `PortGroup` | Inspect entry paths, per-file dependencies and risks, groups, readiness, priority and starter recommendations. |
 | `profile_python(python, workload, stdin, timeout_ms, profile_path) -> PythonProfileRun` | Run CPython cProfile via the native platform module. Requires a new output path. |

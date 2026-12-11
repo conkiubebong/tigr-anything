@@ -53,39 +53,36 @@ def python_cli_plan(root: str, options: list[str]) -> PythonPortPlan:
     return python_tool_plan(root, prefix, files, entries)
 
 
-def _go_command(args: list[str]) -> int:
+def go_cli_plan(root: str, options: list[str]) -> GoPortPlan:
+    """Parse shared Go inventory flags and return a target-specific or preselected plan."""
     goos: str = ""
     goarch: str = ""
     tags: list[str] = []
-    index: int = 2
-    while index < len(args):
-        token: str = args[index]
+    index: int = 0
+    while index < len(options):
+        token: str = options[index]
         if token == "--":
             index += 1
             break
         if token == "--target":
-            if goos != "" or index + 2 >= len(args) or args[index + 1] == "" or args[index + 2] == "":
+            if goos != "" or index + 2 >= len(options) or options[index + 1] == "" or options[index + 2] == "":
                 raise ValueError("expected one Go target with GOOS and GOARCH")
-            goos = args[index + 1]
-            goarch = args[index + 2]
+            goos = options[index + 1]
+            goarch = options[index + 2]
             index += 3
         elif token == "--tag":
-            if index + 1 >= len(args):
+            if index + 1 >= len(options):
                 raise ValueError("expected a build tag")
-            tags.append(args[index + 1])
+            tags.append(options[index + 1])
             index += 2
         else:
             break
-    files: list[str] = args[index:]
+    files: list[str] = options[index:]
     if goos != "":
-        selected: GoPortPlan = analyze_go_target(args[1], files, goos, goarch, tags)
-        print(go_report(selected))
-    else:
-        if len(tags) > 0:
-            raise ValueError("Go build tags require --target")
-        preselected: GoPortPlan = analyze_go_project(args[1], files)
-        print(go_report(preselected))
-    return 0
+        return analyze_go_target(root, files, goos, goarch, tags)
+    if len(tags) > 0:
+        raise ValueError("Go build tags require --target")
+    return analyze_go_project(root, files)
 
 
 def portable_main(args: list[str]) -> int:
@@ -96,7 +93,8 @@ def portable_main(args: list[str]) -> int:
     try:
         command: str = args[0]
         if command == "analyze-go":
-            return _go_command(args)
+            print(go_report(go_cli_plan(args[1], args[2:])))
+            return 0
         if command == "analyze-python":
             print(python_report(python_cli_plan(args[1], args[2:])))
             return 0

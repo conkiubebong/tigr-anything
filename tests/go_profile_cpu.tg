@@ -1,0 +1,47 @@
+"""Verify inline Go frames, recursive sample accounting, and invalid raw profiles."""
+
+import sys
+from anything import GoCpuReport, GoPortPlan, analyze_go_project, decode_go_cpu_profile
+
+
+def reject(root: str, plan: GoPortPlan, raw: str) -> None:
+    try:
+        decode_go_cpu_profile(root, plan, raw)
+        assert False
+    except ValueError:
+        pass
+
+
+def main(root: str) -> int:
+    plan: GoPortPlan = analyze_go_project(root, ["hot/hot.go", "hot/hot_test.go"])
+    raw: str = (
+        "Samples:\ncpu/nanoseconds[dflt] samples/count\n"
+        "          10  1: 1 2\n"
+        "                region:[workload]\n"
+        "          20  2: 3 1 2\n"
+        "Locations\n"
+        "     1: 0x1 M=1 [F] example.org/profile/hot.Mix " + root + "/hot/hot.go:6:0 s=4\n"
+        "             example.org/profile/hot.Work " + root + "/hot/hot.go:15:0 s=14\n"
+        "     2: 0x2 example.org/profile/hot.Work " + root + "/hot/hot.go:17:0 s=14\n"
+        "     3: 0x3\n"
+        "Mappings\n"
+    )
+    report: GoCpuReport = decode_go_cpu_profile(root, plan, raw)
+    assert report.sample_ns == 30 and report.project_self_ns == 10
+    assert len(report.functions) == 2
+    assert report.functions[0].line == 4 and report.functions[0].candidate
+    assert report.functions[0].self_ns == 10 and report.functions[0].total_ns == 30
+    assert report.functions[0].callers[1] == 30
+    assert report.functions[1].self_ns == 0 and report.functions[1].total_ns == 30
+    plan.groups[0].dependency_blocked = True
+    assert not decode_go_cpu_profile(root, plan, raw).functions[0].candidate
+    reject(root, plan, raw.replace("cpu/nanoseconds", "alloc_space/bytes"))
+    reject(root, plan, raw.replace(": 3 1 2", ": 9 1 2"))
+    reject(root, plan, raw.replace("3: 0x3", "2: 0x3"))
+    reject(root, plan, raw.replace("10  1:", "9223372036854775809  1:"))
+    reject(root, plan, raw.replace("Mappings", ""))
+    print("PASS Go profile inline stacks, recursive cumulative time, external leaves, and invalid records")
+    return 0
+
+
+sys.exit(main(sys.argv[len(sys.argv) - 1]))

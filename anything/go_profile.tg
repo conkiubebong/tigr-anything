@@ -1,0 +1,233 @@
+"""Read sampled CPU stacks from Go pprof and attribute them to a migration plan."""
+
+from .go_project import GoPackage, GoPortPlan
+
+
+class GoCpuFunction:
+    """A profiled Go symbol and its exact sampled CPU totals in nanoseconds."""
+    file: str
+    symbol: str
+    line: int
+    package: str
+    candidate: bool
+    named: bool
+    self_ns: int
+    total_ns: int
+    callers: dict[int, int]
+
+    def __init__(self, file: str, symbol: str, line: int, package: str, candidate: bool, named: bool):
+        """Initialize a frame; caller keys index the containing report's function list."""
+        self.file = file
+        self.symbol = symbol
+        self.line = line
+        self.package = package
+        self.candidate = candidate
+        self.named = named
+        self.self_ns = 0
+        self.total_ns = 0
+        self.callers = {}
+
+
+class GoCpuReport:
+    """The full sample duration and project functions in first-location order."""
+    sample_ns: int
+    project_self_ns: int
+    functions: list[GoCpuFunction]
+
+    def __init__(self):
+        """Initialize an empty report before reading the profile."""
+        self.sample_ns = 0
+        self.project_self_ns = 0
+        self.functions = []
+
+
+def _words(line: str) -> list[str]:
+    return [word for word in line.strip().replace("\t", " ").split(" ") if word != ""]
+
+
+def _decimal(token: str) -> bool:
+    if token == "":
+        return False
+    for char in token:
+        if char < "0" or char > "9":
+            return False
+    return True
+
+
+def _number(token: str) -> int:
+    if not _decimal(token):
+        raise ValueError("expected a nonnegative pprof integer")
+    value: int = 0
+    for char in token:
+        digit: int = ord(char) - 48
+        if value > (9223372036854775807 - digit) // 10:
+            raise ValueError("pprof integer exceeds signed 64-bit range")
+        value = value * 10 + digit
+    return value
+
+
+def _path(file: str, fold: bool) -> str:
+    value: str = file.replace("\\", "/")
+    while value.startswith("./"):
+        value = value[2:]
+    return value.lower() if fold else value
+
+
+def _frame(text: str, start: int, base: str, fold: bool, owners: dict[str, GoPackage],
+           blocked: set[str], files: dict[str, str], ids: dict[str, int], report: GoCpuReport) -> int:
+    words: list[str] = _words(text)
+    if len(words) <= start or words[start] == "??":
+        return -1
+    symbol: str = words[start]
+    split: int = text.find(symbol + " ")
+    if split < 0 or len(words) < start + 3 or not words[len(words) - 1].startswith("s="):
+        raise ValueError("invalid pprof source frame")
+    position: str = text[split + len(symbol) + 1:].strip()
+    fields: list[str] = position.split(" s=")
+    prefix: str = " s=".join(fields[:len(fields) - 1])
+    place: list[str] = prefix.split(":")
+    if len(place) < 3:
+        raise ValueError("invalid pprof source location")
+    file: str = _path(":".join(place[:len(place) - 2]), fold)
+    if file.startswith(base):
+        file = file[len(base):]
+    if file not in owners:
+        return -1
+    line: int = _number(fields[len(fields) - 1].split("(")[0])
+    ident: str = file + "\0" + symbol + "\0" + str(line)
+    if ident not in ids:
+        pkg: GoPackage = owners[file]
+        segments: list[str] = symbol.split(".")
+        short: str = segments[len(segments) - 1]
+        named: bool = not (short.startswith("func") and _decimal(short[4:]))
+        eligible: bool = named and short in pkg.exports and pkg.reachable and file not in blocked and not file.endswith("_test.go")
+        ids[ident] = len(report.functions)
+        report.functions.append(GoCpuFunction(files[file], symbol, line, pkg.path, eligible, named))
+    return ids[ident]
+
+
+def _merge(report: GoCpuReport, stack: list[int], ns: int) -> None:
+    if ns > 9223372036854775807 - report.sample_ns:
+        raise ValueError("pprof sample time exceeds signed 64-bit range")
+    report.sample_ns += ns
+    leaf: int = stack[0]
+    if leaf >= 0:
+        report.functions[leaf].self_ns += ns
+        report.project_self_ns += ns
+    seen: set[int] = set()
+    previous: int = -1
+    for index in range(len(stack) - 1, -1, -1):
+        frame: int = stack[index]
+        if frame < 0:
+            continue
+        function: GoCpuFunction = report.functions[frame]
+        if frame not in seen:
+            function.total_ns += ns
+            seen.add(frame)
+            if previous >= 0 and previous != frame:
+                function.callers[previous] = function.callers.get(previous, 0) + ns
+        if function.named:
+            previous = frame
+
+
+def decode_go_cpu_profile(root: str, plan: GoPortPlan, raw: str) -> GoCpuReport:
+    """Decode a Go CPU report from go tool pprof -raw and match inventoried files.
+
+    Times are sampled nanoseconds. Recursive frames count once per sample for
+    cumulative time. Unmatched leaf frames keep their exclusive time outside
+    the project. Raise ValueError on invalid CPU profile data.
+    """
+    if root == "" or len(raw) > 8388608 or "\0" in raw:
+        raise ValueError("invalid pprof input or profile exceeds 8 MiB")
+    base: str = root.replace("\\", "/")
+    fold: bool = (len(base) > 1 and base[1] == ":") or base.startswith("//")
+    base = _path(base, fold)
+    if not base.endswith("/"):
+        base += "/"
+    owners: dict[str, GoPackage] = {}
+    files: dict[str, str] = {}
+    blocked: set[str] = set()
+    for pkg in plan.packages:
+        for file in pkg.files + pkg.tests:
+            key: str = _path(file, fold)
+            owners[key] = pkg
+            files[key] = file
+    for group in plan.groups:
+        if group.status == "blocked" or group.dependency_blocked:
+            for file in group.files:
+                blocked.add(_path(file, fold))
+    report: GoCpuReport = GoCpuReport()
+    rows: list[str] = raw.split("\n")
+    samples: int = -1
+    location_start: int = -1
+    mapping_start: int = -1
+    for i in range(len(rows)):
+        marker: str = rows[i].strip()
+        if marker == "Samples:":
+            samples = i
+        elif marker == "Locations":
+            location_start = i
+        elif marker == "Mappings":
+            mapping_start = i
+            break
+    if samples < 0 or location_start <= samples + 1 or mapping_start <= location_start:
+        raise ValueError("expected pprof Samples, Locations and Mappings sections")
+    columns: list[str] = _words(rows[samples + 1])
+    cpu: int = -1
+    for i in range(len(columns)):
+        if columns[i].split("[")[0] == "cpu/nanoseconds":
+            cpu = i
+    if cpu < 0:
+        raise ValueError("pprof input has no CPU nanosecond samples")
+
+    ids: dict[str, int] = {}
+    locations: list[list[int]] = []
+    location_index: dict[int, int] = {}
+    current: int = -1
+    for i in range(location_start + 1, mapping_start):
+        text: str = rows[i].strip()
+        if text == "":
+            continue
+        colon: int = text.find(":")
+        start: int = 0
+        if colon >= 0 and _decimal(text[:colon]):
+            location: int = _number(text[:colon])
+            if location in location_index:
+                raise ValueError("duplicate pprof location")
+            current = len(locations)
+            location_index[location] = current
+            locations.append([])
+            text = text[colon + 1:].strip()
+            words: list[str] = _words(text)
+            if len(words) == 0:
+                raise ValueError("missing pprof address")
+            start = 1
+            while start < len(words) and (words[start].startswith("M=") or words[start] == "[F]"):
+                start += 1
+        if current < 0:
+            raise ValueError("pprof inline frame has no location")
+        locations[current].append(_frame(text, start, base, fold, owners, blocked, files, ids, report))
+
+    for i in range(samples + 2, location_start):
+        row: str = rows[i].strip()
+        if row == "" or rows[i].startswith("                "):
+            continue
+        delimiter: int = row.find(":")
+        if delimiter < 0:
+            raise ValueError("invalid pprof sample")
+        values: list[str] = _words(row[:delimiter])
+        if len(values) != len(columns):
+            raise ValueError("pprof sample does not match its header")
+        ns: int = _number(values[cpu])
+        stack: list[int] = []
+        for token in _words(row[delimiter + 1:]):
+            location: int = _number(token)
+            if location not in location_index:
+                raise ValueError("pprof sample references an unknown location")
+            stack += locations[location_index[location]]
+        if len(stack) == 0:
+            raise ValueError("pprof sample has no stack")
+        _merge(report, stack, ns)
+    if report.sample_ns == 0:
+        raise ValueError("pprof input has no positive CPU samples")
+    return report

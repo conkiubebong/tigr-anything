@@ -1,0 +1,54 @@
+"""Rank a saved Go CPU profile using the native migration CLI."""
+
+import fs
+from anything import GoCpuFunction, GoCpuReport, GoPortPlan, decode_go_cpu_profile
+from json_wire import json_string
+from portable_commands import go_cli_plan
+
+
+def _rank(report: GoCpuReport, candidates_only: bool) -> list[GoCpuFunction]:
+    rows: list[GoCpuFunction] = []
+    for function in report.functions:
+        if function.total_ns == 0 or (candidates_only and (not function.candidate or function.self_ns == 0)):
+            continue
+        at: int = 0
+        while at < len(rows):
+            other: GoCpuFunction = rows[at]
+            if function.self_ns > other.self_ns or (function.self_ns == other.self_ns and function.symbol < other.symbol):
+                break
+            at += 1
+        if at < 20:
+            rows.insert(at, function)
+        if len(rows) > 20:
+            rows.pop()
+    return rows
+
+
+def _frames_json(report: GoCpuReport, rows: list[GoCpuFunction]) -> str:
+    entries: list[str] = []
+    for row in rows:
+        callers: list[str] = []
+        for index in row.callers.keys():
+            caller: GoCpuFunction = report.functions[index]
+            callers.append('{"symbol":' + json_string(caller.symbol) + ',"file":' + json_string(caller.file) +
+                           ',"line":' + str(caller.line) + ',"totalNs":' + str(row.callers[index]) + '}')
+        entries.append('{"symbol":' + json_string(row.symbol) + ',"file":' + json_string(row.file) +
+                       ',"line":' + str(row.line) + ',"package":' + json_string(row.package) +
+                       ',"selfNs":' + str(row.self_ns) + ',"totalNs":' + str(row.total_ns) +
+                       ',"callers":[' + ",".join(callers) + ']}')
+    return "[" + ",".join(entries) + "]"
+
+
+def rank_go_profile(root: str, path: str, inventory: list[str]) -> int:
+    """Read a local go tool pprof -raw file and print ranked JSON or raise ValueError."""
+    if path == "" or "\0" in path or not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("expected a saved raw Go CPU profile")
+    plan: GoPortPlan = go_cli_plan(root, inventory)
+    report: GoCpuReport = decode_go_cpu_profile(root, plan, fs.read_text(path))
+    hotspots: list[GoCpuFunction] = _rank(report, False)
+    if len(hotspots) == 0:
+        raise ValueError("Go profile has no functions from the supplied inventory")
+    print('{"schema":"tigr-anything/go-cpu-profile@1","sampleNs":' + str(report.sample_ns) +
+          ',"projectSelfNs":' + str(report.project_self_ns) + ',"hotspots":' + _frames_json(report, hotspots) +
+          ',"candidates":' + _frames_json(report, _rank(report, True)) + '}')
+    return 0
