@@ -1,0 +1,98 @@
+"""Windows service lifetime under a private Job Object."""
+
+import mem
+from anything.process_windows import _close, _create, _last_error, _open, _quote, _terminate, _wait, _wide
+from anything.process_windows_job import open_job, start_job_process, wait_job, _sleep, _ticks
+
+
+class ServiceProcess:
+    """Handles to a suspended-then-started process and its private job."""
+    root: int
+    job: int
+
+    def __init__(self, root: int, job: int):
+        """Own the handles until the service has been stopped."""
+        self.root = root
+        self.job = job
+
+
+def _spawn(executable: str, args: list[str], cwd: str, job: int, null: int) -> int:
+    startup: int = mem.alloc(128)
+    mem.fill(startup, 0, 128)
+    mem.write_u32(startup, 104)
+    mem.write_u32(startup + 60, 256)  # STARTF_USESTDHANDLES
+    for offset in [80, 88, 96]:
+        mem.write_i64(startup + offset, null)
+    executable_wide: int = _wide(executable)
+    cwd_wide: int = _wide(cwd)
+    command: int = _wide(" ".join([_quote(executable)] + [_quote(arg) for arg in args]))
+    try:
+        # CREATE_NO_WINDOW | CREATE_SUSPENDED. Join the job before running user code.
+        if _create(executable_wide, command, 0, 0, 1, 134217732, 0, cwd_wide, startup, startup + 104) == i32(0):
+            raise OSError("cannot launch HTTP service: " + str(int(_last_error())))
+        root: int = mem.read_i64(startup + 104)
+        thread: int = mem.read_i64(startup + 112)
+        error: int = start_job_process(job, root, thread)
+        _close(thread)
+        if error != 0:
+            _terminate(root, 1)
+            _wait(root, 4294967295)
+            _close(root)
+            raise OSError("cannot assign or resume HTTP service: " + str(error))
+        return root
+    finally:
+        mem.free(startup)
+        mem.free(executable_wide)
+        mem.free(cwd_wide)
+        mem.free(command)
+
+
+def start_service(executable: str, args: list[str], cwd: str) -> ServiceProcess:
+    """Start a service with streams detached, inheriting the environment."""
+    name: int = _wide("NUL")
+    security: int = mem.alloc(24)
+    mem.fill(security, 0, 24)
+    mem.write_u32(security, 24)
+    mem.write_u32(security + 16, 1)
+    null: int = _open(name, 3221225472, 3, security, 3, 128, 0)
+    mem.free(security)
+    mem.free(name)
+    if null == -1:
+        raise OSError("cannot open HTTP service stream sink: " + str(int(_last_error())))
+    try:
+        job: int = open_job()
+        if job < 0:
+            raise OSError("cannot create HTTP service job: " + str(-job))
+        try:
+            return ServiceProcess(_spawn(executable, args, cwd, job, null), job)
+        except OSError:
+            _close(job)
+            raise
+    finally:
+        _close(null)
+
+
+def service_running(service: ServiceProcess) -> bool:
+    """Check whether the service root remains live."""
+    return _wait(service.root, 0) == u32(258)
+
+
+def stop_service(service: ServiceProcess) -> None:
+    """Terminate and wait for the complete service tree."""
+    try:
+        result: int = wait_job(service.job, 0)
+        if result < 0:
+            raise OSError("cannot stop HTTP service job: " + str(-result))
+    finally:
+        _close(service.root)
+        _close(service.job)
+
+
+def service_clock(service: ServiceProcess) -> int:
+    """Read the host monotonic clock in milliseconds."""
+    return _ticks()
+
+
+def service_pause(ms: int) -> None:
+    """Wait briefly between service readiness probes."""
+    _sleep(ms)

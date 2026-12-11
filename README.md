@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -153,7 +153,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
-| Record a stable HTTP suite and replay saved requests against a loopback port | Native CLI `record-http`, `replay-http`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
+| Record and replay loopback HTTP requests with optional service launch | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
@@ -197,9 +197,24 @@ Start the original and candidate HTTP services on local IPv4 ports. Create a cas
 ./tigr-anything replay-http 8082 reference.tac 5000
 ```
 
-Use the full native toolkit on Windows x64 or glibc Linux x64. The tool opens one connection per case to `127.0.0.1`, sends the method, target, headers and exact body, and reads the response until the peer closes. It supplies Connection and Content-Length and defaults Host to `127.0.0.1`. The caller starts and resets the services.
+Use the full native toolkit on Windows x64 or glibc Linux x64. The tool opens one connection per case to `127.0.0.1`, sends the method, target, headers and exact body, and reads the response until the peer closes. It supplies Connection and Content-Length and defaults Host to `127.0.0.1`. For already running services, the caller starts and resets them. Use the managed commands below to start a fresh process per sweep.
 
-Recording runs the entire suite twice and publishes the tagged HTTP recording only when the decoded responses agree. Replay uses the requests stored in the recording. Case timeouts cover the transport worker and apply per request. Status 0 indicates a match, 1 a behavior difference and 2 an invalid input or failed exchange. The response comparison rules are shared with `diff-http`. This workflow currently supports plain HTTP/1.x on loopback. TLS, service lifecycle automation, session flows and external effects remain separate.
+Recording runs the entire suite twice and publishes the tagged HTTP recording only when the decoded responses agree. Replay uses the requests stored in the recording. Case timeouts cover the transport worker and apply per request. Status 0 indicates a match, 1 a behavior difference and 2 an invalid input or failed exchange. The response comparison rules are shared with `diff-http`. This workflow currently supports plain HTTP/1.x on loopback. TLS, session flows and external effects remain separate.
+
+### Launch a service for each HTTP sweep
+
+Use the managed commands when the toolkit should start the services itself:
+
+```sh
+./tigr-anything record-http-app 8081 cases.json reference.tac 5000 10000 \
+  /scratch/original-a /scratch/original-b /absolute/original-server '{port}'
+./tigr-anything replay-http-app 8082 reference.tac 5000 10000 \
+  /scratch/candidate /absolute/tigr-server '{port}'
+```
+
+Provide absolute executable and working-directory paths. Prepare each working directory with the same initial state before the run. Recording starts a new service for each sweep in the respective directory. Replay starts a single candidate service. The toolkit substitutes a standalone `{port}` argument with the specified port. Pick idle ports and use a service that can immediately rebind its recording port between sweeps. The candidate can use a different port.
+
+The startup timeout waits for a loopback TCP connection. Each request has its own timeout. The toolkit stops the service and its descendants after a completed or failed sweep. Service stdout and stderr go to a sink. Clearing or seeding workspaces, application-specific readiness checks and environment overrides remain caller tasks.
 
 ## Compare saved HTTP responses
 

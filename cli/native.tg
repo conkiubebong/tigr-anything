@@ -12,8 +12,8 @@ from toolkit_version import TOOLKIT_VERSION
 from profile_commands import profile_command
 from go_profile_command import rank_go_profile
 from go_profile_capture import profile_go
-from http_commands import record_http, replay_http
-from http_worker import http_worker
+from http_commands import HttpServiceLaunch, record_http, replay_http
+from http_worker import http_ready_worker, http_worker
 
 
 def _usage() -> None:
@@ -28,6 +28,8 @@ def _usage() -> None:
     print("       tigr-anything rank-go-profile <project-root> <pprof.raw> [--target GOOS GOARCH] [--tag TAG]... <files...>")
     print("       tigr-anything record-http <port> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay-http <port> <reference.tac> <timeout-ms>")
+    print("       tigr-anything record-http-app <port> <cases.json> <reference.tac> <request-ms> <startup-ms> <original-cwd> <repeat-cwd> <service-exe> [args...]")
+    print("       tigr-anything replay-http-app <port> <reference.tac> <request-ms> <startup-ms> <candidate-cwd> <service-exe> [args...]")
     print("       tigr-anything --help | --version")
 
 
@@ -41,6 +43,15 @@ def _number(token: str, minimum: int, maximum: int, name: str) -> int:
     if number < minimum or number > maximum:
         raise ValueError("invalid " + name)
     return number
+
+
+def _workspace_key(path: str) -> str:
+    value: str = path.replace("\\", "/")
+    while len(value) > 1 and value.endswith("/"):
+        value = value[:len(value) - 1]
+    if (len(value) > 1 and value[1] == ":") or value.startswith("//"):
+        return value.lower()
+    return value
 
 
 def _snapshot(path: str) -> list[CliCase]:
@@ -160,9 +171,28 @@ def main(args: list[str]) -> int:
         if command == "rank-go-profile" and len(args) >= 4:
             return rank_go_profile(args[1], args[2], args[3:])
         if command == "record-http" and len(args) == 5:
-            return record_http(_number(args[1], 1, 65535, "port"), args[2], args[3], _number(args[4], 1, 2147483647, "timeout"))
+            external = HttpServiceLaunch("", [], "", 0)
+            return record_http(_number(args[1], 1, 65535, "port"), args[2], args[3],
+                               _number(args[4], 1, 2147483647, "timeout"), external, external)
         if command == "replay-http" and len(args) == 4:
-            return replay_http(_number(args[1], 1, 65535, "port"), args[2], _number(args[3], 1, 2147483647, "timeout"))
+            return replay_http(_number(args[1], 1, 65535, "port"), args[2], _number(args[3], 1, 2147483647, "timeout"),
+                               HttpServiceLaunch("", [], "", 0))
+        if command == "record-http-app" and len(args) >= 9:
+            if args[8] == "" or _workspace_key(args[6]) == _workspace_key(args[7]):
+                raise ValueError("managed record requires a service executable and two distinct workspaces")
+            startup_ms: int = _number(args[5], 1, 2147483647, "startup timeout")
+            original = HttpServiceLaunch(args[8], args[9:], args[6], startup_ms)
+            repeat = HttpServiceLaunch(args[8], args[9:], args[7], startup_ms)
+            return record_http(_number(args[1], 1, 65535, "port"), args[2], args[3],
+                               _number(args[4], 1, 2147483647, "request timeout"), original, repeat)
+        if command == "replay-http-app" and len(args) >= 7:
+            if args[6] == "":
+                raise ValueError("managed replay requires a service executable")
+            service = HttpServiceLaunch(args[6], args[7:], args[5], _number(args[4], 1, 2147483647, "startup timeout"))
+            return replay_http(_number(args[1], 1, 65535, "port"), args[2],
+                               _number(args[3], 1, 2147483647, "request timeout"), service)
+        if command == "--http-ready-worker" and len(args) == 2:
+            return http_ready_worker(_number(args[1], 1, 65535, "port"))
         if command == "--http-worker" and len(args) == 2:
             return http_worker(_number(args[1], 1, 65535, "port"))
         if command == "gate" and 8 <= len(args) <= 10:
@@ -177,4 +207,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "--http-worker", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "--help", "--version"])))

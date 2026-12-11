@@ -1,0 +1,38 @@
+"""Standalone Tigr counter service for the managed HTTP port fixture."""
+
+import fs
+import net
+import sys
+
+
+def reply(client: int) -> None:
+    request: str = ""
+    while "\r\n\r\n" not in request:
+        incoming: str = net.recv(client, 4096)
+        if incoming == "":
+            return
+        request += incoming
+    if not request.startswith("GET /count HTTP/1.1\r\n"):
+        return
+    count: int = int(fs.read_text("counter.txt")) if fs.exists("counter.txt") else 0
+    count += 1
+    body: str = str(count)
+    fs.write_text("counter.txt", body)
+    response: str = ("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
+                     str(len(body)) + "\r\n\r\n" + body)
+    offset: int = 0
+    while offset < len(response):
+        sent: int = net.send(client, response[offset:])
+        if sent <= 0:
+            return
+        offset += sent
+
+
+listener: int = net.tcp_listen("127.0.0.1", int(sys.argv[len(sys.argv) - 1]))
+if listener < 0:
+    sys.exit(3)
+while True:
+    client: int = net.tcp_accept(listener)
+    if client >= 0:
+        reply(client)
+        net.close(client)

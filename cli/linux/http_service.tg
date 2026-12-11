@@ -1,0 +1,92 @@
+"""Linux service lifetime in the native CLI's dedicated subreaper."""
+
+import mem
+from anything.process_linux import _allocate, _c_string, _close, _duplicate, _errno, _exit, _fork, _free, _wait
+from anything.process_linux_tree import TREE_SCRATCH_BYTES, monotonic_ms, open_tree, terminate_tree, _sleep
+
+
+@extern("C", dll="libc.so.6", name="chdir")
+def _chdir(path: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="execv")
+def _execv(executable: int, argv: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="open")
+def _open(path: int, flags: int, mode: int) -> i32:
+    pass
+
+
+class ServiceProcess:
+    """The service root, procfs children listing and reaper scratch."""
+    root: int
+    children: int
+    info: int
+
+    def __init__(self, root: int, children: int):
+        """Own the dedicated service tree until cleanup."""
+        self.root = root
+        self.children = children
+        self.info = _allocate(TREE_SCRATCH_BYTES)
+
+
+def start_service(executable: str, args: list[str], cwd: str) -> ServiceProcess:
+    """Start a service and arrange for orphaned descendants to be reaped."""
+    proc_path: int = _c_string("/proc/thread-self/children")
+    children: int = open_tree(proc_path)
+    _free(proc_path)
+    if children < 0:
+        raise OSError("cannot open HTTP service tree: " + str(-children))
+    directory: int = _c_string(cwd)
+    null_path: int = _c_string("/dev/null")
+    argv: int = _allocate(8 * (len(args) + 2))
+    mem.write_i64(argv, _c_string(executable))
+    for i in range(len(args)):
+        mem.write_i64(argv + 8 * (i + 1), _c_string(args[i]))
+    root: int = int(_fork())
+    if root == 0:
+        fd: int = int(_open(null_path, 2, 0))
+        if fd >= 0 and _chdir(directory) == i32(0) and _duplicate(fd, 0) >= i32(0) and _duplicate(fd, 1) >= i32(0) and _duplicate(fd, 2) >= i32(0):
+            if fd > 2:
+                _close(fd)
+            _execv(mem.read_i64(argv), argv)
+        _exit(127)
+    error: int = _errno()
+    _free(directory)
+    _free(null_path)
+    for i in range(len(args) + 1):
+        _free(mem.read_i64(argv + 8 * i))
+    _free(argv)
+    if root < 0:
+        _close(children)
+        raise OSError("cannot launch HTTP service: " + str(error))
+    return ServiceProcess(root, children)
+
+
+def service_running(service: ServiceProcess) -> bool:
+    """Check the original service root without waiting."""
+    return _wait(service.root, service.info, 1) == i32(0)
+
+
+def stop_service(service: ServiceProcess) -> None:
+    """Terminate and reap the service root and any adopted descendants."""
+    try:
+        error: int = terminate_tree(service.children, service.info)
+        if error != 0:
+            raise OSError("cannot stop HTTP service tree: " + str(error))
+    finally:
+        _close(service.children)
+        _free(service.info)
+
+
+def service_clock(service: ServiceProcess) -> int:
+    """Read the host monotonic clock in milliseconds."""
+    return monotonic_ms(service.info + 8)
+
+
+def service_pause(ms: int) -> None:
+    """Wait briefly between service readiness probes."""
+    _sleep(ms * 1000)
