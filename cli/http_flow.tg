@@ -1,0 +1,172 @@
+"""Validate sequential HTTP bindings and resolve them within one sweep."""
+
+from anything import HttpResponseCapture
+from anything.cli_workflow import CliInvocation
+from http_flow_json import check_pointer, pointer_token, project_json
+from json_wire import framed_object, json_string, json_text, utf8_bytes, utf8_line
+from tigr_json import JsonObject
+
+
+class HttpFlow:
+    """A request target with optional segment bindings and response instructions."""
+    target: str
+    expect_status: int
+    captures: dict[str, str]
+    references: dict[str, str]
+
+    def __init__(self, target: str, expect_status: int):
+        """Store the target and expected final HTTP status."""
+        self.target = target
+        self.expect_status = expect_status
+        self.captures = {}
+        self.references = {}
+
+
+def _identifier(name: str) -> bool:
+    if name == "":
+        return False
+    for i in range(len(name)):
+        if name[i] not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_" and (i == 0 or name[i] not in "0123456789"):
+            return False
+    return True
+
+
+def _render_target(target: str, bindings: dict[str, str]) -> str:
+    if not target.startswith("/") or target.startswith("//"):
+        raise ValueError("flow target must be local")
+    for char in target:
+        if ord(char) <= 32 or ord(char) >= 127 or char == "#":
+            raise ValueError("invalid byte in flow target")
+    query_at: int = target.find("?")
+    if query_at < 0:
+        query_at = len(target)
+    query: str = target[query_at:]
+    if "{{" in query or "}}" in query:
+        raise ValueError("flow binding must occupy a whole path segment")
+    segments: list[str] = target[:query_at].split("/")
+    for i in range(len(segments)):
+        segment: str = segments[i]
+        if "{{" in segment or "}}" in segment:
+            name: str = segment[2:len(segment) - 2]
+            if not segment.startswith("{{") or not segment.endswith("}}") or not _identifier(name):
+                raise ValueError("flow binding must occupy a whole path segment")
+            if name not in bindings:
+                raise ValueError("flow path binding has no earlier capture: " + name)
+            segments[i] = _percent_encode(bindings[name])
+    return "/".join(segments) + query
+
+
+def _percent_encode(value: str) -> str:
+    if value == "." or value == "..":
+        raise ValueError("flow binding cannot be a dot path segment")
+    pieces: list[str] = []
+    digits: str = "0123456789ABCDEF"
+    for byte in utf8_bytes(value):
+        char: str = chr(byte)
+        if char in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~":
+            pieces.append(char)
+        else:
+            pieces.append("%" + digits[byte >> 4] + digits[byte & 15])
+    return "".join(pieces)
+
+
+def _flow(source: str, target: str, known: dict[str, str]) -> HttpFlow:
+    doc: JsonObject = framed_object(source)
+    status: int = doc.integer("expect_status", 0)
+    if status < 200 or status > 599 or len(doc.values) != 1 + int(doc.has("capture")) + int(doc.has("response_refs")):
+        raise ValueError("flow requires expect_status and optional capture and response_refs")
+    _render_target(target, known)
+    flow: HttpFlow = HttpFlow(target, status)
+    captures: JsonObject = framed_object(doc.raw("capture", "{}"))
+    for name in captures.values.keys():
+        if not _identifier(name) or name in known:
+            raise ValueError("invalid or duplicate flow capture: " + name)
+        pointer: str = json_text(captures.values[name])
+        check_pointer(pointer)
+        if pointer in flow.references:
+            raise ValueError("conflicting flow response pointers: " + pointer)
+        flow.captures[name] = pointer
+        known[name] = "value"
+        flow.references[pointer] = name
+    refs: JsonObject = framed_object(doc.raw("response_refs", "{}"))
+    for pointer in refs.values.keys():
+        check_pointer(pointer)
+        name: str = json_text(refs.values[pointer])
+        if name not in known:
+            raise ValueError("unknown flow response binding: " + name)
+        if pointer in flow.references and flow.references[pointer] != name:
+            raise ValueError("conflicting flow response pointers: " + pointer)
+        flow.references[pointer] = name
+    return flow
+
+
+def _target_bounds(item: CliInvocation, flow: HttpFlow) -> int:
+    prefix: str = item.args[1] + " " + flow.target + " HTTP/1.1\r\n"
+    if len(item.stdin) < len(prefix) or item.stdin[:len(prefix)] != [ord(char) for char in prefix]:
+        raise ValueError("saved flow request does not match its template")
+    for i in range(len(prefix) - 2, min(len(item.stdin) - 3, 65536 - 3)):
+        if item.stdin[i] == 13 and item.stdin[i + 1] == 10 and item.stdin[i + 2] == 13 and item.stdin[i + 3] == 10:
+            return i + 4
+    raise ValueError("invalid flow request headers")
+
+
+def read_http_flows(inputs: list[CliInvocation]) -> dict[str, HttpFlow]:
+    """Validate the stored flow specification before starting any HTTP process."""
+    known: dict[str, str] = {}
+    flows: dict[str, HttpFlow] = {}
+    for item in inputs:
+        if len(item.args) == 5 and item.args[0] == "HTTP-FLOW1" and item.args[2] in ["", "uuids", "key-order"]:
+            flow: HttpFlow = _flow(item.args[4], item.args[3], known)
+            _target_bounds(item, flow)
+            flows[item.name] = flow
+        elif not (len(item.args) in [2, 3] and item.args[0] == "HTTP1" and
+                  (len(item.args) == 2 or item.args[2] in ["uuids", "key-order"])):
+            raise ValueError("expected an HTTP suite recording")
+    return flows
+
+
+def flow_request(item: CliInvocation, flow: HttpFlow, bindings: dict[str, str]) -> list[int]:
+    """Render captured scalars into complete path segments of one saved request."""
+    texts: dict[str, str] = {}
+    for name in bindings.keys():
+        token: str = bindings[name]
+        texts[name] = json_text(token) if token.startswith('"') else token
+    target: str = _render_target(flow.target, texts)
+    if _target_bounds(item, flow) + len(target) - len(flow.target) > 65536:
+        raise ValueError("rendered flow request headers exceed 64 KiB")
+    start: int = len(item.args[1]) + 1
+    return item.stdin[:start] + [ord(char) for char in target] + item.stdin[start + len(flow.target):]
+
+
+def _scalar(token: str) -> str:
+    if token.startswith('"') and json_text(token) != "":
+        return json_string(json_text(token))
+    negative: bool = token.startswith("-")
+    digits: str = token[1:] if negative else token
+    limit: str = "9223372036854775808" if negative else "18446744073709551615"
+    if digits == "" or len(digits) > len(limit) or (len(digits) == len(limit) and digits > limit):
+        raise ValueError("flow response binding must be a nonempty string or a 64-bit integer")
+    for char in digits:
+        if char not in "0123456789":
+            raise ValueError("flow response binding must be a nonempty string or a 64-bit integer")
+    return "0" if token == "-0" else token
+
+
+def flow_response(flow: HttpFlow, capture: HttpResponseCapture, bindings: dict[str, str]) -> HttpResponseCapture:
+    """Require the declared status and validate response references before masking them."""
+    if capture.status != flow.expect_status:
+        raise ValueError("expected flow status " + str(flow.expect_status) + ", got " + str(capture.status))
+    if len(flow.references) == 0:
+        return capture
+    document: str = utf8_line(capture.body).strip()
+    for name in flow.captures.keys():
+        bindings[name] = _scalar(pointer_token(document, flow.captures[name]))
+    markers: dict[str, str] = {}
+    for pointer in flow.references.keys():
+        name: str = flow.references[pointer]
+        actual: str = _scalar(pointer_token(document, pointer))
+        if actual != bindings[name]:
+            raise ValueError("flow response reference " + pointer + " does not match binding " + name)
+        kind: str = "string" if actual.startswith('"') else "integer"
+        markers[pointer] = '{"$flow_binding":' + json_string(name) + ',"type":' + json_string(kind) + "}"
+    return HttpResponseCapture(capture.status, capture.headers, utf8_bytes(project_json(document, "", markers)))

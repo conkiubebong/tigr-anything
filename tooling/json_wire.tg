@@ -41,6 +41,23 @@ def utf8_line(bytes: list[int]) -> str:
     return "".join(chars)
 
 
+def utf8_bytes(value: str) -> list[int]:
+    """Encode Unicode scalar values as UTF-8 bytes."""
+    result: list[int] = []
+    for char in value:
+        code: int = ord(char)
+        if code < 128:
+            result.append(code)
+        elif code < 2048:
+            result.extend([192 | (code >> 6), 128 | (code & 63)])
+        elif code < 65536:
+            result.extend([224 | (code >> 12), 128 | ((code >> 6) & 63), 128 | (code & 63)])
+        else:
+            result.extend([240 | (code >> 18), 128 | ((code >> 12) & 63),
+                           128 | ((code >> 6) & 63), 128 | (code & 63)])
+    return result
+
+
 def framed_object(source: str) -> JsonObject:
     """Parse exactly one JSON object. Raise ValueError for bad framing or syntax."""
     start: int = 0

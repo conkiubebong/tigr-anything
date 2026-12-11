@@ -155,7 +155,7 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
-| Record and replay loopback HTTP requests with optional service launch and per-case UUID or JSON normalization | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
+| Record and replay loopback HTTP requests with optional service launch, per-case UUID or JSON normalization, and response bindings across steps | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Inspect the optional Python bridge experiment | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object for a signed-integer test slice. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
@@ -201,7 +201,7 @@ Start the original and candidate HTTP services on local IPv4 ports. Create a cas
 
 Use the full native toolkit on Windows x64 or glibc Linux x64. The tool opens one connection per case to `127.0.0.1`, sends the method, target, headers and exact body, and reads the response until the peer closes. It supplies Connection and Content-Length and defaults Host to `127.0.0.1`. For already running services, the caller starts and resets them. Use the managed commands below to start a fresh process per sweep.
 
-Recording runs the entire suite twice and publishes the tagged HTTP recording only when the decoded responses agree. Replay uses the requests stored in the recording. Case timeouts cover the transport worker and apply per request. Status 0 indicates a match, 1 a behavior difference and 2 an invalid input or failed exchange. Cases use the same response comparison rules as `diff-http` by default. This workflow currently supports plain HTTP/1.x on loopback. TLS, session flows and external effects remain separate.
+Recording runs the entire suite twice and publishes the tagged HTTP recording only when the decoded responses agree. Replay uses the requests stored in the recording. Case timeouts cover the transport worker and apply per request. Status 0 indicates a match, 1 a behavior difference and 2 an invalid input or failed exchange. Cases use the same response comparison rules as `diff-http` by default. This workflow currently supports plain HTTP/1.x on loopback. TLS and external effects remain separate.
 
 ### Normalize dynamic UUIDs
 
@@ -218,6 +218,23 @@ The tool compares standalone hexadecimal UUID shapes delimited by ASCII punctuat
 Set `"normalize": "key-order"` or `"normalize": "json"` on an HTTP case. The toolkit compares JSON objects by key and preserves array order. Equivalent string escapes and whitespace around JSON syntax can differ. It also compares JSON objects or arrays on corresponding lines in a newline-delimited body while preserving other lines and line order.
 
 The mode compares valid UTF-8 body content. Number spellings remain exact. A changed record containing duplicate keys or invalid JSON still produces a body mismatch. Status and headers use the usual HTTP comparison rules. The original wire bytes and comparison policy are saved in the recording.
+
+### Record a stateful HTTP flow
+
+Add a `flow` object to cases that capture a response value or reuse a binding. Cases run in manifest order. This example opens a resource and reads it using the identifier returned by that same service.
+
+```json
+{"cases":[
+  {"id":"create","method":"POST","path":"/items",
+   "flow":{"expect_status":201,"capture":{"item":"/id"}}},
+  {"id":"read","method":"GET","path":"/items/{{item}}",
+   "flow":{"expect_status":200,"response_refs":{"/id":"item"}}}
+]}
+```
+
+Each flow step declares a final status from 200 through 599. A JSON pointer may capture a nonempty string or a signed or unsigned 64-bit integer from the response body. Use the binding as a whole path segment in a later flow step. The toolkit percent-encodes the resolved value and rejects dot segments. A response reference checks that the field equals its binding within that run. The comparison masks only the declared fields and preserves their scalar types. Other response fields remain subject to comparison.
+
+Both recording sweeps and candidate replay start with fresh bindings. Use managed commands when the service also needs a fresh process or workspace. Recordings store the path templates, flow instructions, and original response bytes. Replay resolves templates anew from live candidate responses. A wrong status, missing binding, or failed reference stops the flow. Binding substitution is supported in path segments, and captures and references address JSON body fields.
 
 ### Launch a service for each HTTP sweep
 

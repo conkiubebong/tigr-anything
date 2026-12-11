@@ -1,0 +1,72 @@
+"""Resolve JSON response pointers and project validated binding fields."""
+
+from json_wire import json_string, json_text
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+
+
+def check_pointer(pointer: str) -> None:
+    """Require a non-root JSON pointer with valid escapes."""
+    if not pointer.startswith("/"):
+        raise ValueError("flow response pointer must start with /")
+    i: int = 0
+    while i < len(pointer):
+        if pointer[i] == "~":
+            i += 1
+            if i >= len(pointer) or pointer[i] not in "01":
+                raise ValueError("invalid flow response pointer escape")
+        i += 1
+
+
+def pointer_token(document: str, pointer: str) -> str:
+    """Look up a parsed JSON value, returning its original token."""
+    token: str = document.strip()
+    for part in pointer.split("/")[1:]:
+        key: str = part.replace("~1", "/").replace("~0", "~")
+        if token.startswith("{"):
+            obj: JsonObject = parse_object(token)
+            token = obj.raw(key, "")
+        elif token.startswith("["):
+            array: JsonArray = parse_array(token)
+            index: int = 0
+            if key == "" or (len(key) > 1 and key.startswith("0")):
+                raise ValueError("invalid flow array index: " + pointer)
+            for char in key:
+                if char not in "0123456789":
+                    raise ValueError("invalid flow array index: " + pointer)
+                if index >= len(array.values):
+                    raise ValueError("missing or invalid flow response pointer: " + pointer)
+                index = index * 10 + ord(char) - 48
+            token = array.raw(index, "")
+        else:
+            token = ""
+        if token == "":
+            raise ValueError("missing or invalid flow response pointer: " + pointer)
+    return token
+
+
+def project_json(token: str, pointer: str, markers: dict[str, str]) -> str:
+    """Sort object keys and substitute markers at validated scalar pointers."""
+    if pointer in markers:
+        return markers[pointer]
+    if token.startswith("{"):
+        obj: JsonObject = parse_object(token)
+        if obj.error_code != 0:
+            raise ValueError("invalid flow JSON response object")
+        keys: list[str] = list(obj.values.keys())
+        keys.sort()
+        fields: list[str] = []
+        for key in keys:
+            child: str = pointer + "/" + key.replace("~", "~0").replace("/", "~1")
+            fields.append(json_string(key) + ":" + project_json(obj.values[key], child, markers))
+        return "{" + ",".join(fields) + "}"
+    if token.startswith("["):
+        array: JsonArray = parse_array(token)
+        if array.error_code != 0:
+            raise ValueError("invalid flow JSON response array")
+        items: list[str] = []
+        for i in range(len(array.values)):
+            items.append(project_json(array.values[i], pointer + "/" + str(i), markers))
+        return "[" + ",".join(items) + "]"
+    if token.startswith('"'):
+        return json_string(json_text(token))
+    return token

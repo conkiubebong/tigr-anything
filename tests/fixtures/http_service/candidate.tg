@@ -35,6 +35,18 @@ def reply(client: int) -> None:
         send_response(client, "200 OK", 'begin\n{"x":[1,2],"y":false}\n[{"p":1,"q":2}]\nend\n',
                       "", "application/json")
         return
+    if request.startswith("GET /open-flow HTTP/1.1\r\n"):
+        send_response(client, "201 Created", '{"id":42,"items":[{"a/b~":"candidate /\\u00e9"}]}',
+                      "", "application/json")
+        return
+    if request.startswith("GET /read-flow/candidate%20%2F%C3%A9/42?fixed=1 HTTP/1.1\r\n"):
+        send_response(client, "200 OK", '{"token":"candidate /\\u00e9","id":42,"stage":"read"}',
+                      "", "application/json")
+        return
+    if request.startswith("GET /close-flow/42 HTTP/1.1\r\n"):
+        fs.write_text("closed.flag", "1")
+        send_response(client, "200 OK", '{"state":"closed"}', "", "application/json")
+        return
     if not request.startswith("GET /count HTTP/1.1\r\n"):
         return
     initial: int = 0

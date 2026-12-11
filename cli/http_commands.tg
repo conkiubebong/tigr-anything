@@ -7,6 +7,7 @@ from anything.process_result import ProcessResult, check_process_input
 from anything.recording import encode_recording
 from http_case_manifest import read_http_manifest
 from http_io import executable_path
+from http_flow import HttpFlow, flow_request, flow_response, read_http_flows
 from http_normalization import compare_http_case
 from http_seed import HttpSeedFile, absolute_workspace_path, apply_http_seed, check_http_seed
 from workflow_host import publish_recording_bytes, run_process
@@ -32,22 +33,59 @@ class HttpServiceLaunch:
         self.seeds = []
 
 
+class HttpSweep:
+    """Keep the raw capture and comparison view of one complete run."""
+    cases: list[CliCase]
+    projections: dict[str, HttpResponseCapture]
+    flow_failed: bool
+
+    def __init__(self):
+        """Start with no observations."""
+        self.cases = []
+        self.projections = {}
+        self.flow_failed = False
+
+
 def _capture(executable: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
-             phase: str) -> list[CliCase]:
-    result: list[CliCase] = []
+             phase: str, flows: dict[str, HttpFlow]) -> HttpSweep:
+    result: HttpSweep = HttpSweep()
+    bindings: dict[str, str] = {}
     for item in inputs:
-        observed: ProcessResult = run_process(executable, ["--http-worker", str(port)], item.stdin, timeout_ms)
+        in_flow: bool = item.name in flows
+        request: list[int] = item.stdin
+        try:
+            if in_flow:
+                request = flow_request(item, flows[item.name], bindings)
+        except ValueError as error:
+            print(phase, item.name, str(error))
+            result.flow_failed = True
+            return result
+        observed: ProcessResult = run_process(executable, ["--http-worker", str(port)], request, timeout_ms)
         if observed.kind != "exit":
             print(phase, item.name, observed.kind, observed.operation, observed.code)
+            if in_flow:
+                return result
             continue
         if observed.capture.status != 0:
             print(phase, item.name, "HTTP transport failed", observed.capture.status)
+            if in_flow:
+                return result
             continue
         try:
-            decode_http_response(observed.capture.stdout, item.args[1] == "HEAD")
-            result.append(CliCase(item.name, item.args, item.stdin, observed.capture))
+            response: HttpResponseCapture = decode_http_response(observed.capture.stdout, item.args[1] == "HEAD")
         except ValueError as error:
             print(phase, item.name, str(error))
+            if in_flow:
+                return result
+            continue
+        try:
+            if in_flow:
+                result.projections[item.name] = flow_response(flows[item.name], response, bindings)
+        except ValueError as error:
+            print(phase, item.name, str(error))
+            result.flow_failed = True
+            return result
+        result.cases.append(CliCase(item.name, item.args, item.stdin, observed.capture))
     return result
 
 
@@ -88,9 +126,9 @@ def _wait_ready(service: ServiceProcess, worker: str, port: int, timeout_ms: int
 
 
 def _sweep(worker: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
-           phase: str, launch: HttpServiceLaunch) -> list[CliCase]:
+           phase: str, launch: HttpServiceLaunch, flows: dict[str, HttpFlow]) -> HttpSweep:
     if launch.executable == "":
-        return _capture(worker, port, inputs, timeout_ms, phase)
+        return _capture(worker, port, inputs, timeout_ms, phase, flows)
     args: list[str] = [str(port) if arg == "{port}" else arg for arg in launch.args]
     if not absolute_workspace_path(launch.executable):
         raise ValueError("managed HTTP service requires an absolute executable and workspace")
@@ -102,21 +140,26 @@ def _sweep(worker: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
     service: ServiceProcess = start_service(launch.executable, args, launch.cwd)
     try:
         _wait_ready(service, worker, port, launch.startup_ms, launch.ready)
-        return _capture(worker, port, inputs, timeout_ms, phase)
+        return _capture(worker, port, inputs, timeout_ms, phase, flows)
     finally:
         stop_service(service)
 
 
-def _matches(reference: list[CliCase], comparison: list[CliCase]) -> bool:
+def _matches(reference: HttpSweep, comparison: HttpSweep) -> bool:
     expected: dict[str, CliCase] = {}
-    for case in reference:
+    for case in reference.cases:
         expected[case.name] = case
     matched: bool = True
-    for case in comparison:
-        head: bool = case.args[1] == "HEAD"
-        differences: list[Difference] = compare_http_case(
-            decode_http_response(expected[case.name].result.stdout, head),
-            decode_http_response(case.result.stdout, head), case.args)
+    for case in comparison.cases:
+        args: list[str] = case.args
+        head: bool = args[1] == "HEAD"
+        if len(args) == 5:
+            args = args[:2] if args[2] == "" else args[:3]
+        left: HttpResponseCapture = (reference.projections[case.name] if case.name in reference.projections
+                                     else decode_http_response(expected[case.name].result.stdout, head))
+        right: HttpResponseCapture = (comparison.projections[case.name] if case.name in comparison.projections
+                                      else decode_http_response(case.result.stdout, head))
+        differences: list[Difference] = compare_http_case(left, right, args)
         for item in differences:
             print(case.name, item.channel, item.offset)
             matched = False
@@ -127,19 +170,24 @@ def record_http(port: int, manifest: str, destination: str, timeout_ms: int,
                 original: HttpServiceLaunch, repeat: HttpServiceLaunch) -> int:
     """Record two stable semantic captures before publishing an HTTP suite."""
     inputs: list[CliInvocation] = read_http_manifest(manifest)
+    flows: dict[str, HttpFlow] = read_http_flows(inputs)
     if original.executable != "":
         if check_http_seed(original.cwd, original.seeds) == check_http_seed(repeat.cwd, repeat.seeds):
             raise ValueError("managed record requires two distinct workspaces")
     executable: str = executable_path()
-    baseline: list[CliCase] = _sweep(executable, port, inputs, timeout_ms, "original", original)
-    if len(baseline) != len(inputs):
+    baseline: HttpSweep = _sweep(executable, port, inputs, timeout_ms, "original", original, flows)
+    if baseline.flow_failed:
+        return 1
+    if len(baseline.cases) != len(inputs):
         return 2
-    repeated: list[CliCase] = _sweep(executable, port, inputs, timeout_ms, "repeat", repeat)
-    if len(repeated) != len(inputs):
+    repeated: HttpSweep = _sweep(executable, port, inputs, timeout_ms, "repeat", repeat, flows)
+    if repeated.flow_failed:
+        return 1
+    if len(repeated.cases) != len(inputs):
         return 2
     if not _matches(baseline, repeated):
         return 1
-    error: int = publish_recording_bytes(destination, encode_recording(baseline))
+    error: int = publish_recording_bytes(destination, encode_recording(baseline.cases))
     if error != 0:
         print("HTTP recording publication failed", error)
         return 2
@@ -152,17 +200,26 @@ def replay_http(port: int, path: str, timeout_ms: int, candidate: HttpServiceLau
     if not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("HTTP recording file does not exist")
     reference: list[CliCase] = read_recording(path)
-    for case in reference:
-        tagged: bool = len(case.args) == 2 or (len(case.args) == 3 and case.args[2] in ["uuids", "key-order"])
-        if not tagged or case.args[0] != "HTTP1" or case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
-            raise ValueError("expected an HTTP suite recording")
-        decode_http_response(case.result.stdout, case.args[1] == "HEAD")
     inputs: list[CliInvocation] = recorded_inputs(reference)
+    flows: dict[str, HttpFlow] = read_http_flows(inputs)
+    baseline: HttpSweep = HttpSweep()
+    baseline.cases = reference
+    bindings: dict[str, str] = {}
+    for i in range(len(reference)):
+        case: CliCase = reference[i]
+        if case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
+            raise ValueError("expected an HTTP suite recording")
+        response: HttpResponseCapture = decode_http_response(case.result.stdout, case.args[1] == "HEAD")
+        if case.name in flows:
+            flow_request(inputs[i], flows[case.name], bindings)
+            baseline.projections[case.name] = flow_response(flows[case.name], response, bindings)
     if candidate.executable != "":
         check_http_seed(candidate.cwd, candidate.seeds)
-    actual: list[CliCase] = _sweep(executable_path(), port, inputs, timeout_ms, "candidate", candidate)
-    matched: bool = _matches(reference, actual)
-    if len(actual) != len(inputs):
+    actual: HttpSweep = _sweep(executable_path(), port, inputs, timeout_ms, "candidate", candidate, flows)
+    if actual.flow_failed:
+        return 1
+    matched: bool = _matches(baseline, actual)
+    if len(actual.cases) != len(inputs):
         return 2
     if not matched:
         return 1
