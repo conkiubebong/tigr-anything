@@ -10,6 +10,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
+| Build a standalone native toolkit bundle with CLI, MCP, plugin and Skill | `packaging/build_portable.py` on Windows x64 or glibc Linux x64 | `packaging/`, `cli/native.tg`, `mcp/main.tg` |
 | Agent tool discovery, Rust crate analysis and saved-recording comparison over MCP stdio | `analyze_rust`, `diff_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
 | Record a JSON CLI suite, replay both executables against one snapshot, and gate elapsed time, CPU time, or peak RSS | Native `tigr-anything record`, `replay`, and `gate` | `cli/native.tg`, `cli/case_manifest.tg`, platform workflow and benchmark modules |
 | CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
@@ -30,12 +31,14 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
 | `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
 | `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
-| `cli/native.tg` | Native CLI including saved-reference gates | Built-in `fs`, `sys`, `anything`, `case_manifest`, `portable_commands`, platform `workflow_host` |
+| `cli/native.tg` | Native CLI including saved-reference gates | Built-in `fs`, `sys`, `anything`, `case_manifest`, `portable_commands`, platform `workflow_host`, `toolkit_version` |
 | `cli/case_manifest.tg` | Exact argv and stdin manifest parser | Built-in `fs`, `anything.cli_workflow`, `json_wire`, `tigr_json` |
 | `cli/{windows,linux}/workflow_host.tg` | Platform selection for recording, replay, and benchmarking | Platform `anything.cli_*` and `anything.benchmark_*` |
 | `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.recording`, `.replay`, `.rust_project` |
 | `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `json_wire` |
-| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `json_wire` |
+| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `json_wire`, `toolkit_version` |
+| `tooling/toolkit_version.tg` | Shared native CLI and MCP version | None |
+| `packaging/build_portable.py` | Portable toolkit archive and checksum manifest | Python standard library, DaoMai, `tigr_json` source and license |
 | `tooling/json_wire.tg` | UTF-8 and JSON message framing | `tigr_json` |
 | `mcp/windows/mcp_stdin.tg`, `mcp/linux/mcp_stdin.tg` | Platform stdin | Windows UCRT or Linux glibc |
 | `.codex-plugin/plugin.json`, `.mcp.json` | Codex Skill and MCP launch configuration | `skills/tigr-anything`, native `tigr-anything-mcp` on PATH |

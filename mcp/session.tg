@@ -4,6 +4,7 @@ from tigr_json import JsonObject
 from anything import CaseMismatch
 from anything.tool_reports import diff_recordings, diff_report, rust_report
 from json_wire import framed_object, json_string, json_text
+from toolkit_version import TOOLKIT_VERSION
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (
@@ -132,4 +133,5 @@ class McpSession:
         if client.text("name", "") == "" or client.text("version", "") == "":
             return rpc_error(identifier, -32602, "Missing client name or version")
         self.initialized = True
-        return _rpc_result(identifier, '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tigr-anything","version":"0.1.0"}}')
+        server: str = '{"name":"tigr-anything","version":' + json_string(TOOLKIT_VERSION) + '}'
+        return _rpc_result(identifier, '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":' + server + '}')

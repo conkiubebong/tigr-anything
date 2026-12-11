@@ -7,14 +7,15 @@ from anything import gate_cli_benchmark, gate_cli_resource, read_recording
 from case_manifest import read_case_manifest
 from portable_commands import cli_arguments, portable_main, portable_usage
 from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
+from toolkit_version import TOOLKIT_VERSION
 
 
-def _usage() -> int:
+def _usage() -> None:
     portable_usage()
     print("       tigr-anything record <original-exe> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay <candidate-exe> <reference.tac> <timeout-ms>")
     print("       tigr-anything gate <reference.tac> <case-id> <original-exe> <candidate-exe> <trials> <timeout-ms> <elapsed-permille> [cpu-permille] [rss-permille]")
-    return 2
+    print("       tigr-anything --help | --version")
 
 
 def _number(token: str, minimum: int, maximum: int, name: str) -> int:
@@ -117,8 +118,15 @@ def _gate_case(baseline: list[CliCase], case: CliCase, original: str, candidate:
 def main(args: list[str]) -> int:
     """Run the native workflow, returning 0, 1 for behavioral/performance failure, or 2 for errors."""
     if len(args) == 0:
-        return _usage()
+        _usage()
+        return 2
     command: str = args[0]
+    if len(args) == 1 and command == "--help":
+        _usage()
+        return 0
+    if len(args) == 1 and command == "--version":
+        print("tigr-anything " + TOOLKIT_VERSION)
+        return 0
     try:
         if command in ["analyze-rust", "diff"]:
             return portable_main(args)
@@ -136,7 +144,8 @@ def main(args: list[str]) -> int:
     except OSError as error:
         print(str(error))
         return 2
-    return _usage()
+    _usage()
+    return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "diff", "record", "replay", "gate"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "diff", "record", "replay", "gate", "--help", "--version"])))

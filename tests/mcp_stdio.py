@@ -15,18 +15,23 @@ def messages(stream, output):
     output.put(None)
 
 
-def exercise(plugin_root, cli, fixture, scratch):
+def exercise(plugin_root, cli, fixture, scratch, env=None):
     manifest = json.loads((plugin_root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
     skill = plugin_root / manifest["skills"] / "tigr-anything" / "SKILL.md"
     assert skill.read_text(encoding="utf-8").startswith("---\nname: tigr-anything\n")
     server_config = json.loads((plugin_root / manifest["mcpServers"]).read_text(encoding="utf-8"))
     command = server_config["mcpServers"]["tigr-anything"]
-    server = shutil.which(command["command"], path=str(scratch))
+    bundled = command["command"].startswith("${PLUGIN_ROOT}/")
+    if bundled:
+        server = plugin_root / command["command"].removeprefix("${PLUGIN_ROOT}/")
+        assert server.is_file(), command
+    else:
+        server = shutil.which(command["command"], path=str(scratch))
     assert server, command
     unicode_crate = scratch / "rust-🐯"
     shutil.copytree(fixture, unicode_crate, dirs_exist_ok=True)
     proc = subprocess.Popen(
-        [server, *command["args"]], cwd=scratch, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        [server, *command["args"]], cwd=scratch, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     replies = Queue()
     thread = Thread(target=messages, args=(proc.stdout, replies), daemon=True)
@@ -57,11 +62,13 @@ def exercise(plugin_root, cli, fixture, scratch):
             "capabilities": {},
         })["result"]
         assert init["protocolVersion"] == "2025-06-18" and "tools" in init["capabilities"]
+        if bundled:
+            assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
         assert [tool["name"] for tool in tools] == ["analyze_rust", "diff_recordings"]
 
-        cli_analysis = subprocess.check_output([cli, "analyze-rust", str(unicode_crate)], cwd=scratch)
+        cli_analysis = subprocess.check_output([cli, "analyze-rust", str(unicode_crate)], cwd=scratch, env=env)
         analyzed = result("port-🐯", "analyze_rust", {"root": str(unicode_crate)})
         assert analyzed["structuredContent"]["report"] == "\n".join(cli_analysis.decode().splitlines())
         assert "start src/wallet/limits.rs" in analyzed["content"][0]["text"]
@@ -70,7 +77,7 @@ def exercise(plugin_root, cli, fixture, scratch):
         assert result(7, "analyze_rust", {"root": str(unicode_crate)})["content"] == analyzed["content"]
 
         for candidate, expected in (("matching.tac", 0), ("regressed.tac", 1)):
-            native = subprocess.run([cli, "diff", "reference.tac", candidate], cwd=scratch, capture_output=True)
+            native = subprocess.run([cli, "diff", "reference.tac", candidate], cwd=scratch, env=env, capture_output=True)
             assert native.returncode == expected, native
             response = result(8 + expected, "diff_recordings", {"reference": "reference.tac", "candidate": candidate})
             assert response["structuredContent"]["matched"] == (expected == 0)

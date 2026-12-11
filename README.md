@@ -12,7 +12,22 @@
 | CLI | Build from this checkout. `analyze-rust` and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, and `gate`. |
 | Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
 | MCP server | Native stdio server with `analyze_rust` and `diff_recordings`. |
-| Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. |
+| Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. Portable toolkit ZIPs include both executables. |
+
+### Portable toolkit ZIP
+
+A toolkit ZIP contains the full native CLI, native MCP server, Skill and local Codex plugin manifest. Extract it and run `bin/tigr-anything --version` or `bin/tigr-anything --help`. On Windows use `.exe`. Run either executable by absolute path from your project directory. The plugin's packaged configuration resolves its server relative to the plugin root. The Windows and glibc Linux packages are built separately.
+
+To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `tigr-json` v0.1.1 source directory containing `tigr_json.tg` and its license. The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
+
+```sh
+python packaging/build_portable.py --version 0.1.5-dev --daomai /path/to/daomai \
+  --json-module /path/to/tigr-json --output /path/to/scratch/artifacts
+```
+
+The command prints the ZIP SHA-256. The archive also contains `bundle.json` with the host target, compiler version and file digests. This toolkit archive is separate from the core source ZIP used by `daomai install tigr-anything`.
+
+### Build the portable analysis CLI from source
 
 Build the CLI from the repository root with DaoMai. On Windows choose `-o tigr-anything.exe`.
 
