@@ -1,0 +1,239 @@
+"""Discover conventional Rust crate modules and plan a dependency-first port."""
+
+import fs
+from .analysis_graph import CondensedGraph, condense_dependencies
+from .port_plan import PortGroup, rank_groups
+from .rust_scan import RustFacts, scan_rust
+
+
+class RustUnit:
+    """A Rust source file, its explicit dependencies, symbols and review notes."""
+    path: str
+    module: str
+    exports: list[str]
+    dependencies: list[str]
+    unresolved: list[str]
+    risks: list[str]
+
+    def __init__(self, path: str, module: str, exports: list[str], risks: list[str]) -> None:
+        """Initialize facts before resolving module edges."""
+        self.path = path
+        self.module = module
+        self.exports = exports
+        self.dependencies = []
+        self.unresolved = []
+        self.risks = risks
+
+
+class RustPortPlan:
+    """Source inventory and dependency-first migration groups for one crate."""
+    entry: str
+    units: list[RustUnit]
+    groups: list[PortGroup]
+    start_here: list[str]
+
+    def __init__(self, entry: str, units: list[RustUnit], groups: list[PortGroup], start_here: list[str]) -> None:
+        """Store the selected crate entry, source facts, ordered groups and starter IDs."""
+        self.entry = entry
+        self.units = units
+        self.groups = groups
+        self.start_here = start_here
+
+
+def _file(path: str) -> bool:
+    return fs.exists(path) and not fs.exists(path + "/")
+
+
+def _entry_path(entry: str) -> str:
+    path: str = entry.replace("\\", "/")
+    if not path.endswith(".rs") or ":" in path or "\0" in path:
+        raise ValueError("expected a relative Rust entry file")
+    for part in path.split("/"):
+        if part in ["", ".", ".."]:
+            raise ValueError("expected a normalized relative Rust entry file")
+    return path
+
+
+def _parent(path: str) -> str:
+    segments: list[str] = path.split("/")
+    segments.pop()
+    return "/".join(segments)
+
+
+def _unique(items: list[str], value: str) -> None:
+    if value not in items:
+        items.append(value)
+
+
+class _Crate:
+    root: str
+    base: str
+    units: list[RustUnit]
+    facts: list[RustFacts]
+    by_module: dict[str, int]
+    edges: list[list[int]]
+
+    def __init__(self, root: str, entry: str) -> None:
+        self.root = root + "/"
+        self.base = ""
+        directory: str = _parent(entry)
+        if directory != "":
+            self.base = directory + "/"
+        self.units = []
+        self.facts = []
+        self.by_module = {}
+        self.edges = []
+        self._add(entry, "")
+
+    def _add(self, path: str, module: str) -> int:
+        if len(self.units) >= 256:
+            raise ValueError("Rust crate exceeds 256 discovered source files")
+        source: str = fs.read_text(self.root + path)
+        if len(source) > 65536:
+            raise ValueError("Rust source exceeds 65536 characters: " + path)
+        facts: RustFacts = scan_rust(source)
+        index: int = len(self.units)
+        self.by_module[module] = index
+        name: str = "crate"
+        if module != "":
+            name += "::" + module.replace("/", "::")
+        self.units.append(RustUnit(path, name, facts.exports, facts.risks))
+        self.facts.append(facts)
+        self.edges.append([])
+        return index
+
+    def _edge(self, source: int, target: int) -> None:
+        if source != target and target not in self.edges[source]:
+            self.edges[source].append(target)
+            self.units[source].dependencies.append(self.units[target].path)
+
+    def discover(self) -> None:
+        modules: list[str] = [""]
+        index: int = 0
+        while index < len(self.units):
+            prefix: str = modules[index]
+            if prefix != "":
+                prefix += "/"
+            if "alternate-module-path" not in self.units[index].risks:
+                for name in self.facts[index].modules:
+                    self._discover_child(index, prefix + name, modules)
+            index += 1
+        for index in range(len(modules)):
+            for reference in self.facts[index].references:
+                self._resolve(index, modules[index], reference)
+            self.units[index].dependencies.sort()
+            self.units[index].unresolved.sort()
+
+    def _discover_child(self, source: int, module: str, modules: list[str]) -> None:
+        if module in self.by_module:
+            return
+        stem: str = self.base + module
+        flat: str = stem + ".rs"
+        nested: str = stem + "/mod.rs"
+        has_flat: bool = _file(self.root + flat)
+        has_nested: bool = _file(self.root + nested)
+        if has_flat == has_nested:
+            _unique(self.units[source].unresolved, "mod " + module.replace("/", "::"))
+            return
+        path: str = flat if has_flat else nested
+        target: int = self._add(path, module)
+        modules.append(module)
+        self._edge(source, target)
+
+    def _resolve(self, source: int, module: str, reference: list[str]) -> None:
+        base: str = "" if reference[0] == "crate" else module
+        offset: int = 1
+        if reference[0] == "super":
+            offset = 0
+            while offset < len(reference) and reference[offset] == "super":
+                if base == "":
+                    _unique(self.units[source].unresolved, "::".join(reference))
+                    return
+                base = _parent(base)
+                offset += 1
+        target: int = self.by_module[base]
+        if base != "":
+            base += "/"
+        matched: bool = False
+        for index in range(offset, len(reference)):
+            part: str = base + reference[index]
+            if part not in self.by_module:
+                break
+            target = self.by_module[part]
+            base = part + "/"
+            matched = True
+        if not matched and len(reference) - offset > 1:
+            _unique(self.units[source].unresolved, "::".join(reference))
+        self._edge(source, target)
+
+
+def _groups(crate: _Crate) -> list[PortGroup]:
+    graph: CondensedGraph = condense_dependencies(crate.edges)
+    groups: list[PortGroup] = []
+    for index in range(len(graph.components)):
+        files: list[str] = []
+        for node in graph.components[index]:
+            files.append(crate.units[node].path)
+        files.sort()
+        group: PortGroup = PortGroup(files[0])
+        group.files = files
+        group.wave = graph.waves[index]
+        group.reachable = True
+        uncertain: bool = False
+        for node in graph.components[index]:
+            unit: RustUnit = crate.units[node]
+            group.exports += len(unit.exports)
+            for risk in unit.risks:
+                _unique(group.risks, risk)
+            if len(unit.unresolved) > 0:
+                uncertain = True
+        if uncertain:
+            group.risks.append("unresolved-module-or-path")
+        group.risks.sort()
+        group.readiness = max(0, 100 - 15 * len(group.risks))
+        group.priority = group.readiness + min(20, 2 * group.exports)
+        if "unsafe-or-ffi" in group.risks:
+            group.status = "blocked"
+        elif len(group.risks) > 0:
+            group.status = "caution"
+        groups.append(group)
+    by_id: dict[str, PortGroup] = {}
+    for index in range(len(groups)):
+        group: PortGroup = groups[index]
+        by_id[group.id] = group
+        for target in graph.dependencies[index]:
+            group.dependencies.append(groups[target].id)
+        group.dependencies.sort()
+    ordered: list[PortGroup] = rank_groups(groups, True)
+    for group in ordered:
+        for dependency in group.dependencies:
+            prerequisite: PortGroup = by_id[dependency]
+            if prerequisite.status == "blocked" or prerequisite.dependency_blocked:
+                group.dependency_blocked = True
+    return ordered
+
+
+def analyze_rust_project(root: str, entry: str) -> RustPortPlan:
+    """Inspect one crate without running Cargo, build scripts or macros.
+
+    Choose a normalized relative entry .rs file. With an empty entry choose
+    src/lib.rs first, then src/main.rs. Conventional file-backed modules are
+    inspected recursively. Missing and ambiguous module paths are reported.
+    Raise ValueError for an invalid entry or exceeded source limits.
+    """
+    chosen: str = entry
+    if root == "" or not fs.exists(root + "/"):
+        raise ValueError("project directory does not exist")
+    if chosen == "":
+        chosen = "src/lib.rs" if _file(root + "/src/lib.rs") else "src/main.rs"
+    chosen = _entry_path(chosen)
+    if not _file(root + "/" + chosen):
+        raise ValueError("Rust crate entry does not exist: " + chosen)
+    crate: _Crate = _Crate(root, chosen)
+    crate.discover()
+    groups: list[PortGroup] = _groups(crate)
+    starters: list[str] = []
+    for group in groups:
+        if group.wave == 0 and group.exports > 0 and group.status == "ready":
+            starters.append(group.id)
+    return RustPortPlan(chosen, crate.units, groups, starters)

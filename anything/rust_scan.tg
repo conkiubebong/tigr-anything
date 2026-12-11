@@ -1,0 +1,189 @@
+"""Conservative lexical facts for file-backed Rust modules."""
+
+class RustFacts:
+    """Top-level declarations and explicit intra-crate paths seen in one file."""
+    modules: list[str]
+    exports: list[str]
+    references: list[list[str]]
+    risks: list[str]
+
+    def __init__(self) -> None:
+        """Start with no source observations."""
+        self.modules = []
+        self.exports = []
+        self.references = []
+        self.risks = []
+
+
+def _word(char: str) -> bool:
+    return char == "_" or ("a" <= char and char <= "z") or ("A" <= char and char <= "Z") or ("0" <= char and char <= "9")
+
+
+def _block_comment(source: str, cursor: int) -> int:
+    depth: int = 1
+    while cursor < len(source):
+        pair: str = source[cursor:cursor + 2]
+        if pair == "/*":
+            depth += 1
+            cursor += 2
+        elif pair == "*/":
+            depth -= 1
+            cursor += 2
+            if depth == 0:
+                return cursor
+        else:
+            cursor += 1
+    raise ValueError("unterminated Rust block comment")
+
+
+def _quoted(source: str, cursor: int, quote: str) -> int:
+    while cursor < len(source):
+        if source[cursor] == quote:
+            return cursor + 1
+        if source[cursor] == "\\":
+            cursor += 1
+        cursor += 1
+    raise ValueError("unterminated Rust literal")
+
+
+def _raw(source: str, start: int) -> int:
+    end: int = start
+    while end < len(source) and source[end] == "#":
+        end += 1
+    if end == len(source) or source[end] != '"':
+        return start
+    close: str = '"' + source[start:end]
+    while end < len(source) - len(close):
+        end += 1
+        if source[end:end + len(close)] == close:
+            return end + len(close)
+    raise ValueError("unterminated Rust raw string")
+
+
+def _tokens(source: str) -> list[str]:
+    words: list[str] = []
+    index: int = 0
+    size: int = len(source)
+    while index < size:
+        char: str = source[index]
+        pair: str = source[index:index + 2]
+        if char in [" ", "\t", "\n", "\r"]:
+            index += 1
+        elif pair == "//":
+            while index < size and source[index] != "\n":
+                index += 1
+        elif pair == "/*":
+            index = _block_comment(source, index + 2)
+        elif char == '"':
+            index = _quoted(source, index + 1, '"')
+            words.append("<literal>")
+        elif char == "'" and index + 2 < size and (source[index + 2] == "'" or source[index + 1] == "\\"):
+            index = _quoted(source, index + 1, "'")
+            words.append("<literal>")
+        elif _word(char):
+            start: int = index
+            while index < size and _word(source[index]):
+                index += 1
+            word: str = source[start:index]
+            if word in ["r", "br", "cr"]:
+                end: int = _raw(source, index)
+                if end != index:
+                    index = end
+                    words.append("<literal>")
+                    continue
+            words.append(word)
+        elif pair == "::":
+            words.append(pair)
+            index += 2
+        else:
+            words.append(char)
+            index += 1
+    return words
+
+
+def _name(word: str) -> bool:
+    return len(word) > 0 and _word(word[0]) and not ("0" <= word[0] and word[0] <= "9")
+
+
+def _reference(words: list[str], index: int) -> list[str]:
+    path: list[str] = [words[index]]
+    cursor: int = index + 1
+    while cursor + 1 < len(words) and words[cursor] == "::" and _name(words[cursor + 1]):
+        path.append(words[cursor + 1])
+        cursor += 2
+    return path
+
+
+def _mark(facts: RustFacts, risk: str) -> None:
+    if risk not in facts.risks:
+        facts.risks.append(risk)
+
+
+def scan_rust(source: str) -> RustFacts:
+    """Scan conventional module declarations, public symbols and explicit paths.
+
+    Alternate module paths, conditional compilation, inline modules, grouped
+    use trees and macro expansion require review. Raise ValueError for an
+    unterminated comment or literal.
+    """
+    words: list[str] = _tokens(source)
+    facts: RustFacts = RustFacts()
+    braces: int = 0
+    attribute_depth: int = 0
+    parentheses: int = 0
+    for index in range(len(words)):
+        word: str = words[index]
+        if attribute_depth > 0:
+            if word == "[":
+                attribute_depth += 1
+            elif word == "]":
+                attribute_depth -= 1
+            elif word == "path" or word == "cfg_attr":
+                _mark(facts, "alternate-module-path")
+            elif word == "cfg":
+                _mark(facts, "conditional-module-review")
+            continue
+        if word == "[" and index > 0:
+            if words[index - 1] == "#" or (index > 1 and words[index - 1] == "!" and words[index - 2] == "#"):
+                attribute_depth = 1
+                continue
+        if word == "(":
+            parentheses += 1
+        elif word == ")":
+            parentheses -= 1
+        if len(word) == 1 and ord(word) > 127:
+            _mark(facts, "non-ascii-token")
+        if word == "#" and index > 0 and words[index - 1] == "r":
+            _mark(facts, "raw-identifier")
+        if word == "{":
+            braces += 1
+        elif word == "}":
+            braces -= 1
+        if word == "unsafe" or word == "extern":
+            _mark(facts, "unsafe-or-ffi")
+        if word == "!" and index + 1 < len(words) and words[index + 1] in ["(", "[", "{"] and (index == 0 or words[index - 1] != "#"):
+            _mark(facts, "macro-review")
+        if braces == 0 and parentheses == 0 and index + 2 < len(words) and _name(words[index + 1]):
+            if word == "mod":
+                if words[index + 2] == ";":
+                    facts.modules.append(words[index + 1])
+                elif words[index + 2] == "{":
+                    _mark(facts, "inline-module")
+        if braces == 0 and parentheses == 0 and index + 2 < len(words) and word == "pub":
+            if words[index + 1] in ["fn", "struct", "enum", "trait", "type", "const", "static"] and _name(words[index + 2]):
+                facts.exports.append(words[index + 2])
+            elif words[index + 1] in ["use", "async", "unsafe", "extern"]:
+                _mark(facts, "additional-exports-review")
+        if word == "use" and index + 2 < len(words) and words[index + 2] == "::":
+            if words[index + 1] not in ["crate", "self", "super", "std", "core", "alloc"]:
+                _mark(facts, "unqualified-import")
+        if word in ["crate", "self", "super"] and index + 2 < len(words) and words[index + 1] == "::":
+            if index > 0 and words[index - 1] == "::":
+                continue
+            path: list[str] = _reference(words, index)
+            if index + 2 * len(path) < len(words) and words[index + 2 * len(path)] == "{":
+                _mark(facts, "grouped-import")
+            if len(path) > 1:
+                facts.references.append(path)
+    facts.risks.sort()
+    return facts

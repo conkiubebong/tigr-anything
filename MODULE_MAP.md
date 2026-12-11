@@ -1,6 +1,6 @@
 # Module map
 
-Distribution `tigr-anything`, public import `anything`.
+Toolkit `tigr-anything`. The core distribution uses public import `anything`. The native entry is `cli/main.tg` and the agent workflow lives in `skills/tigr-anything/SKILL.md`.
 Tigr is the port target. CLI verification accepts any executable original. The Python-specific modules are adapters for inspecting or invoking a Python source program.
 
 ## Capabilities
@@ -9,6 +9,8 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
+| Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
+| CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
 | Python workload profiling, function and caller timing, and measured hotspot ranking | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
 | Generate an opt-in Python-to-native-Tigr bridge for signed integer functions | Source preview. `anything.generate_python_i64_bridge`, `PythonI64Function`, `PythonI64BridgeSources`. The generated Python wrapper requires CPython `ctypes`. | `python_bridge.tg`, `python_bridge_abi.tg` |
@@ -23,7 +25,10 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 
 | Owner | Public API | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay` |
+| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
+| `cli/main.tg` | Native toolkit entry | Built-ins `fs`, `sys`, and `anything` |
+| `anything/rust_project.tg` | Rust inventory and port waves | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.rust_scan` |
+| `anything/rust_scan.tg` | Lexical Rust source facts | None |
 | `anything/cases.tg` | `Capture`, `CliCase` | None |
 | `anything/comparison.tg` | `Difference`, `first_difference`, `compare_result` | None |
 | `anything/project.tg` | `CliPlan`, `plan_cli` | Built-in `fs` |

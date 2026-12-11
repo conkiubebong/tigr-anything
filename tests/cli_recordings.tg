@@ -1,0 +1,7 @@
+"""Create fixture-only CLI recordings for native diff acceptance."""
+
+from anything import Capture, CliCase, write_recording
+
+write_recording("reference.tac", [CliCase("fixed", [], [], Capture(0, [17, 0, 255], []))])
+write_recording("matching.tac", [CliCase("fixed", [], [], Capture(0, [17, 0, 255], []))])
+write_recording("regressed.tac", [CliCase("fixed", [], [], Capture(0, [17, 1, 255], []))])

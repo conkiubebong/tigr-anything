@@ -1,0 +1,14 @@
+---
+name: tigr-anything
+description: Plan a port of a library or application to standalone Tigr, inspect a Rust crate, and check the candidate against recorded original behavior. Use when the requested deliverable is a Tigr port or verified migration plan.
+---
+
+# Tigr Anything
+
+1. Identify the original's public boundary and obtain repeatable behavior observations. For a closed-source original, look for a license-compatible open-source implementation of the same feature and check the required behavior before using it as a source.
+2. For a Rust crate, run `tigr-anything analyze-rust PROJECT_ROOT [ENTRY.rs]`. Port dependencies in wave order, group cycles together, and inspect unresolved paths and review notes before trusting the order. Use an explicit entry for a nonstandard Cargo target.
+3. Write the implementation in Tigr. Test that the consumer runs independently with the original implementation and its runtime absent. Keep the original as a verification oracle.
+4. For a library, call the Tigr API via its import and compare exact results, errors, and supported post-call arguments. For CLI recordings, run `tigr-anything diff REFERENCE.tac CANDIDATE.tac`. Exit 1 signals a mismatch. Exit 2 signals that the comparison could not run.
+5. Check behavior before accepting a performance result. Choose a representative workload, compare on the same host with declared build settings, and report measured counters and their scope. Keep correctness and safety guarantees intact.
+
+Read the [toolkit README](../../README.md) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzer currently uses lexical Rust module declarations. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.

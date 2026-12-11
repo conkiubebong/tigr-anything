@@ -1,0 +1,38 @@
+"""Validate the Rust source graph and dependency-first port plan."""
+
+import sys
+from anything import PortGroup, RustPortPlan, RustUnit, analyze_rust_project
+
+
+def main(root: str) -> None:
+    plan: RustPortPlan = analyze_rust_project(root, "")
+    assert plan.entry == "src/lib.rs"
+    assert len(plan.units) == 7 and len(plan.groups) == 6
+    by_path: dict[str, RustUnit] = {}
+    for unit in plan.units:
+        by_path[unit.path] = unit
+        print("source", unit.path)
+    root_unit: RustUnit = by_path[plan.entry]
+    assert root_unit.exports == ["balance"]
+    assert root_unit.dependencies == ["src/platform.rs", "src/policy.rs", "src/shifted/mod.rs", "src/wallet.rs"]
+    assert root_unit.unresolved == ["mod disabled"]
+    assert by_path["src/policy.rs"].dependencies == ["src/wallet.rs"]
+    assert by_path["src/wallet.rs"].dependencies == ["src/policy.rs", "src/wallet/limits.rs"]
+    assert by_path["src/shifted/mod.rs"].dependencies == ["src/shifted/inner.rs"]
+    by_id: dict[str, PortGroup] = {}
+    for group in plan.groups:
+        by_id[group.id] = group
+    component: PortGroup = by_id["src/policy.rs"]
+    assert component.files == ["src/policy.rs", "src/wallet.rs"]
+    assert component.wave == 1 and component.dependencies == ["src/wallet/limits.rs"]
+    assert by_id["src/lib.rs"].wave == 2 and by_id["src/lib.rs"].dependency_blocked
+    assert by_id["src/platform.rs"].status == "blocked"
+    assert plan.start_here == ["src/wallet/limits.rs", "src/shifted/inner.rs"]
+    alternate: RustPortPlan = analyze_rust_project(root, "alternate/entry.rs")
+    assert len(alternate.units) == 1
+    assert alternate.units[0].risks == ["alternate-module-path"]
+    assert len(alternate.start_here) == 0
+    print("PASS six SCC groups, three waves, alternate paths flagged, blocked prerequisites propagated")
+
+
+main(sys.argv[len(sys.argv) - 1])

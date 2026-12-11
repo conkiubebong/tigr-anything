@@ -1,10 +1,31 @@
 # tigr-anything
 
-`tigr-anything` helps agents plan, verify, and benchmark migrations to Tigr. It records original CLI behavior and checks the port's exit status, stdout, and stderr byte for byte. Its public import is `anything`.
+`tigr-anything` is a toolkit for agents that plan, verify, and benchmark migrations to standalone Tigr. The toolkit records original CLI behavior and checks the port's exit status, stdout, and stderr byte for byte.
 
 `tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. Python adapters inspect Python originals and can help collect migration evidence. A completed port is a Tigr library or application that runs independently of the original. For closed-source originals, evaluate an open-source implementation of the same feature, check its license and behavior, and use it as a source for the Tigr port.
 
-## Install and use
+## Toolkit components
+
+| Component | Status |
+| --- | --- |
+| Tigr core | The installable distribution exposes `import anything`. |
+| CLI | Build from this checkout. `analyze-rust` prints dependency-first port candidates. `diff` compares two saved CLI recordings. |
+| Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
+| MCP server and agent plugin | Planned integration surfaces. |
+
+Build the CLI from the repository root with DaoMai. On Windows choose `-o tigr-anything.exe`.
+
+```sh
+daomai build cli/main.tg --path . --release -o tigr-anything
+./tigr-anything analyze-rust ./tests/fixtures/rust_analysis
+./tigr-anything diff reference.tac candidate.tac
+```
+
+The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
+
+The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. Both CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+
+## Install and use the Tigr core
 
 ```sh
 daomai install tigr-anything
@@ -16,6 +37,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 
 | Task | Public import and runtime |
 | --- | --- |
+| Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
