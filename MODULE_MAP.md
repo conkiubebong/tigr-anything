@@ -16,7 +16,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Compare binary process results and save or load recorded cases | `anything.compare_result`, `compare_suite`, `read_recording`, `write_recording` | `comparison.tg`, `replay.tg`, `recording.tg` |
 | Run native executables and terminate descendant processes on timeout | `anything.process_windows.run_process` or `anything.process_linux.run_process` | Platform process and tree modules below |
 | Record original cases twice, publish stable captures, and replay every candidate case | `record_cli` and `replay_cli` in `anything.cli_windows` or `anything.cli_linux` | Platform CLI adapters and `cli_workflow.tg` |
-| Compare elapsed time for a Rust or other CLI baseline and a Tigr candidate after validating every run | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`. Use `anything.gate_cli_benchmark` for the median gate. | `benchmark.tg`, `benchmark_windows.tg`, `benchmark_linux.tg` |
+| Compare elapsed time, CPU time and peak resident memory for a Rust or other CLI baseline and a Tigr candidate after validating every run | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`. Use `anything.gate_cli_benchmark` for elapsed time and `anything.gate_cli_resource` for CPU or RSS. | `benchmark.tg`, `benchmark_windows.tg`, `benchmark_linux.tg` |
 
 ## Source and dependencies
 
@@ -39,15 +39,15 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/python_bridge_abi.tg` | Internal fixed-frame UTF-8 error writer for generated exports | Built-in `mem` |
 | `anything/recording.tg` | `read_recording`, `write_recording` | Built-in `fs`, `.cases` |
 | `anything/replay.tg` | `CaseMismatch`, `compare_suite` | `.cases`, `.comparison` |
-| `anything/process_result.tg` | `ProcessResult`; shared input validation | `.cases` |
-| `anything/process_windows.tg` | Windows x64 `run_process` | Built-in `mem`, `kernel32.dll`, `.cases`, `.process_result`, `.process_windows_job` |
+| `anything/process_result.tg` | `ProcessResult`, `ProcessUsage`, shared input validation | `.cases` |
+| `anything/process_windows.tg` | Windows x64 `run_process` and root CPU time/working-set counters | Built-in `mem`, `kernel32.dll`, `.cases`, `.process_result`, `.process_windows_job` |
 | `anything/process_windows_job.tg` | Windows Job Object internals | Built-in `mem`, `kernel32.dll` |
 | `anything/process_linux.tg` | glibc Linux x64 `run_process` | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result`, `.process_linux_tree` |
-| `anything/process_linux_tree.tg` | Linux subreaper internals | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result` |
+| `anything/process_linux_tree.tg` | Linux subreaper reaping and `wait4` resource accounting | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result` |
 | `anything/cli_workflow.tg` | `CliInvocation`, `CliWorkflowResult`, `CliRunFailure` | `.cases`, `.process_result`, `.replay` |
 | `anything/cli_windows.tg` | Windows `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
 | `anything/cli_linux.tg` | Linux `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
-| `anything/benchmark.tg` | CLI command, report, timings, and portable median gate | `.cases`, `.comparison`, `.process_result` |
+| `anything/benchmark.tg` | CLI command, report, paired elapsed/resource samples, and portable median gates | `.cases`, `.comparison`, `.process_result` |
 | `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |
 | `anything/benchmark_linux.tg` | Native Linux `benchmark_cli` | `.benchmark`, `.cli_workflow`, `.process_linux`, `.process_linux_tree`, `.process_result` |
 

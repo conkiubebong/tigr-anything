@@ -2,7 +2,7 @@
 
 import mem
 from .cases import Capture
-from .process_result import ProcessResult, process_failure
+from .process_result import ProcessResult, ProcessUsage, process_failure
 
 
 @extern("C", dll="libc.so.6", name="prctl")
@@ -33,6 +33,16 @@ def _kill(pid: int, signal: int) -> i32:
 @extern("C", dll="libc.so.6", name="waitpid")
 def _wait(pid: int, status: int, options: int) -> i32:
     pass
+
+
+@extern("C", dll="libc.so.6", name="wait4")
+def _wait_usage(pid: int, status: int, options: int, usage: int) -> i32:
+    pass
+
+
+# The status/clock block and the 4096-byte procfs buffer precede struct rusage.
+_TREE_USAGE_OFFSET: int = 4160
+TREE_SCRATCH_BYTES: int = _TREE_USAGE_OFFSET + 144
 
 
 @extern("C", dll="libc.so.6", name="__errno_location")
@@ -126,10 +136,15 @@ def wait_tree(root: int, deadline: int, children: int, info: int) -> ProcessResu
     """Reap every child until the tree ends or the shared deadline expires."""
     root_status: int = 0
     root_reaped: bool = False
+    raw: int = info + _TREE_USAGE_OFFSET
+    usage: ProcessUsage = ProcessUsage("root-plus-waited", -1, -1, -1)
     while True:
-        waited: int = int(_wait(-1, info, 1))
+        waited: int = int(_wait_usage(-1, info, 1, raw))
         if waited == root:
             root_status = mem.read_i32(info)
+            usage.user_us = mem.read_i64(raw) * 1000000 + mem.read_i64(raw + 8)
+            usage.system_us = mem.read_i64(raw + 16) * 1000000 + mem.read_i64(raw + 24)
+            usage.peak_rss_bytes = mem.read_i64(raw + 32) * 1024
             root_reaped = True
         if waited < 0:
             error: int = tree_errno()
@@ -148,6 +163,9 @@ def wait_tree(root: int, deadline: int, children: int, info: int) -> ProcessResu
         if waited <= 0:
             _sleep(min(5, deadline - now) * 1000)
     signal: int = root_status & 127
+    status: int = (root_status >> 8) & 255
     if signal != 0:
-        return ProcessResult("exit", 0, "", Capture(-signal, [], []))
-    return ProcessResult("exit", 0, "", Capture((root_status >> 8) & 255, [], []))
+        status = -signal
+    result: ProcessResult = ProcessResult("exit", 0, "", Capture(status, [], []))
+    result.usage = usage
+    return result

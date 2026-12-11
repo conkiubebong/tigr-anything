@@ -29,6 +29,15 @@ fn checksum(count: i64) -> i64 {
 }
 
 fn main() -> ExitCode {
+    if env::args().nth(1).as_deref() == Some("--fixture-memory") {
+        let mut resident = vec![0_u8; 48 * 1024 * 1024];
+        for byte in resident.iter_mut().step_by(4096) {
+            *byte = 1;
+        }
+        std::hint::black_box(&resident);
+        println!("checksum={}", checksum(6_000_000));
+        return ExitCode::SUCCESS;
+    }
     match env::args().last().as_deref().and_then(parse_count) {
         Some(count) => {
             println!("checksum={}", checksum(count));

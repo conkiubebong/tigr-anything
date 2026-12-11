@@ -5,6 +5,30 @@ from .cases import Capture
 MAX_STREAM_BYTES: int = 16777216
 
 
+class ProcessUsage:
+    """OS CPU time in microseconds and peak resident memory in bytes.
+
+    Each unavailable counter is -1. An empty scope denotes no observation.
+    """
+    scope: str
+    user_us: int
+    system_us: int
+    peak_rss_bytes: int
+
+    def __init__(self, scope: str, user_us: int, system_us: int, peak_rss_bytes: int) -> None:
+        """Store the scope and counters reported by the operating system."""
+        self.scope = scope
+        self.user_us = user_us
+        self.system_us = system_us
+        self.peak_rss_bytes = peak_rss_bytes
+
+    def cpu_us(self) -> int:
+        """Return total CPU microseconds, or -1 if either time is unavailable."""
+        if self.user_us < 0 or self.system_us < 0:
+            return -1
+        return self.user_us + self.system_us
+
+
 class ProcessResult:
     """Outcome of a direct child: exit, timeout, launch, invalid or io.
 
@@ -15,6 +39,7 @@ class ProcessResult:
     code: int
     operation: str
     capture: Capture
+    usage: ProcessUsage
 
     def __init__(self, kind: str, code: int, operation: str, capture: Capture) -> None:
         """Store the process outcome and its diagnostic data."""
@@ -22,6 +47,7 @@ class ProcessResult:
         self.code = code
         self.operation = operation
         self.capture = capture
+        self.usage = ProcessUsage("", -1, -1, -1)
 
 
 def process_failure(kind: str, operation: str, code: int) -> ProcessResult:

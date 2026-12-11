@@ -1,11 +1,11 @@
 """Public API for planning and checking a CLI application port."""
 
 from .cases import Capture, CliCase
-from .benchmark import BenchmarkSummary, CliCommand, CliBenchmarkReport, gate_cli_benchmark
+from .benchmark import BenchmarkSummary, CliCommand, CliBenchmarkReport, gate_cli_benchmark, gate_cli_resource
 from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult
 from .comparison import Difference, compare_result, first_difference
 from .project import CliPlan, plan_cli
-from .process_result import ProcessResult
+from .process_result import ProcessResult, ProcessUsage
 from .port_plan import PortGroup, PythonPortPlan, PythonUnit
 from .python_project import analyze_python_project
 from .python_pstats import PythonProfileLocation, PythonCallMetrics, PythonCallerProfile, PythonFunctionProfile, decode_python_pstats, read_python_pstats

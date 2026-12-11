@@ -2,7 +2,7 @@
 
 import mem
 from .cases import Capture
-from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
+from .process_result import MAX_STREAM_BYTES, ProcessResult, ProcessUsage, check_process_input, process_failure
 from .process_windows_job import open_job, start_job_process, wait_job
 
 
@@ -84,6 +84,16 @@ def _wait(handle: int, timeout: int) -> u32:
 
 @extern("C", dll="kernel32.dll", name="GetExitCodeProcess")
 def _exit_code(handle: int, code: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetProcessTimes")
+def _process_times(handle: int, created: int, exited: int, kernel: int, user: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="K32GetProcessMemoryInfo")
+def _process_memory(handle: int, counters: int, size: int) -> i32:
     pass
 
 
@@ -194,6 +204,22 @@ def _capture_stream(handle: int, info: int, result: list[int]) -> int:
     return error
 
 
+def _usage(handle: int) -> ProcessUsage:
+    # x64 PROCESS_MEMORY_COUNTERS is 72 bytes, also sufficient for four FILETIMEs.
+    counters: int = mem.alloc(72)
+    try:
+        usage: ProcessUsage = ProcessUsage("root", -1, -1, -1)
+        if _process_times(handle, counters, counters + 8, counters + 16, counters + 24) != i32(0):
+            usage.system_us = mem.read_i64(counters + 16) // 10
+            usage.user_us = mem.read_i64(counters + 24) // 10
+        mem.write_i32(counters, 72)
+        if _process_memory(handle, counters, 72) != i32(0):
+            usage.peak_rss_bytes = mem.read_i64(counters + 8)
+        return usage
+    finally:
+        mem.free(counters)
+
+
 def _capture(handle: int, handles: list[int], info: int) -> ProcessResult:
     if _exit_code(handle, info) == i32(0):
         return process_failure("io", "exit", int(_last_error()))
@@ -206,7 +232,9 @@ def _capture(handle: int, handles: list[int], info: int) -> ProcessResult:
     error = _capture_stream(handles[2], info, stderr)
     if error != 0:
         return process_failure("io", "stderr", error)
-    return ProcessResult("exit", 0, "", Capture(status, stdout, stderr))
+    result: ProcessResult = ProcessResult("exit", 0, "", Capture(status, stdout, stderr))
+    result.usage = _usage(handle)
+    return result
 
 
 def _create_child(executable: str, args: list[str], timeout_ms: int, handles: list[int],

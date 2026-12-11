@@ -1,7 +1,7 @@
 """Verify a Rust executable against its Tigr port before timing both artifacts."""
 
 import sys
-from anything import Capture, CliBenchmarkReport, CliCommand, CliInvocation, CliWorkflowResult, ProcessResult, gate_cli_benchmark
+from anything import Capture, CliBenchmarkReport, CliCommand, CliInvocation, CliWorkflowResult, ProcessResult, ProcessUsage, gate_cli_benchmark, gate_cli_resource
 from benchmark_test_host import benchmark_cli, record_cli, replay_cli
 
 
@@ -16,7 +16,24 @@ def test_gate() -> None:
     assert report.candidate_summary.median_ms == 13 and report.candidate_summary.p95_ms == 14
     assert gate_cli_benchmark(report, 1300) == "pass"
     assert gate_cli_benchmark(report, 1299) == "regression"
-    print("PASS median regression gate with exact threshold")
+    assert gate_cli_resource(report, "cpu_us", 1300) == "incomplete"
+    baseline.usage = ProcessUsage("root", 6, 4, 8000)
+    port: ProcessResult = ProcessResult("exit", 0, "", Capture(0, [], []))
+    port.usage = ProcessUsage("root", 7, 6, 10000)
+    measured: CliBenchmarkReport = CliBenchmarkReport(baseline)
+    assert measured.observe("reference", baseline, 10, True)
+    assert measured.observe("candidate", port, 13, True)
+    assert gate_cli_resource(measured, "cpu_us", 1300) == "pass"
+    assert gate_cli_resource(measured, "cpu_us", 1299) == "regression"
+    assert gate_cli_resource(measured, "peak_rss_bytes", 1250) == "pass"
+    assert gate_cli_resource(measured, "peak_rss_bytes", 1249) == "regression"
+    port.usage.scope = "root-plus-waited"
+    assert gate_cli_resource(measured, "peak_rss_bytes", 1250) == "incomplete"
+    port.usage.scope = "root"
+    port.usage.user_us = 0
+    port.usage.system_us = 0
+    assert gate_cli_resource(measured, "cpu_us", 1300) == "resolution"
+    print("PASS elapsed, CPU and RSS gates at exact thresholds; missing, mixed-scope and zero-resolution samples rejected")
 
 
 def main(rust: str, tigr: str) -> int:
@@ -48,11 +65,34 @@ def main(rust: str, tigr: str) -> int:
     print("bench Tigr samples millisecond", report.candidate)
     print("bench Rust median/p95 millisecond", report.reference_summary.median_ms, report.reference_summary.p95_ms)
     print("bench Tigr median/p95 millisecond", report.candidate_summary.median_ms, report.candidate_summary.p95_ms)
+    check_usage(report, 5, False)
+    stress: CliInvocation = CliInvocation("resident memory", ["--fixture-memory"], [])
+    memory: CliBenchmarkReport = benchmark_cli(reference, reference, stress, 2, 0, 5000)
+    check_usage(memory, 2, True)
+    for usage in memory.reference_usage + memory.candidate_usage:
+        assert usage.peak_rss_bytes >= 32 * 1024 * 1024
+        assert usage.peak_rss_bytes < 128 * 1024 * 1024
+    print("PASS peak RSS in bytes after touching 48 MiB in four native Rust runs")
     report = benchmark_cli(reference, CliCommand(tigr, ["--fixture-regression"]), case, 2, 0, 5000)
     assert report.status == "mismatch" and report.side == "candidate"
     assert gate_cli_benchmark(report, 1300) == "behavior"
+    assert gate_cli_resource(report, "cpu_us", 1300) == "behavior"
     test_gate()
     return 0
+
+
+def check_usage(report: CliBenchmarkReport, count: int, require_rss: bool) -> None:
+    assert report.status == "ok"
+    assert len(report.reference_usage) == count and len(report.candidate_usage) == count
+    for usage in report.reference_usage + report.candidate_usage:
+        assert usage.scope == "root" or usage.scope == "root-plus-waited"
+        assert usage.user_us >= 0 and usage.system_us >= 0
+        assert usage.peak_rss_bytes >= 0 and usage.peak_rss_bytes < 256 * 1024 * 1024
+        print("usage scope/user_us/system_us/peak_rss_bytes", usage.scope, usage.user_us, usage.system_us, usage.peak_rss_bytes)
+    cpu: str = gate_cli_resource(report, "cpu_us", 1000)
+    assert cpu == "pass" or cpu == "regression"
+    rss: str = gate_cli_resource(report, "peak_rss_bytes", 1000)
+    assert rss == "pass" or rss == "regression" or (not require_rss and rss == "resolution")
 
 
 argc: int = len(sys.argv)

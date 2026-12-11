@@ -2,7 +2,7 @@
 
 from .cases import Capture
 from .comparison import Difference, compare_result
-from .process_result import ProcessResult
+from .process_result import ProcessResult, ProcessUsage
 
 
 class CliCommand:
@@ -46,6 +46,8 @@ class CliBenchmarkReport:
     difference: Difference
     reference: list[int]
     candidate: list[int]
+    reference_usage: list[ProcessUsage]
+    candidate_usage: list[ProcessUsage]
     reference_summary: BenchmarkSummary
     candidate_summary: BenchmarkSummary
     _expected: Capture
@@ -58,6 +60,8 @@ class CliBenchmarkReport:
         self.difference = Difference("", -1)
         self.reference = []
         self.candidate = []
+        self.reference_usage = []
+        self.candidate_usage = []
         self.reference_summary = BenchmarkSummary([])
         self.candidate_summary = BenchmarkSummary([])
         self._expected = initial.capture
@@ -90,8 +94,10 @@ class CliBenchmarkReport:
         if measured:
             if side == "reference":
                 self.reference.append(elapsed)
+                self.reference_usage.append(process.usage)
             else:
                 self.candidate.append(elapsed)
+                self.candidate_usage.append(process.usage)
         return True
 
     def summarize(self) -> None:
@@ -106,9 +112,9 @@ def timed_side(index: int, second: bool) -> bool:
     return second == (index % 2 == 0)
 
 
-def _elapsed_ceiling(reference_ms: int, multiplier_permille: int) -> int:
-    units: int = reference_ms // 1000
-    remainder: int = reference_ms % 1000
+def _median_ceiling(reference: int, multiplier_permille: int) -> int:
+    units: int = reference // 1000
+    remainder: int = reference % 1000
     # Saturate the admissible time at the largest representable observation.
     if units > 9223372036854775807 // multiplier_permille:
         return 9223372036854775807
@@ -129,6 +135,51 @@ def gate_cli_benchmark(report: CliBenchmarkReport, median_limit_permille: int) -
         return "incomplete"
     if report.reference_summary.median_ms <= 0 or report.candidate_summary.median_ms <= 0:
         return "resolution"
-    if report.candidate_summary.median_ms > _elapsed_ceiling(report.reference_summary.median_ms, median_limit_permille):
+    if report.candidate_summary.median_ms > _median_ceiling(report.reference_summary.median_ms, median_limit_permille):
+        return "regression"
+    return "pass"
+
+
+def gate_cli_resource(report: CliBenchmarkReport, metric: str, median_limit_permille: int) -> str:
+    """Gate the median of cpu_us or peak_rss_bytes for complete, same-scope pairs.
+
+    Returns pass, regression, incomplete, behavior or resolution, matching the
+    elapsed gate. Unknown observations produce incomplete. A median of zero
+    produces resolution. Invalid metrics or ceilings raise ValueError.
+    """
+    if metric != "cpu_us" and metric != "peak_rss_bytes":
+        raise ValueError("expected cpu_us or peak_rss_bytes")
+    if median_limit_permille < 1:
+        raise ValueError("benchmark median ceiling must be positive")
+    if report.status == "mismatch":
+        return "behavior"
+    count: int = len(report.reference_usage)
+    if report.status != "ok" or count == 0 or count != len(report.candidate_usage):
+        return "incomplete"
+    scope: str = report.reference_usage[0].scope
+    if scope == "":
+        return "incomplete"
+    reference_samples: list[int] = []
+    candidate_samples: list[int] = []
+    for index in range(count):
+        reference: ProcessUsage = report.reference_usage[index]
+        candidate: ProcessUsage = report.candidate_usage[index]
+        if reference.scope != scope or candidate.scope != scope:
+            return "incomplete"
+        before: int = reference.peak_rss_bytes
+        after: int = candidate.peak_rss_bytes
+        if metric == "cpu_us":
+            before = reference.cpu_us()
+            after = candidate.cpu_us()
+        if before < 0 or after < 0:
+            return "incomplete"
+        reference_samples.append(before)
+        candidate_samples.append(after)
+    # The summary calculation works on integer samples in any single unit.
+    reference_median: int = BenchmarkSummary(reference_samples).median_ms
+    candidate_median: int = BenchmarkSummary(candidate_samples).median_ms
+    if reference_median == 0 or candidate_median == 0:
+        return "resolution"
+    if candidate_median > _median_ceiling(reference_median, median_limit_permille):
         return "regression"
     return "pass"

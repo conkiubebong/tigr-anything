@@ -1,6 +1,6 @@
 # tigr-anything
 
-Record CLI captures and check whether a candidate matches the original's exit status, stdout and stderr byte for byte. The Tigr package exposes `anything` and uses the built-in `fs` module for recordings and manifest discovery.
+`tigr-anything` helps agents plan, verify, and benchmark migrations to Tigr. It records original CLI behavior and checks the port's exit status, stdout, and stderr byte for byte. Its public import is `anything`.
 
 `tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. The Python adapters inspect or call the Python original while the port is written in Tigr and built by DaoMai.
 
@@ -22,7 +22,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
-| Benchmark a candidate CLI against an original Rust or other native executable and gate regressions | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`, with `anything.gate_cli_benchmark`. See [Verify and benchmark a Rust-to-Tigr port](#verify-and-benchmark-a-rust-to-tigr-port). |
+| Benchmark a candidate CLI against an original Rust or other native executable and gate regressions | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`, with elapsed, CPU time and peak RSS gates. See [Verify and benchmark a Rust-to-Tigr port](#verify-and-benchmark-a-rust-to-tigr-port). |
 
 ## Compare CLI output
 
@@ -184,7 +184,9 @@ On Windows use the `SOURCE/tests/benchmark/windows` path and `.exe` output names
 
 `CliBenchmarkReport` exposes raw samples, median, and nearest-rank p95. `gate_cli_benchmark(report, 1100)` permits a candidate median up to 110% of the reference. It returns `behavior` when outputs differ and `regression` when matched samples exceed the threshold. A run that fails or has insufficient clock resolution has a separate status.
 
-This measures elapsed wall time in milliseconds, including process startup, descendant handling, and capture. It compares a single CLI workload on one host at a time. CPU counters, memory tracking, FPS, and assembly analysis require separate measurement.
+Wall time in milliseconds includes process startup, descendant handling, and capture. The parallel `reference_usage` and `candidate_usage` lists expose user and system CPU time in microseconds and peak resident memory in bytes for each accepted timed trial. `gate_cli_resource(report, "cpu_us", 1100)` and `gate_cli_resource(report, "peak_rss_bytes", 1100)` apply the same median ceiling to those counters. Missing observations or mixed scopes return `incomplete`. A zero median returns `resolution`, which can occur for small processes on WSL or short CPU samples on Windows.
+
+Windows reports the original process's CPU time and peak working set. Linux counter scope includes the original process and descendants whose usage it collected by waiting. Linux peak RSS is the largest process peak in that scope. Compare both executables on the same host and with a matching process model. These measurements cover one CLI workload. CPU cycles, allocation tracking, FPS, and assembly analysis require separate measurement.
 
 ## Native process capture
 
@@ -230,7 +232,9 @@ Import each symbol with `from anything import <name>`.
 | `replay_cli(executable, prefix, path, timeout_ms) -> CliWorkflowResult` | Run the candidate on every recorded case and collect differences and process failures. |
 | `CliWorkflowResult`, `CliRunFailure` | Report suite length, per-case process diagnostics, comparison differences and any publication error. |
 | `CliCommand(executable, prefix)`, `benchmark_cli(reference, candidate, case, repetitions, warmups, timeout_ms)` | Run alternating verified CLI trials and retain their elapsed samples and summaries. |
-| `gate_cli_benchmark(report, median_limit_permille) -> str` | Reject behavioral changes, incomplete measurements, and median regressions above the requested ratio. |
+| `gate_cli_benchmark(report, median_limit_permille) -> str` | Gate the median elapsed time after behavioral verification. |
+| `gate_cli_resource(report, metric, median_limit_permille) -> str` | Gate total CPU time (`cpu_us`) or peak resident memory (`peak_rss_bytes`) using complete, same-scope pairs. |
+| `ProcessResult.usage: ProcessUsage` | Exposes `scope`, `user_us`, `system_us`, `cpu_us()`, and `peak_rss_bytes`. Unavailable counters are `-1`. |
 
 ## Verify from source
 

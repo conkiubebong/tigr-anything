@@ -34,12 +34,14 @@ def main(executable: str, fixture: str) -> int:
         if timed.kind != "timeout":
             print(timed.kind, timed.operation, timed.code, timed.capture.status)
             return 11
-    print("PASS three 150 ms timeouts")
+        assert timed.usage.cpu_us() == -1 and timed.usage.peak_rss_bytes == -1
+    print("PASS three 150 ms timeouts with no completed resource samples")
 
     missing: ProcessResult = run_process(executable + ".missing", [], [], 1000)
     if missing.kind != "launch" or missing.code == 0:
         print(missing.kind, missing.operation, missing.code)
         return 12
+    assert missing.usage.cpu_us() == -1 and missing.usage.peak_rss_bytes == -1
     print("PASS launch failure with nonzero OS error", missing.code)
     bad_image: ProcessResult = run_process(fixture, [], [], 1000)
     if bad_image.kind != "launch" or bad_image.code == 0:

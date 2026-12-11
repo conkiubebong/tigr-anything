@@ -2,8 +2,8 @@
 
 import mem
 from .cases import Capture
-from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
-from .process_linux_tree import monotonic_ms, open_tree, terminate_tree, tree_timeout, wait_tree
+from .process_result import MAX_STREAM_BYTES, ProcessResult, ProcessUsage, check_process_input, process_failure
+from .process_linux_tree import TREE_SCRATCH_BYTES, monotonic_ms, open_tree, terminate_tree, tree_timeout, wait_tree
 
 
 @extern("C", dll="libc.so.6", name="calloc")
@@ -315,6 +315,9 @@ def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int],
 def _publish(report: int, result: ProcessResult) -> None:
     mem.write_i32(report, result.code)
     mem.write_i32(report + 4, result.capture.status)
+    mem.write_i64(report + 72, result.usage.user_us)
+    mem.write_i64(report + 80, result.usage.system_us)
+    mem.write_i64(report + 88, result.usage.peak_rss_bytes)
     for i in range(min(31, len(result.kind))):
         mem.write_u8(report + 8 + i, ord(result.kind[i]))
     for i in range(min(31, len(result.operation))):
@@ -353,7 +356,11 @@ def _supervise(argv: int, env: int, timeout_ms: int, files: list[int], info: int
     if mem.read_i32(info) != 0 or kind == "":
         return process_failure("io", "supervisor_exit", mem.read_i32(info))
     if kind == "exit":
-        return _capture(mem.read_i32(report + 4), files)
+        result: ProcessResult = _capture(mem.read_i32(report + 4), files)
+        if result.kind == "exit":
+            result.usage = ProcessUsage("root-plus-waited", mem.read_i64(report + 72),
+                                        mem.read_i64(report + 80), mem.read_i64(report + 88))
+        return result
     return process_failure(kind, _report_text(report + 40), mem.read_i32(report))
 
 
@@ -367,9 +374,9 @@ def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int])
     mem.write_i64(argv, _c_string(executable))
     for index in range(len(args)):
         mem.write_i64(argv + 8 * (index + 1), _c_string(args[index]))
-    info: int = _allocate(4160)
+    info: int = _allocate(TREE_SCRATCH_BYTES)
     proc_path: int = _c_string("/proc/thread-self/children")
-    report: int = _map(0, 80, 3, 33, -1, 0)  # read/write, shared anonymous
+    report: int = _map(0, 96, 3, 33, -1, 0)  # read/write, shared anonymous
     try:
         if report == -1:
             return process_failure("launch", "supervisor_map", _errno())
@@ -381,7 +388,7 @@ def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int])
         _free(info)
         _free(proc_path)
         if report != -1:
-            _unmap(report, 80)
+            _unmap(report, 96)
 
 
 def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult:
