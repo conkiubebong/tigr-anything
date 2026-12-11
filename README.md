@@ -93,7 +93,7 @@ Build with `daomai build`. Choose a unique case ID and supply argv and stdin for
 
 Recording runs the original twice per case and replaces the destination only after both runs agree and every capture succeeds. Replay runs every recorded input and collects process errors and comparison differences. A timeout applies per invocation. `CliWorkflowResult.ok()` requires a complete match, and the report exposes process errors, differences and recording publication failures.
 
-The interpreter can still use `plan_cli`, the comparison functions and the portable recording API. For source use, put `anything/` inside the consumer's `modules/` directory or pass the checkout with `--path`. The [upstream acceptance matrix](https://github.com/conkiubebong/tigr-anything/blob/main/planning/UPSTREAM.md) describes remaining work for source analysis, profiling, bridges, HTTP, effects and the full application gate.
+The interpreter can still use `plan_cli`, the comparison functions and the portable recording API. For source use, put `anything/` inside the consumer's `modules/` directory or pass the checkout with `--path`.
 
 ## Native process capture
 

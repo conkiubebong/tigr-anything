@@ -1,0 +1,6 @@
+work/
+planning/
+__tgcache__/
+__pycache__/
+*.exe
+*.zip

@@ -1,5 +1,0 @@
-{"ticket":"module-layout","summary":"Expose the unchanged anything comparison API through a package initializer and document the upstream workflow still to be ported."}
-{"ticket":"cli-workflow","summary":"Add root manifest inventory and CLI planning, versioned captures, recorded-input replay comparison, suite acceptance and owned process fixtures."}
-{"ticket":"ONO-0514","summary":"Add native direct-child process adapters for Windows x64 and glibc Linux x64 with literal argv, exact binary capture, timeout and launch diagnostics."}
-{"ticket":"ONO-0515","summary":"Run complete CLI suites in native Tigr with repeated original captures, atomic recording publication, replay diagnostics and descendant deadlines using Windows Job Objects and a dedicated Linux subreaper."}
-{"ticket":"ONO-0516","summary":"Analyze Python source inventories, resolve static imports, condense dependency cycles and rank port candidates; document discoverable capabilities and verify the owned fixture against Rust Anything."}
