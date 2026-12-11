@@ -2,7 +2,9 @@
 
 `tigr-anything` is an AI agent toolkit for porting libraries and applications from other languages to standalone Tigr. It brings together an agent Skill, a native CLI, a native MCP server, and a Codex plugin. The CLI and MCP server share a core written in Tigr.
 
-`tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. Python adapters inspect Python originals and can help collect migration evidence. A completed port is a Tigr library or application that runs independently of the original. For closed-source originals, evaluate an open-source implementation of the same feature, check its license and behavior, and use it as a source for the Tigr port.
+The deliverable is a standalone Tigr library or application. The agent analyzes the original, records representative behavior, and writes the port in Tigr. The toolkit replays the cases against the candidate, compares the observations, and measures performance where a gate is available. Final verification exercises the direct Tigr import or executable with the original implementation and its runtime absent. For a closed-source original, find a license-compatible open-source implementation of the same feature and verify its behavior before using it as a source for the port.
+
+CLI verification accepts reference executables written in Rust, Python, C, Go, JavaScript, and other languages. Source analysis and profiling adapters support specific languages. The Python profiler measures the original workload using CPython and reads the resulting profile in Tigr.
 
 ## Toolkit components
 
@@ -145,7 +147,7 @@ daomai install tigr-anything
 
 ## Capabilities
 
-The distribution ID is `tigr-anything`. The portable import is `anything`. There are no third-party Tigr module dependencies. The verified targets are Windows x64 and glibc Linux x64.
+The source distribution ID is `tigr-anything`. Its import is `anything` and it has no third-party Tigr module dependencies. For the agent Skill, CLI, MCP server and plugin configuration, use the [portable toolkit bundle](#portable-toolkit-zip). The verified targets are Windows x64 and glibc Linux x64.
 
 | Task | Public import and runtime |
 | --- | --- |
@@ -156,7 +158,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Record and replay loopback HTTP requests with optional service launch | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
-| Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
+| Inspect the optional Python bridge experiment | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object for a signed-integer test slice. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
 | Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, post-call argument vectors, and exact stdout and stderr. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
@@ -347,7 +349,7 @@ assert identity(7) == 7
 
 The wrapper starts disabled, checks the native contract at enable, and preserves the original function's signature and default arguments. Choose top-level Python functions with up to four signed 64-bit parameters and signed 64-bit results. Arguments outside this boundary go to Python before dispatch. The port must preserve arithmetic within that value domain. Common built-in errors cross with their UTF-8 messages up to 4096 bytes. Native errors do not trigger a second invocation in Python.
 
-Use this optional adapter to compare calls during migration. Verify the completed port through its direct Tigr API with the original implementation and its runtime absent. Binding is explicit. Existing code that already saved the original function keeps that reference. Classes, variable arguments, mutable object and print capture, and in-place source rewriting are outside this bridge slice. Use only trusted local shared libraries. The wrapper holds the CPython GIL while calling the Tigr export.
+This experimental adapter compares selected calls during development. The acceptance workflow uses the direct Tigr API with the original implementation and its runtime absent. Binding is explicit. Existing code that already saved the original function keeps that reference. Classes, variable arguments, mutable object and print capture, and in-place source rewriting are outside this bridge slice. Use only trusted local shared libraries. The wrapper holds the CPython GIL while calling the Tigr export.
 
 ## Record and replay a complete CLI suite
 

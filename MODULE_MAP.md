@@ -2,7 +2,7 @@
 
 `tigr-anything` is an AI agent toolkit for producing and verifying standalone Tigr ports. It includes the Skill at `skills/tigr-anything/SKILL.md`, the native CLI at `cli/native.tg`, the MCP server at `mcp/main.tg` and the Codex plugin at `.codex-plugin/plugin.json`. These tools share the Tigr core under `anything/`. The lightweight analysis and comparison CLI entry is `cli/main.tg`.
 
-CLI verification accepts an executable original from any language. Python profiling and temporary bridge adapters work with Python originals. Final library verification calls the Tigr port through its direct import.
+CLI verification accepts an executable original from any language. The Python profiling adapter measures Python originals. Final acceptance runs the standalone Tigr executable or calls the direct Tigr import with the original implementation and its runtime absent. The optional Python bridge is an experiment outside this acceptance workflow.
 
 ## Capabilities
 
