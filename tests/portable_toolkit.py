@@ -40,7 +40,7 @@ def unpack(archive_path, bundle):
         return manifest
 
 
-def main(archive_path, fixture, capture, scratch, original_library=None, candidate_library=None):
+def main(archive_path, fixture, capture, scratch, original_library=None, candidate_library=None, go_oracle=None):
     bundle = scratch / "bundle"
     project = scratch / "consumer"
     project.mkdir()
@@ -74,7 +74,7 @@ def main(archive_path, fixture, capture, scratch, original_library=None, candida
 
     if original_library is not None:
         verify_library_commands(cli, original_library, candidate_library, project, env)
-    exercise(relocated, cli, fixture, project, env=env, library_records=original_library is not None)
+    exercise(relocated, cli, fixture, project, env=env, library_records=original_library is not None, go_oracle=go_oracle)
     print("PASS exact ZIP payload, relocated CLI and plugin with empty runtime PATH")
 
 

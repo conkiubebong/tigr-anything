@@ -1,17 +1,22 @@
 """JSON-RPC lifecycle and read-only MCP tool dispatch."""
 
 from tigr_json import JsonObject
-from anything import CaseMismatch, PythonPortPlan
-from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, library_diff_report, python_report, python_tool_plan, rust_report
+from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project
+from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 from json_wire import framed_object, json_string, json_text
 from toolkit_version import TOOLKIT_VERSION
-from python_tool import path_array, python_plan_fields
+from go_tool import go_plan_fields
+from plan_json import path_array
+from python_tool import python_plan_fields
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (
     '{"name":"analyze_rust","description":"Plan a Tigr port of a Rust crate without running its code.",' +
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"entry":{"type":"string"}},"required":["root"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
+    '{"name":"analyze_go","description":"Plan a Tigr port of a listed Go module without executing its code.",' +
+    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256}},' +
+    '"required":["root","files"],"additionalProperties":false},"annotations":{"readOnlyHint":true}},' +
     '{"name":"analyze_python","description":"Plan a Tigr port from an explicit Python inventory without running its code.",' +
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"sourceRoot":{"type":"string"},' +
     '"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
@@ -58,6 +63,8 @@ def _tool(name: str, args: JsonObject) -> str:
             entry: str = _argument(args, "entry") if args.has("entry") else ""
             report: str = rust_report(root, entry)
             return _tool_result(report, '"report":' + json_string(report), False)
+        if name == "analyze_go":
+            return _analyze_go(args)
         if name == "analyze_python":
             return _analyze_python(args)
         if len(args.values) != 2:
@@ -78,6 +85,15 @@ def _tool(name: str, args: JsonObject) -> str:
 def _diff_result(failures: list[CaseMismatch], detail: str) -> str:
     matched: str = "true" if len(failures) == 0 else "false"
     return _tool_result(detail, '"matched":' + matched + ',"report":' + json_string(detail), False)
+
+
+def _analyze_go(args: JsonObject) -> str:
+    if len(args.values) != 2 or not args.has("root") or not args.has("files"):
+        raise ValueError("expected root and files")
+    files: list[str] = path_array(args.raw("files", ""))
+    plan: GoPortPlan = analyze_go_project(_argument(args, "root"), files)
+    report: str = go_report(plan)
+    return _tool_result(report, '"report":' + json_string(report) + "," + go_plan_fields(plan), False)
 
 
 def _analyze_python(args: JsonObject) -> str:
@@ -146,7 +162,7 @@ class McpSession:
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_python", "diff_recordings", "diff_library_recordings"]:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "diff_recordings", "diff_library_recordings"]:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

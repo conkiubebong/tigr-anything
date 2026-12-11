@@ -1,6 +1,7 @@
 """Shared actions for the command-line and MCP front ends."""
 
 import fs
+from .go_project import GoPortPlan
 from .library_recording import read_i64_recording
 from .library_verify import verify_i64_unit
 from .port_plan import PythonPortPlan
@@ -80,6 +81,33 @@ def python_report(plan: PythonPortPlan) -> str:
             lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved_imports))
         if len(unit.test_references) > 0:
             lines.append("tests " + unit.path + " " + ", ".join(unit.test_references))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def go_report(plan: GoPortPlan) -> str:
+    """Render package imports, review risks and dependency-first migration waves."""
+    lines: list[str] = ["module " + plan.module]
+    for entry in plan.entries:
+        lines.append("entry " + entry)
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.packages:
+        if len(unit.nonlocal_imports) > 0:
+            lines.append("nonlocal " + unit.path + " " + ", ".join(unit.nonlocal_imports))
+        if len(unit.unresolved_imports) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved_imports))
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
     for starter in plan.start_here:
         lines.append("start " + starter)
     return "\n".join(lines)

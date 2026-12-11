@@ -1,13 +1,14 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
-from anything import CaseMismatch
-from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, library_diff_report, python_report, python_tool_plan, rust_report
+from anything import CaseMismatch, GoPortPlan, analyze_go_project
+from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 
 
 def portable_usage() -> int:
     """Show the portable commands."""
     print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
     print("       tigr-anything analyze-python <project-root> [--source-root DIR] [--entry FILE]... <files...>")
+    print("       tigr-anything analyze-go <project-root> <files...>")
     print("       tigr-anything diff <reference.tac> <candidate.tac>")
     print("       tigr-anything diff-library <reference.tal> <candidate.tal>")
     return 2
@@ -59,6 +60,10 @@ def portable_main(args: list[str]) -> int:
         return portable_usage()
     try:
         command: str = args[0]
+        if command == "analyze-go":
+            plan: GoPortPlan = analyze_go_project(args[1], args[2:])
+            print(go_report(plan))
+            return 0
         if command == "analyze-python":
             return _python_command(args)
         if command == "analyze-rust" and count <= 3:

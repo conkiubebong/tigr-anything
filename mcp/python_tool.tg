@@ -1,49 +1,17 @@
-"""Encode the Python port plan as structured MCP data."""
+"""Encode Python-specific facts for MCP."""
 
-from tigr_json import JsonArray, parse_array
-from anything import PortGroup, PythonPortPlan, PythonUnit
-from json_wire import json_string, json_text
-
-
-def path_array(token: str) -> list[str]:
-    """Read at most 256 string paths from a parser-validated array value."""
-    parsed: JsonArray = parse_array(token)
-    if parsed.error_code != 0 or len(parsed.values) > 256:
-        raise ValueError("expected an array with at most 256 paths")
-    paths: list[str] = []
-    for item in parsed.values:
-        paths.append(json_text(item))
-    return paths
-
-
-def _strings(values: list[str]) -> str:
-    tokens: list[str] = []
-    for value in values:
-        tokens.append(json_string(value))
-    return "[" + ",".join(tokens) + "]"
-
-
-def _flag(value: bool) -> str:
-    return "true" if value else "false"
-
-
-def _group_json(group: PortGroup) -> str:
-    return (
-        '{"id":' + json_string(group.id) + ',"files":' + _strings(group.files) +
-        ',"dependsOn":' + _strings(group.dependencies) + ',"risks":' + _strings(group.risks) +
-        ',"wave":' + str(group.wave) + ',"status":' + json_string(group.status) +
-        ',"readiness":' + str(group.readiness) + ',"priority":' + str(group.priority) +
-        ',"reachable":' + _flag(group.reachable) + ',"blockedDependency":' + _flag(group.dependency_blocked) + '}'
-    )
+from anything import PythonPortPlan, PythonUnit
+from json_wire import json_string
+from plan_json import group_json, json_flag, json_strings
 
 
 def _unit_json(unit: PythonUnit) -> str:
     return (
         '{"path":' + json_string(unit.path) + ',"module":' + json_string(unit.module) +
-        ',"dependsOn":' + _strings(unit.dependencies) + ',"exports":' + _strings(unit.exports) +
-        ',"standardImports":' + _strings(unit.standard_imports) + ',"externalImports":' + _strings(unit.external_imports) +
-        ',"unresolvedImports":' + _strings(unit.unresolved_imports) + ',"tests":' + _strings(unit.test_references) +
-        ',"risks":' + _strings(unit.risks) + ',"entry":' + _flag(unit.entry) + ',"reachable":' + _flag(unit.reachable) + '}'
+        ',"dependsOn":' + json_strings(unit.dependencies) + ',"exports":' + json_strings(unit.exports) +
+        ',"standardImports":' + json_strings(unit.standard_imports) + ',"externalImports":' + json_strings(unit.external_imports) +
+        ',"unresolvedImports":' + json_strings(unit.unresolved_imports) + ',"tests":' + json_strings(unit.test_references) +
+        ',"risks":' + json_strings(unit.risks) + ',"entry":' + json_flag(unit.entry) + ',"reachable":' + json_flag(unit.reachable) + '}'
     )
 
 
@@ -51,12 +19,12 @@ def python_plan_fields(plan: PythonPortPlan) -> str:
     """Serialize path, dependency and migration facts for structuredContent."""
     groups: list[str] = []
     for group in plan.groups:
-        groups.append(_group_json(group))
+        groups.append(group_json(group))
     units: list[str] = []
     for unit in plan.units:
         units.append(_unit_json(unit))
     return (
-        '"language":"python","entryPaths":' + _strings(plan.entry_paths) +
-        ',"startHere":' + _strings(plan.start_here) +
+        '"language":"python","entryPaths":' + json_strings(plan.entry_paths) +
+        ',"startHere":' + json_strings(plan.start_here) +
         ',"groups":[' + ",".join(groups) + '],"units":[' + ",".join(units) + ']'
     )

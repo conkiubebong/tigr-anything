@@ -16,4 +16,5 @@ from .replay import CaseMismatch, compare_suite
 from .library_call import encode_i64_call_footer, observe_i64_process
 from .library_recording import encode_i64_recording, read_i64_recording
 from .library_verify import I64UnitCase, I64UnitOutcome, verify_i64_unit
+from .go_project import GoPackage, GoPortPlan, analyze_go_project
 from .rust_project import RustUnit, RustPortPlan, analyze_rust_project

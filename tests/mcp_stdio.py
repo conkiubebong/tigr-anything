@@ -8,6 +8,8 @@ import subprocess
 import sys
 from threading import Thread
 
+from go_tool_cli import verify_go_tools
+
 
 def messages(stream, output):
     for line in stream:
@@ -15,7 +17,7 @@ def messages(stream, output):
     output.put(None)
 
 
-def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False):
+def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False, go_oracle=None):
     manifest = json.loads((plugin_root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
     skill = plugin_root / manifest["skills"] / "tigr-anything" / "SKILL.md"
     assert skill.read_text(encoding="utf-8").startswith("---\nname: tigr-anything\n")
@@ -66,9 +68,12 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_python", "diff_recordings", "diff_library_recordings"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "diff_recordings", "diff_library_recordings"]
         assert tools[1]["inputSchema"]["required"] == ["root", "files"]
         assert tools[1]["annotations"]["readOnlyHint"] is True
+        assert tools[2]["inputSchema"]["required"] == ["root", "files"]
+        if go_oracle is not None:
+            verify_go_tools(cli, fixture.parent / "go_project", scratch, go_oracle, result, env)
 
         cli_analysis = subprocess.check_output([cli, "analyze-rust", str(unicode_crate)], cwd=scratch, env=env)
         analyzed = result("port-🐯", "analyze_rust", {"root": str(unicode_crate)})

@@ -131,7 +131,7 @@ def main(args: list[str]) -> int:
         print("tigr-anything " + TOOLKIT_VERSION)
         return 0
     try:
-        if command in ["analyze-rust", "analyze-python", "diff", "diff-library"]:
+        if command in ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-library"]:
             return portable_main(args)
         if command == "record" and len(args) == 5:
             timeout: int = _number(args[4], 1, 2147483647, "timeout")
@@ -155,4 +155,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "diff", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "--help", "--version"])))

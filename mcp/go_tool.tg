@@ -1,0 +1,32 @@
+"""Encode Go package graphs for MCP."""
+
+from anything import GoPackage, GoPortPlan
+from json_wire import json_string
+from plan_json import group_json, json_flag, json_strings
+
+
+def _package_json(package: GoPackage) -> str:
+    return (
+        '{"path":' + json_string(package.path) + ',"name":' + json_string(package.name) +
+        ',"files":' + json_strings(package.files) + ',"tests":' + json_strings(package.tests) +
+        ',"imports":' + json_strings(package.imports) + ',"dependsOn":' + json_strings(package.dependencies) +
+        ',"nonlocalImports":' + json_strings(package.nonlocal_imports) +
+        ',"unresolvedImports":' + json_strings(package.unresolved_imports) +
+        ',"exports":' + json_strings(package.exports) + ',"risks":' + json_strings(package.risks) +
+        ',"reachable":' + json_flag(package.reachable) + '}'
+    )
+
+
+def go_plan_fields(plan: GoPortPlan) -> str:
+    """Serialize Go-specific package facts and the shared migration groups."""
+    groups: list[str] = []
+    for group in plan.groups:
+        groups.append(group_json(group))
+    packages: list[str] = []
+    for package in plan.packages:
+        packages.append(_package_json(package))
+    return (
+        '"language":"go","module":' + json_string(plan.module) +
+        ',"entries":' + json_strings(plan.entries) + ',"startHere":' + json_strings(plan.start_here) +
+        ',"groups":[' + ",".join(groups) + '],"packages":[' + ",".join(packages) + ']'
+    )

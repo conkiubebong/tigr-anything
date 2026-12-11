@@ -1,0 +1,257 @@
+"""Build the package graph and migration waves for one listed Go module."""
+
+import fs
+from .analysis_graph import CondensedGraph, condense_dependencies
+from .go_scan import GoFacts, go_module_path, scan_go
+from .port_plan import PortGroup, rank_groups
+
+_GOOS: list[str] = ["aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"]
+_GOARCH: list[str] = ["386", "amd64", "amd64p32", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle", "ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm"]
+
+
+class GoPackage:
+    """One package in the selected module and its import and review facts."""
+
+    path: str
+    name: str
+    files: list[str]
+    tests: list[str]
+    exports: list[str]
+    imports: list[str]
+    dependencies: list[str]
+    nonlocal_imports: list[str]
+    unresolved_imports: list[str]
+    risks: list[str]
+    reachable: bool
+
+    def __init__(self, path: str, name: str):
+        """Initialize the inventory for an import path and package declaration."""
+        self.path = path
+        self.name = name
+        self.files = []
+        self.tests = []
+        self.exports = []
+        self.imports = []
+        self.dependencies = []
+        self.nonlocal_imports = []
+        self.unresolved_imports = []
+        self.risks = []
+        self.reachable = False
+
+
+class GoPortPlan:
+    """A module's package inventory, entry packages, waves and suggested starts."""
+
+    module: str
+    packages: list[GoPackage]
+    entries: list[str]
+    groups: list[PortGroup]
+    start_here: list[str]
+
+    def __init__(self, module: str, packages: list[GoPackage], entries: list[str],
+                 groups: list[PortGroup], start_here: list[str]):
+        """Store the audited inventory and its migration ordering."""
+        self.module = module
+        self.packages = packages
+        self.entries = entries
+        self.groups = groups
+        self.start_here = start_here
+
+
+def _unique(items: list[str], value: str) -> None:
+    if value not in items:
+        items.append(value)
+
+
+def _path(root: str, input: str) -> str:
+    path: str = input.replace("\\", "/")
+    if not path.endswith(".go") or ":" in path or "\0" in path or "\r" in path or "\n" in path:
+        raise ValueError("expected a relative Go source path")
+    parts: list[str] = path.split("/")
+    parent: str = root
+    for index in range(len(parts)):
+        part: str = parts[index]
+        if part in ["", ".", "..", "vendor"]:
+            raise ValueError("expected a Go path within the selected module: " + path)
+        if index < len(parts) - 1:
+            parent += "/" + part
+            if fs.exists(parent + "/go.mod") and not fs.exists(parent + "/go.mod/"):
+                raise ValueError("Go source belongs to a nested module: " + path)
+    return path
+
+
+def _package_path(module: str, file: str) -> str:
+    parts: list[str] = file.split("/")
+    parts.pop()
+    return module if len(parts) == 0 else module + "/" + "/".join(parts)
+
+
+def _target_file(path: str) -> bool:
+    parts: list[str] = path.split("/")
+    file: str = parts[len(parts) - 1]
+    suffixes: list[str] = file[:len(file) - 3].split("_")
+    suffix: str = suffixes[len(suffixes) - 1]
+    return len(suffixes) > 1 and (suffix in _GOOS or suffix in _GOARCH)
+
+
+def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int]) -> list[GoPackage]:
+    packages: list[GoPackage] = []
+    tests: list[str] = []
+    for file in paths:
+        disk: str = root + "/" + file
+        if not fs.exists(disk) or fs.exists(disk + "/"):
+            raise ValueError("Go source does not exist: " + file)
+        if file.endswith("_test.go"):
+            tests.append(file)
+            continue
+        text: str = fs.read_text(disk)
+        if len(text) > 65536:
+            raise ValueError("Go source exceeds 65536 characters: " + file)
+        facts: GoFacts = scan_go(text)
+        path: str = _package_path(module, file)
+        if path not in by_path:
+            unit: GoPackage = GoPackage(path, facts.package_name)
+            by_path[path] = len(packages)
+            packages.append(unit)
+        package: GoPackage = packages[by_path[path]]
+        if package.name != facts.package_name:
+            raise ValueError("mixed Go package names at " + path)
+        package.files.append(file)
+        for symbol in facts.exports:
+            _unique(package.exports, symbol)
+        for import_path in facts.imports:
+            _unique(package.imports, import_path)
+        for risk in facts.risks:
+            _unique(package.risks, risk)
+        if _target_file(file):
+            _unique(package.risks, "build-constraint")
+    for file in tests:
+        path: str = _package_path(module, file)
+        if path in by_path:
+            packages[by_path[path]].tests.append(file)
+    return packages
+
+
+def _connect(module: str, packages: list[GoPackage], by_path: dict[str, int]) -> list[list[int]]:
+    edges: list[list[int]] = []
+    for package in packages:
+        targets: list[int] = []
+        package.imports.sort()
+        package.exports.sort()
+        for path in package.imports:
+            if path in by_path:
+                package.dependencies.append(path)
+                targets.append(by_path[path])
+            elif path == module or path.startswith(module + "/"):
+                package.unresolved_imports.append(path)
+                _unique(package.risks, "unresolved-module-import")
+            else:
+                package.nonlocal_imports.append(path)
+        package.risks.sort()
+        edges.append(targets)
+    return edges
+
+
+def _entries(packages: list[GoPackage], edges: list[list[int]]) -> list[str]:
+    entries: list[str] = []
+    work: list[int] = []
+    for index in range(len(packages)):
+        if packages[index].name == "main":
+            entries.append(packages[index].path)
+            work.append(index)
+    if len(work) == 0:
+        for package in packages:
+            package.reachable = True
+    while len(work) > 0:
+        node: int = work.pop()
+        if packages[node].reachable:
+            continue
+        packages[node].reachable = True
+        for target in edges[node]:
+            work.append(target)
+    entries.sort()
+    return entries
+
+
+def _groups(packages: list[GoPackage], edges: list[list[int]]) -> list[PortGroup]:
+    graph: CondensedGraph = condense_dependencies(edges)
+    groups: list[PortGroup] = []
+    for index in range(len(graph.components)):
+        members: list[int] = graph.components[index]
+        names: list[str] = []
+        for node in members:
+            names.append(packages[node].path)
+        names.sort()
+        group: PortGroup = PortGroup(names[0])
+        group.wave = graph.waves[index]
+        for node in members:
+            package: GoPackage = packages[node]
+            for file in package.files:
+                group.files.append(file)
+            for risk in package.risks:
+                _unique(group.risks, risk)
+            group.exports += len(package.exports)
+            group.reachable = group.reachable or package.reachable
+            if node in edges[node]:
+                _unique(group.risks, "import-cycle")
+        if len(members) > 1:
+            _unique(group.risks, "import-cycle")
+        group.files.sort()
+        group.risks.sort()
+        group.readiness = max(0, 100 - 15 * len(group.risks))
+        group.priority = group.readiness + min(20, 2 * group.exports)
+        if "unsafe-or-cgo" in group.risks or "import-cycle" in group.risks:
+            group.status = "blocked"
+        elif len(group.risks) > 0:
+            group.status = "caution"
+        groups.append(group)
+    ids: dict[str, int] = {}
+    for index in range(len(groups)):
+        group: PortGroup = groups[index]
+        ids[group.id] = index
+        for target in graph.dependencies[index]:
+            group.dependencies.append(groups[target].id)
+        group.dependencies.sort()
+    ordered: list[PortGroup] = rank_groups(groups, True)
+    for group in ordered:
+        for dependency in group.dependencies:
+            prerequisite: PortGroup = groups[ids[dependency]]
+            if prerequisite.status == "blocked" or prerequisite.dependency_blocked:
+                group.dependency_blocked = True
+    return ordered
+
+
+def analyze_go_project(root: str, files: list[str]) -> GoPortPlan:
+    """Analyze 1 to 256 project-relative files from a single Go module.
+
+    Use an inventory for the intended build configuration. Tests are associated
+    with their package, and Go build tags or filename constraints are flagged.
+    The analyzer does not run Go, build code, fetch dependencies or evaluate tags.
+    Invalid inventories or go.mod directives raise ValueError.
+    """
+    if root == "" or "\0" in root or "\r" in root or "\n" in root or not fs.exists(root + "/"):
+        raise ValueError("Go project directory does not exist or is invalid")
+    if len(files) == 0 or len(files) > 256:
+        raise ValueError("expected 1 to 256 Go files")
+    if not fs.exists(root + "/go.mod") or fs.exists(root + "/go.mod/"):
+        raise ValueError("Go module requires go.mod")
+    module: str = go_module_path(fs.read_text(root + "/go.mod"))
+    paths: list[str] = []
+    for file in files:
+        paths.append(_path(root, file))
+    paths.sort()
+    for index in range(1, len(paths)):
+        if paths[index - 1] == paths[index]:
+            raise ValueError("duplicate Go source path: " + paths[index])
+    by_path: dict[str, int] = {}
+    packages: list[GoPackage] = _collect(root, module, paths, by_path)
+    if len(packages) == 0:
+        raise ValueError("Go inventory has no production package")
+    edges: list[list[int]] = _connect(module, packages, by_path)
+    entries: list[str] = _entries(packages, edges)
+    groups: list[PortGroup] = _groups(packages, edges)
+    starters: list[str] = []
+    for group in groups:
+        if group.wave == 0 and group.reachable and group.status == "ready" and group.exports > 0:
+            starters.append(group.id)
+    return GoPortPlan(module, packages, entries, groups, starters)
