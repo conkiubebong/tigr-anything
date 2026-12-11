@@ -1,0 +1,6 @@
+[project]
+name = "owned-python-port"
+version = "0.1.0"
+
+[project.scripts]
+owned-python-port = "app:run_command"

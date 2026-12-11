@@ -1,0 +1,303 @@
+"""Lexical Python facts for migration planning. The scanner never executes source."""
+
+class PythonImport:
+    """A written import, with optional names from a from-import and source line."""
+    module: str
+    names: list[str]
+    from_import: bool
+    line: int
+
+    def __init__(self, module: str, names: list[str], from_import: bool, line: int) -> None:
+        """Store an import before filesystem resolution."""
+        self.module = module
+        self.names = names
+        self.from_import = from_import
+        self.line = line
+
+
+class PythonFacts:
+    """Logical statement count, loops, visible callable names and static risks."""
+    statements: int
+    lines: int
+    loops: int
+    exports: list[str]
+    imports: list[PythonImport]
+    risks: list[str]
+    main_guard: bool
+
+    def __init__(self) -> None:
+        """Initialize facts for one source file."""
+        self.statements = 0
+        self.lines = 0
+        self.loops = 0
+        self.exports = []
+        self.imports = []
+        self.risks = []
+        self.main_guard = False
+
+
+def _word_start(char: str) -> bool:
+    return char == "_" or (char >= "a" and char <= "z") or (char >= "A" and char <= "Z") or ord(char) >= 128
+
+
+def _word(char: str) -> bool:
+    return _word_start(char) or (char >= "0" and char <= "9")
+
+
+def _risk(facts: PythonFacts, label: str) -> None:
+    if label not in facts.risks:
+        facts.risks.append(label)
+
+
+def _collect_names(tokens: list[str], start: int, dotted: bool) -> list[str]:
+    names: list[str] = []
+    position: int = start
+    while position < len(tokens):
+        token: str = tokens[position]
+        if token in ["(", ")", ","]:
+            position += 1
+            continue
+        if token == "*":
+            names.append(token)
+            break
+        if token == "" or not _word_start(token[0]):
+            break
+        position += 1
+        if dotted:
+            while position + 1 < len(tokens) and tokens[position] == ".":
+                token += "." + tokens[position + 1]
+                position += 2
+        names.append(token)
+        if position + 1 < len(tokens) and tokens[position] == "as":
+            position += 2
+        if position < len(tokens) and tokens[position] not in [",", ")"]:
+            break
+    return names
+
+
+class _Scanner:
+    facts: PythonFacts
+    declared: list[str]
+    explicit: list[str]
+    literal_exports: bool
+    has_export_assignment: bool
+
+    def __init__(self) -> None:
+        self.facts = PythonFacts()
+        self.declared = []
+        self.explicit = []
+        self.literal_exports = False
+        self.has_export_assignment = False
+
+    def _read_exports(self, tokens: list[str]) -> None:
+        self.has_export_assignment = True
+        self.literal_exports = False
+        equals: int = 1
+        while equals < len(tokens) and tokens[equals] != "=":
+            equals += 1
+        if equals + 2 >= len(tokens):
+            _risk(self.facts, "dynamic-exports")
+            return
+        first: str = tokens[equals + 1]
+        last: str = tokens[len(tokens) - 1]
+        if (first != "[" or last != "]") and (first != "(" or last != ")"):
+            _risk(self.facts, "dynamic-exports")
+            return
+        found: list[str] = []
+        previous: bool = False
+        for i in range(equals + 2, len(tokens) - 1):
+            token: str = tokens[i]
+            if token == "," and previous:
+                previous = False
+            elif token.startswith("@string:") and not previous:
+                found.append(token[8:])
+                previous = True
+            else:
+                _risk(self.facts, "dynamic-exports")
+                return
+        self.explicit = found
+        self.literal_exports = True
+
+    def _imports(self, tokens: list[str], start: int, line: int) -> None:
+        if tokens[start] == "import":
+            for name in _collect_names(tokens, start + 1, True):
+                self.facts.imports.append(PythonImport(name, [], False, line))
+            return
+        position: int = start + 1
+        module: str = ""
+        while position < len(tokens) and tokens[position] != "import":
+            module += tokens[position]
+            position += 1
+        if module != "" and position < len(tokens):
+            names: list[str] = _collect_names(tokens, position + 1, False)
+            if "*" in names:
+                _risk(self.facts, "wildcard-import")
+            self.facts.imports.append(PythonImport(module, names, True, line))
+
+    def statement(self, tokens: list[str], indent: int, line: int) -> None:
+        if len(tokens) == 0:
+            return
+        if len(tokens) == 1 and tokens[0].startswith("@string:"):
+            return
+        self.facts.statements += 1
+        first: str = tokens[0]
+        declaration: int = 0
+        if first == "async":
+            declaration = 1
+        if indent == 0 and len(tokens) > declaration + 1:
+            head: str = tokens[declaration]
+            if head == "def" or head == "class":
+                self.declared.append(tokens[declaration + 1])
+        if indent == 0 and first == "__all__":
+            if len(tokens) > 1 and tokens[1] in ["=", ":", "+", "."]:
+                self._read_exports(tokens)
+        if indent == 0 and first == "if":
+            for i in range(1, len(tokens) - 3):
+                if tokens[i + 1] == "=" and tokens[i + 2] == "=":
+                    left: str = tokens[i]
+                    right: str = tokens[i + 3]
+                    if (left == "__name__" and right == "@string:__main__") or (right == "__name__" and left == "@string:__main__"):
+                        self.facts.main_guard = True
+        if first == "for" or first == "while" or (declaration == 1 and len(tokens) > 1 and tokens[1] == "for"):
+            self.facts.loops += 1
+        if first == "raise" or first == "try" or first == "except":
+            _risk(self.facts, "exceptions")
+        if first == "import" or first == "from":
+            self._imports(tokens, 0, line)
+        for i in range(len(tokens)):
+            token: str = tokens[i]
+            following: str = ""
+            if i + 1 < len(tokens):
+                following = tokens[i + 1]
+            declaring: bool = declaration < len(tokens) and tokens[declaration] == "def" and i == declaration + 1
+            if token in ["eval", "exec", "compile", "__import__", "import_module"] and following == "(" and not declaring:
+                _risk(self.facts, "dynamic-code")
+            if token == "//" or (token == "%" and i > 0 and not tokens[i - 1].startswith("@string:")):
+                _risk(self.facts, "division-semantics")
+            if token == ":" and following in ["import", "from"]:
+                self._imports(tokens, i + 1, line)
+
+    def finish(self) -> PythonFacts:
+        for name in self.declared:
+            visible: bool = not name.startswith("_")
+            if self.has_export_assignment and self.literal_exports:
+                visible = name in self.explicit
+            if visible and name not in self.facts.exports:
+                self.facts.exports.append(name)
+        return self.facts
+
+
+def scan_python(source: str) -> PythonFacts:
+    """Extract conservative facts from UTF-8 source, including multiline static imports."""
+    scanner: _Scanner = _Scanner()
+    for text in source.split("\n"):
+        stripped: str = text.strip()
+        if stripped != "" and not stripped.startswith("#"):
+            scanner.facts.lines += 1
+    tokens: list[str] = []
+    brackets: list[str] = []
+    position: int = 0
+    line: int = 1
+    first_line: int = 1
+    column: int = 0
+    indent: int = 0
+    length: int = len(source)
+    while position < length:
+        char: str = source[position]
+        if char == "\r":
+            position += 1
+            continue
+        if char == "\n" or (char == ";" and len(brackets) == 0):
+            if len(brackets) == 0:
+                scanner.statement(tokens, indent, first_line)
+                tokens = []
+            if char == "\n":
+                line += 1
+                column = 0
+            position += 1
+            continue
+        if char == " " or char == "\t" or char == "\f":
+            column += 1
+            position += 1
+            continue
+        if char == "#":
+            while position < length and source[position] != "\n":
+                position += 1
+            continue
+        if char == "\\" and position + 1 < length and source[position + 1] in ["\n", "\r"]:
+            position += 2
+            if source[position - 1] == "\r" and position < length and source[position] == "\n":
+                position += 1
+            line += 1
+            column = 0
+            continue
+        if len(tokens) == 0:
+            first_line = line
+            indent = column
+        if char == "'" or char == "\"":
+            start: int = position + 1
+            width: int = 1
+            if position + 2 < length and source[position + 1] == char and source[position + 2] == char:
+                width = 3
+                start += 2
+            position = start
+            while position < length:
+                current: str = source[position]
+                if current == "\\":
+                    if position + 1 < length and source[position + 1] == "\n":
+                        line += 1
+                    position += 2
+                    continue
+                if current == char:
+                    if width == 1 or (position + 2 < length and source[position + 1] == char and source[position + 2] == char):
+                        break
+                if current == "\n":
+                    if width == 1:
+                        break
+                    line += 1
+                position += 1
+            if position >= length or source[position] != char:
+                _risk(scanner.facts, "partial-scan")
+                tokens.append("@string:")
+            else:
+                tokens.append("@string:" + source[start:position])
+                position += width
+            column += 1
+            continue
+        if _word(char):
+            begin: int = position
+            while position < length and _word(source[position]):
+                position += 1
+            word: str = source[begin:position]
+            if position < length and source[position] in ["'", "\""] and word.lower() in ["r", "b", "u", "f", "t", "br", "rb", "fr", "rf", "tr", "rt"]:
+                if word.lower() in ["f", "fr", "rf", "t", "tr", "rt"]:
+                    _risk(scanner.facts, "interpolated-string")
+                # Let the next iteration read the literal without inserting a fake identifier.
+                continue
+            tokens.append(word)
+            column += position - begin
+            continue
+        if char in ["(", "[", "{"]:
+            brackets.append(char)
+        elif char in [")", "]", "}"]:
+            opening: str = "("
+            if char == "]":
+                opening = "["
+            elif char == "}":
+                opening = "{"
+            if len(brackets) == 0 or brackets[len(brackets) - 1] != opening:
+                _risk(scanner.facts, "partial-scan")
+            else:
+                brackets.pop()
+        if char == "/" and position + 1 < length and source[position + 1] == "/":
+            tokens.append("//")
+            position += 2
+            column += 2
+        else:
+            tokens.append(char)
+            position += 1
+            column += 1
+    scanner.statement(tokens, indent, first_line)
+    if len(brackets) != 0:
+        _risk(scanner.facts, "partial-scan")
+    return scanner.finish()

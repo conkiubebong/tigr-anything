@@ -1,6 +1,6 @@
 {
   "name": "tigr-anything",
-  "description": "Run native CLI processes, record their behavior, and compare CLI port results in Tigr.",
+  "description": "Analyze Python migration dependencies, rank port candidates, and verify CLI behavior in Tigr.",
   "imports": [
     "anything"
   ],
@@ -8,11 +8,11 @@
     "windows-x64",
     "linux-x64"
   ],
-  "latest": "v0.1.3",
+  "latest": "v0.1.4",
   "versions": {
-    "v0.1.3": {
-      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.1.3/tigr-anything-v0.1.3.zip",
-      "sha256": "78ff4e4c9b98316def31b6325b39f1b53c2db5bae6fd2a19705c930537df5a39",
+    "v0.1.4": {
+      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.1.4/tigr-anything-v0.1.4.zip",
+      "sha256": "de8c6a1a3abcd55757cb72a5e5585a0b454a24282df05d39eee1bbc6c2d0abb1",
       "date": "2026-12-11",
       "dependencies": {}
     }

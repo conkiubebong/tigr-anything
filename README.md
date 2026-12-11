@@ -8,6 +8,19 @@ Record CLI captures and check whether a candidate matches the original's exit st
 daomai install tigr-anything
 ```
 
+## Capabilities
+
+The distribution ID is `tigr-anything`. The portable import is `anything`. There are no third-party Tigr module dependencies. The verified targets are Windows x64 and glibc Linux x64.
+
+| Task | Public import and runtime |
+| --- | --- |
+| Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
+| Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
+| Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
+| Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
+
+## Compare CLI output
+
 Save this released API example as `app.tg` and run `daomai run app.tg`. Windows x64 and Linux x64 are the verified release targets.
 
 ```tigr
@@ -22,6 +35,41 @@ print(result.offset)
 ```
 
 The example prints `stdout` and `0`. An empty channel means all three fields matched. The comparison preserves binary bytes, line endings and output order.
+
+## Analyze and rank a Python port
+
+Create `main.py` alongside `math_ops.py` in a project. In this example, `main.py` imports the local function `double`.
+
+```python
+# math_ops.py
+def double(value: int) -> int:
+    return value * 2
+```
+
+```python
+# main.py
+from math_ops import double
+
+if __name__ == "__main__":
+    print(double(3))
+```
+
+Save the following as `analyze.tg` in the same directory and run `daomai run analyze.tg`.
+
+```tigr
+from anything import PythonPortPlan, analyze_python_project
+
+plan: PythonPortPlan = analyze_python_project(".", "", ["main.py", "math_ops.py"], [])
+for step in plan.groups:
+    print(step.wave, step.id, step.dependencies)
+print(plan.start_here)
+```
+
+`math_ops.py` is in wave 0 and `main.py` is in wave 1. The result includes file-level import edges, tests that reference a file, exports, unresolved imports and static risk flags. Files below the source root are grouped by folder. Mutually dependent groups are collapsed into one port step. Each group's dependencies are in earlier waves.
+
+Pass a project-relative source root such as `"src"` and list its project-relative Python paths. Include test paths if their imports should count as test references. Explicit entry paths override detection. Automatic detection recognizes simple `[project.scripts]` entries, `__main__.py` and main guards. If no entry is found, the full inventory is in scope.
+
+The starter list favors reachable groups with visible callables and no blocked prerequisites. It uses readiness and static value from approximate size, loops, incoming edges, test references and risk flags. It is a migration heuristic. The scanner does not execute Python code and does not measure runtime. It expects an explicit UTF-8 Python inventory and supports static imports and simple literal `__all__`. Full Python AST and type analysis, arbitrary `sys.path` changes, dynamic imports, dependency-to-native-library mapping and other languages are outside this release's analysis scope.
 
 ## Record and replay a complete CLI suite
 
@@ -76,6 +124,8 @@ Import each symbol with `from anything import <name>`.
 | `first_difference(expected: list[int], actual: list[int]) -> int` | Return the first unequal byte index, the shorter length for a prefix mismatch, or `-1` for equality. |
 | `compare_result(expected_exit, actual_exit, expected_stdout, actual_stdout, expected_stderr, actual_stderr) -> Difference` | Check exit status, stdout and stderr in that order. |
 | `CliPlan(manifests, entry_point, steps)`, `plan_cli(root: str, entry_point: str) -> CliPlan` | Inventory recognized manifest filenames in the project root and plan a caller-selected CLI entry point. |
+| `analyze_python_project(root, source_root, paths, entry_paths) -> PythonPortPlan` | Extract static Python facts from the supplied file inventory, resolve imports and assign dependency waves and starter rankings. |
+| `PythonPortPlan`, `PythonUnit`, `PortGroup` | Inspect entry paths, per-file dependencies and risks, groups, readiness, priority and starter recommendations. |
 | `Capture(status: int, stdout: list[int], stderr: list[int])`, `CliCase(name: str, args: list[str], stdin: list[int], result: Capture)` | Associate a completed capture with a case ID and inputs. `args` excludes the executable. Treat the supplied lists as read-only. |
 | `write_recording(path: str, cases: list[CliCase])`, `read_recording(path: str) -> list[CliCase]` | Persist or load a complete suite. The format preserves Unicode arguments, empty arguments and arbitrary byte streams. Exit status must fit in a signed 32-bit integer. Invalid format or duplicate IDs raise `ValueError`. Use the native workflow API for atomic publication. |
 | `CaseMismatch(name: str, channel: str, offset: int)`, `compare_suite(reference, candidate) -> list[CaseMismatch]` | Compare complete suites by ID. Reports missing or unexpected IDs, changed argv or stdin, and the first difference in each result. Empty reference suites or invalid IDs raise `ValueError`. |
@@ -105,5 +155,7 @@ daomai build SOURCE/examples/check_recordings.tg --path SOURCE --release -o chec
 On Windows use `python` and give native outputs the `.exe` extension. With a standalone compiler executable, add `--path` for the compiler source directory containing `rt/` if the runtime support files cannot be found. The regression command should return 1 and report one mismatch for each output channel and the exit status.
 
 For native acceptance, build `SOURCE/tests/process_runner.tg` and `SOURCE/tests/native_workflow.tg` with `--path SOURCE` and the selected platform path `SOURCE/tests/process/linux` or `SOURCE/tests/process/windows`. Run each executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as arguments. Use an empty scratch directory for the native workflow test.
+
+For analyzer acceptance, run `daomai run --path SOURCE SOURCE/tests/python_analysis.tg -- SOURCE/tests/fixtures/python_port`. Build the same source with `daomai build` and pass the same fixture path to the native executable. The fixture covers lexical imports, package layout, entry discovery, cycles, dependency waves, and ranking.
 
 See the [module map](MODULE_MAP.md) for source ownership and imports. Available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

@@ -1,0 +1,332 @@
+"""Resolve Python project imports without loading its code, then plan native ports."""
+
+import fs
+from .analysis_graph import CondensedGraph, condense_dependencies
+from .port_plan import PortGroup, PythonPortPlan, PythonUnit, port_starters, rank_groups, score_group
+from .python_scan import PythonFacts, PythonImport, scan_python
+
+
+def _path(value: str) -> str:
+    path: str = value.replace("\\", "/")
+    if path == "" or ":" in path or "\0" in path:
+        raise ValueError("expected a relative project path")
+    for part in path.split("/"):
+        if part in ["", ".", ".."]:
+            raise ValueError("expected a normalized relative project path: " + path)
+    return path
+
+
+def _directory(path: str) -> str:
+    parts: list[str] = path.split("/")
+    parts.pop()
+    return "/".join(parts)
+
+
+def _module(relative: str) -> str:
+    name: str = relative[:len(relative) - 3]
+    if name.endswith("/__init__"):
+        name = name[:len(name) - 9]
+    return name.replace("/", ".")
+
+
+def _test_file(path: str) -> bool:
+    parts: list[str] = path.split("/")
+    name: str = parts[len(parts) - 1]
+    return "tests" in parts or name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+
+
+def _unique(items: list[str], value: str) -> None:
+    if value not in items:
+        items.append(value)
+
+
+class _Inventory:
+    units: list[PythonUnit]
+    facts: list[PythonFacts]
+    local: dict[str, int]
+    file_index: dict[str, int]
+    namespaces: set[str]
+    test_paths: list[str]
+    root: str
+    prefix: str
+
+    def __init__(self, root: str, prefix: str) -> None:
+        self.units = []
+        self.facts = []
+        self.local = {}
+        self.file_index = {}
+        self.namespaces = set()
+        self.test_paths = []
+        self.root = root
+        self.prefix = prefix
+
+    def collect(self, paths: list[str]) -> None:
+        seen: set[str] = set()
+        for path in paths:
+            if path in seen:
+                raise ValueError("duplicate source path: " + path)
+            seen.add(path)
+            if not path.endswith(".py"):
+                raise ValueError("expected a Python source path: " + path)
+            disk_path: str = self.root + "/" + path
+            if not fs.exists(disk_path) or fs.exists(disk_path + "/"):
+                raise ValueError("Python source not found: " + path)
+            if _test_file(path):
+                self.test_paths.append(path)
+                continue
+            if not path.startswith(self.prefix):
+                raise ValueError("source is outside the selected import root: " + path)
+            module: str = _module(path[len(self.prefix):])
+            if module in self.local:
+                raise ValueError("ambiguous Python module: " + module)
+            index: int = len(self.units)
+            self.local[module] = index
+            self.file_index[path] = index
+            self.namespaces.add(module.split(".")[0])
+            file: PythonUnit = PythonUnit(path, module)
+            facts: PythonFacts = scan_python(fs.read_text(disk_path))
+            file.statements = facts.statements
+            file.lines = facts.lines
+            file.loops = facts.loops
+            file.exports = facts.exports
+            file.risks = facts.risks
+            self.units.append(file)
+            self.facts.append(facts)
+
+    def _base(self, file: PythonUnit, written: str) -> str:
+        if not written.startswith("."):
+            return written
+        names: list[str] = file.module.split(".")
+        if not file.path.endswith("/__init__.py"):
+            names.pop()
+        dots: int = 0
+        while dots < len(written) and written[dots] == ".":
+            dots += 1
+        if dots > len(names):
+            return ""
+        base: str = ".".join(names[:len(names) - dots + 1])
+        if dots == len(written):
+            return base
+        return base + "." + written[dots:]
+
+    def _resolve(self, file: PythonUnit, item: PythonImport) -> None:
+        base: str = self._base(file, item.module)
+        if base == "":
+            _unique(file.unresolved_imports, item.module)
+            return
+        top: str = base.split(".")[0]
+        parts: list[str] = file.module.split(".")
+        parts.pop()
+        if top not in _BUILTINS and len(parts) > 0 and base not in self.local and not item.module.startswith("."):
+            sibling: str = ".".join(parts)
+            if sibling not in self.local and sibling + "." + base in self.local:
+                base = sibling + "." + base
+        resolved: bool = False
+        if base in self.local and top not in _BUILTINS:
+            target: PythonUnit = self.units[self.local[base]]
+            if target.path != file.path:
+                _unique(file.dependencies, target.path)
+            resolved = True
+        if item.from_import and top not in _BUILTINS:
+            for name in item.names:
+                extended: str = base + "." + name
+                if extended in self.local:
+                    target: PythonUnit = self.units[self.local[extended]]
+                    if target.path != file.path:
+                        _unique(file.dependencies, target.path)
+                    resolved = True
+        if resolved:
+            return
+        if item.module.startswith(".") or (top in self.namespaces and top not in _BUILTINS):
+            _unique(file.unresolved_imports, item.module)
+        elif top in _STDLIB:
+            _unique(file.standard_imports, top)
+        else:
+            _unique(file.external_imports, top)
+
+    def resolve(self) -> None:
+        for i in range(len(self.units)):
+            unit: PythonUnit = self.units[i]
+            for item in self.facts[i].imports:
+                self._resolve(unit, item)
+            unit.dependencies.sort()
+            unit.standard_imports.sort()
+            unit.external_imports.sort()
+            unit.unresolved_imports.sort()
+        for path in self.test_paths:
+            relative: str = path
+            if path.startswith(self.prefix):
+                relative = path[len(self.prefix):]
+            test: PythonUnit = PythonUnit(path, _module(relative))
+            facts: PythonFacts = scan_python(fs.read_text(self.root + "/" + path))
+            for item in facts.imports:
+                self._resolve(test, item)
+            for dependency in test.dependencies:
+                self.units[self.file_index[dependency]].test_references.append(path)
+
+    def _script_entries(self, entries: list[str]) -> None:
+        manifest: str = self.root + "/pyproject.toml"
+        if not fs.exists(manifest) or fs.exists(manifest + "/"):
+            return
+        scripts: bool = False
+        for raw in fs.read_text(manifest).split("\n"):
+            line: str = raw.split("#")[0].strip()
+            if line.startswith("["):
+                scripts = line == "[project.scripts]"
+            elif scripts and "=" in line:
+                value: str = line.split("=")[1].strip()
+                length: int = len(value)
+                if length >= 2 and value[0] in ["'", "\""] and value[length - 1] == value[0]:
+                    target: str = value[1:length - 1]
+                    if ":" in target:
+                        module: str = target.split(":")[0].strip()
+                        if module in self.local:
+                            _unique(entries, self.units[self.local[module]].path)
+
+    def select_entries(self, specified: list[str]) -> list[str]:
+        entries: list[str] = []
+        for item in specified:
+            path: str = _path(item)
+            if path not in self.file_index:
+                raise ValueError("entry is outside the Python source inventory: " + path)
+            _unique(entries, path)
+        if len(specified) == 0:
+            self._script_entries(entries)
+            for index in range(len(self.units)):
+                unit: PythonUnit = self.units[index]
+                if unit.path.endswith("/__main__.py") or unit.path == self.prefix + "__main__.py" or self.facts[index].main_guard:
+                    _unique(entries, unit.path)
+        entries.sort()
+        pending: list[int] = []
+        for path in entries:
+            index: int = self.file_index[path]
+            self.units[index].entry = True
+            _unique(self.units[index].risks, "cli-entry")
+            self.units[index].reachable = True
+            pending.append(index)
+        while len(pending) > 0:
+            unit: PythonUnit = self.units[pending.pop()]
+            for dependency in unit.dependencies:
+                index: int = self.file_index[dependency]
+                if not self.units[index].reachable:
+                    self.units[index].reachable = True
+                    pending.append(index)
+        if len(entries) == 0:
+            for unit in self.units:
+                unit.reachable = True
+        return entries
+
+
+# Recognized CPython standard-library roots. Unknown absolute imports are reported
+# separately from resolved project imports even when a dependency is not installed.
+_BUILTINS: set[str] = {"sys", "builtins", "marshal", "gc", "time", "itertools", "errno", "atexit", "_thread"}
+_STDLIB: set[str] = {
+    "__future__", "_thread", "abc", "argparse", "array", "ast", "asyncio", "atexit",
+    "base64", "binascii", "bisect", "builtins", "bz2", "calendar", "cmath", "cmd",
+    "code", "codecs", "collections", "concurrent", "contextlib", "contextvars", "copy",
+    "csv", "ctypes", "dataclasses", "datetime", "decimal", "difflib", "dis", "email",
+    "enum", "errno", "fnmatch", "fractions", "functools", "gc", "getopt", "getpass",
+    "gettext", "glob", "gzip", "hashlib", "heapq", "hmac", "html", "http", "importlib",
+    "inspect", "io", "ipaddress", "itertools", "json", "logging", "lzma", "marshal",
+    "math", "mmap", "multiprocessing", "operator", "os", "pathlib", "pickle", "pkgutil",
+    "platform", "plistlib", "pprint", "queue", "random", "re", "reprlib", "resource",
+    "secrets", "select", "selectors", "shlex", "shutil", "signal", "socket", "sqlite3",
+    "ssl", "stat", "statistics", "string", "struct", "subprocess", "sys", "tarfile",
+    "tempfile", "textwrap", "threading", "time", "timeit", "tkinter", "tokenize",
+    "tomllib", "traceback", "types", "typing", "unicodedata", "unittest", "urllib",
+    "uuid", "warnings", "weakref", "xml", "zipfile", "zlib", "zoneinfo"
+}
+
+
+def _build_groups(units: list[PythonUnit], inventory: _Inventory) -> list[PortGroup]:
+    folder_index: dict[str, int] = {}
+    group_ids: list[str] = []
+    folder_members: list[list[PythonUnit]] = []
+    folder_of: list[int] = []
+    edges: list[list[int]] = []
+    for unit in units:
+        directory: str = _directory(unit.path)
+        identifier: str = unit.path
+        if directory != "" and directory + "/" != inventory.prefix:
+            identifier = directory + "/"
+        if identifier not in folder_index:
+            folder_index[identifier] = len(group_ids)
+            group_ids.append(identifier)
+            folder_members.append([])
+            edges.append([])
+        item: int = folder_index[identifier]
+        folder_of.append(item)
+        folder_members[item].append(unit)
+    for item in range(len(folder_members)):
+        seen: set[int] = set()
+        for unit in folder_members[item]:
+            for dependency in unit.dependencies:
+                target: int = folder_of[inventory.file_index[dependency]]
+                if target != item and target not in seen:
+                    seen.add(target)
+                    edges[item].append(target)
+    graph: CondensedGraph = condense_dependencies(edges)
+    groups: list[PortGroup] = []
+    fan_in: list[int] = []
+    for component in graph.components:
+        fan_in.append(0)
+    for dependencies in graph.dependencies:
+        for target in dependencies:
+            fan_in[target] += 1
+    for index in range(len(graph.components)):
+        members: list[int] = graph.components[index]
+        identifier: str = group_ids[members[0]]
+        files: list[PythonUnit] = []
+        for member in members:
+            candidate: str = group_ids[member]
+            if candidate < identifier:
+                identifier = candidate
+            for file in folder_members[member]:
+                files.append(file)
+        group: PortGroup = PortGroup(identifier)
+        group.wave = graph.waves[index]
+        for file in files:
+            group.files.append(file.path)
+        group.files.sort()
+        score_group(group, files, fan_in[index])
+        groups.append(group)
+    by_id: dict[str, PortGroup] = {}
+    for index in range(len(groups)):
+        group: PortGroup = groups[index]
+        by_id[group.id] = group
+        for target in graph.dependencies[index]:
+            group.dependencies.append(groups[target].id)
+        group.dependencies.sort()
+    for group in rank_groups(groups, True):
+        for dependency in group.dependencies:
+            prerequisite: PortGroup = by_id[dependency]
+            if prerequisite.status == "blocked" or prerequisite.dependency_blocked:
+                group.dependency_blocked = True
+    return rank_groups(groups, True)
+
+
+def analyze_python_project(root: str, source_root: str, paths: list[str],
+                            entry_paths: list[str]) -> PythonPortPlan:
+    """Analyze the listed UTF-8 Python files without importing or executing them.
+
+    Paths are relative to root. source_root is the package import base, or empty for root.
+    With no explicit entries, use simple project scripts, __main__.py and main guards.
+    Raise ValueError for missing files, ambiguous module names, or invalid paths and entries.
+    """
+    if root == "" or not fs.exists(root + "/"):
+        raise ValueError("project directory does not exist")
+    prefix: str = ""
+    if source_root != "":
+        prefix = _path(source_root) + "/"
+    files: list[str] = []
+    for path in paths:
+        files.append(_path(path))
+    files.sort()
+    inventory: _Inventory = _Inventory(root, prefix)
+    inventory.collect(files)
+    if len(inventory.units) == 0:
+        raise ValueError("inventory has no Python production sources")
+    inventory.resolve()
+    entries: list[str] = inventory.select_entries(entry_paths)
+    groups: list[PortGroup] = _build_groups(inventory.units, inventory)
+    return PythonPortPlan(inventory.units, entries, groups, port_starters(groups))

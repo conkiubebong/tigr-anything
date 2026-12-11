@@ -1,0 +1,98 @@
+"""Behavioral acceptance for Python source analysis and migration ordering."""
+
+import sys
+from anything import PortGroup, PythonPortPlan, PythonUnit, analyze_python_project
+
+
+def unit(plan: PythonPortPlan, path: str) -> PythonUnit:
+    for file in plan.units:
+        if file.path == path:
+            return file
+    raise ValueError("missing file " + path)
+
+
+def group(plan: PythonPortPlan, identifier: str) -> PortGroup:
+    for step in plan.groups:
+        if step.id == identifier:
+            return step
+    raise ValueError("missing group " + identifier)
+
+
+def main(root: str) -> int:
+    paths: list[str] = [
+        "unused.py", "tests/test_core.py", "pkg/parser.py", "pkg/codec.py", "pkg/__init__.py",
+        "hazard.py", "engine.py", "cycle_b.py", "cycle_a.py", "core.py", "blocked_consumer.py", "app.py"
+    ]
+    plan: PythonPortPlan = analyze_python_project(root, "", paths, [])
+    assert len(plan.units) == 11 and len(plan.groups) == 8
+    assert len(plan.entry_paths) == 1 and plan.entry_paths[0] == "app.py"
+    app: PythonUnit = unit(plan, "app.py")
+    assert app.entry and "engine.py" in app.dependencies and "blocked_consumer.py" in app.dependencies
+    assert "pkg/parser.py" in app.dependencies and "json" in app.standard_imports
+    engine: PythonUnit = unit(plan, "engine.py")
+    assert "core.py" in engine.dependencies and "cycle_a.py" in engine.dependencies
+    assert "pkg/parser.py" in engine.dependencies
+    assert "pkg/codec.py" in unit(plan, "pkg/parser.py").dependencies
+    unused: PythonUnit = unit(plan, "unused.py")
+    assert not unused.reachable and "requests" in unused.external_imports
+    assert "pkg.nonexistent" in unused.unresolved_imports
+    assert "fake_string" not in unused.external_imports and "fake_comment" not in unused.external_imports
+    assert "dynamic-code" not in unused.risks
+    core: PythonUnit = unit(plan, "core.py")
+    assert len(core.exports) == 3 and "bucket" in core.exports and "ignored_public_name" not in core.exports
+    assert "tests/test_core.py" in core.test_references and "exceptions" in core.risks
+    assert "dynamic-code" not in core.risks and "division-semantics" in core.risks
+    print("PASS lexical facts, static exports, aliases, relative imports, and reachability")
+
+    cycle: PortGroup = group(plan, "cycle_a.py")
+    assert len(cycle.files) == 2 and "cycle_b.py" in cycle.files and cycle.wave == 1
+    assert "core.py" in cycle.dependencies
+    package: PortGroup = group(plan, "pkg/")
+    assert len(package.files) == 3 and package.wave == 0
+    assert group(plan, "core.py").wave == 0
+    assert group(plan, "engine.py").wave == 2
+    assert group(plan, "app.py").wave == 3
+    assert group(plan, "app.py").status == "caution"
+    assert group(plan, "hazard.py").status == "blocked"
+    assert group(plan, "blocked_consumer.py").dependency_blocked
+    assert group(plan, "app.py").dependency_blocked
+    assert group(plan, "unused.py").status == "caution"
+    for step in plan.groups:
+        for dependency in step.dependencies:
+            assert group(plan, dependency).wave < step.wave
+    assert len(plan.start_here) == 1 and plan.start_here[0] == "core.py"
+    assert "app.py" not in plan.start_here and "hazard.py" not in plan.start_here
+    print("PASS four dependency waves, cycle collapse, and ranked unblocked starter")
+
+    explicit: PythonPortPlan = analyze_python_project(root, "", paths, ["unused.py"])
+    assert explicit.entry_paths[0] == "unused.py"
+    assert not unit(explicit, "core.py").reachable and len(explicit.start_here) == 1
+    assert explicit.start_here[0] == "unused.py"
+    try:
+        analyze_python_project(root, "", paths, ["absent.py"])
+        assert False
+    except ValueError:
+        pass
+    try:
+        analyze_python_project(root, "", ["../core.py"], [])
+        assert False
+    except ValueError:
+        pass
+    src_plan: PythonPortPlan = analyze_python_project(
+        root + "/../python_src_layout", "src", ["src/worker.py", "src/helper.py"], []
+    )
+    assert len(src_plan.entry_paths) == 1 and src_plan.entry_paths[0] == "src/worker.py"
+    assert "src/helper.py" in unit(src_plan, "src/worker.py").dependencies
+    assert group(src_plan, "src/worker.py").wave == 1
+    print("PASS explicit scope and invalid input handling")
+
+    for step in plan.groups:
+        print("plan", step.id, step.wave, step.status, step.priority)
+        print("members", step.id, " ".join(step.files))
+        print("edges", step.id, " ".join(step.dependencies))
+    print("starters", " ".join(plan.start_here))
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 1]))

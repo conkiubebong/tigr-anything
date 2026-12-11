@@ -1,0 +1,200 @@
+"""Public records and ranking for a Python migration plan."""
+
+class PythonUnit:
+    """One source file and the import, entry, export, and risk facts found in it."""
+    path: str
+    module: str
+    statements: int
+    lines: int
+    loops: int
+    exports: list[str]
+    risks: list[str]
+    dependencies: list[str]
+    standard_imports: list[str]
+    external_imports: list[str]
+    unresolved_imports: list[str]
+    test_references: list[str]
+    entry: bool
+    reachable: bool
+
+    def __init__(self, path: str, module: str) -> None:
+        """Initialize the facts and graph edges for one file."""
+        self.path = path
+        self.module = module
+        self.statements = 0
+        self.lines = 0
+        self.loops = 0
+        self.exports = []
+        self.risks = []
+        self.dependencies = []
+        self.standard_imports = []
+        self.external_imports = []
+        self.unresolved_imports = []
+        self.test_references = []
+        self.entry = False
+        self.reachable = False
+
+
+class PortGroup:
+    """A package folder, root source file, or import cycle to port together."""
+    id: str
+    files: list[str]
+    dependencies: list[str]
+    risks: list[str]
+    wave: int
+    readiness: int
+    priority: int
+    status: str
+    reachable: bool
+    dependency_blocked: bool
+    exports: int
+    statements: int
+    lines: int
+
+    def __init__(self, identifier: str) -> None:
+        """Initialize a group before aggregating its file facts."""
+        self.id = identifier
+        self.files = []
+        self.dependencies = []
+        self.risks = []
+        self.wave = 0
+        self.readiness = 0
+        self.priority = 0
+        self.status = "ready"
+        self.reachable = False
+        self.dependency_blocked = False
+        self.exports = 0
+        self.statements = 0
+        self.lines = 0
+
+
+class PythonPortPlan:
+    """Source graph, entry points, dependency-first groups, and suggested starting groups."""
+    units: list[PythonUnit]
+    entry_paths: list[str]
+    groups: list[PortGroup]
+    start_here: list[str]
+
+    def __init__(self, units: list[PythonUnit], entry_paths: list[str],
+                 groups: list[PortGroup], start_here: list[str]) -> None:
+        """Store the complete analysis result."""
+        self.units = units
+        self.entry_paths = entry_paths
+        self.groups = groups
+        self.start_here = start_here
+
+
+def score_group(group: PortGroup, files: list[PythonUnit], fan_in: int) -> None:
+    """Apply the documented readiness and static value weights to a group."""
+    external: set[str] = set()
+    unresolved: set[str] = set()
+    tested: bool = False
+    loops: int = 0
+    for file in files:
+        group.statements += file.statements
+        group.lines += file.lines
+        group.exports += len(file.exports)
+        loops += file.loops
+        if file.reachable:
+            group.reachable = True
+        if len(file.test_references) > 0:
+            tested = True
+        for risk in file.risks:
+            if risk not in group.risks:
+                group.risks.append(risk)
+        for dependency in file.external_imports:
+            external.add(dependency)
+        for dependency in file.unresolved_imports:
+            unresolved.add(dependency)
+    group.risks.sort()
+    risk_points: int = 0
+    for risk in group.risks:
+        if risk == "dynamic-code":
+            risk_points += 40
+        elif risk in ["partial-scan", "dynamic-exports", "wildcard-import"]:
+            risk_points += 15
+        else:
+            risk_points += 5
+    test_bonus: int = 0
+    test_value: int = 0
+    if tested:
+        test_bonus = 10
+        test_value = 30
+    group.readiness = max(0, min(100, 100 - risk_points - min(25, group.lines // 40)
+                                - min(15, fan_in * 2) - len(external) * 4 - len(unresolved) * 8 + test_bonus))
+    if "dynamic-code" in group.risks:
+        group.status = "blocked"
+    elif len(unresolved) > 0 or len(external) > 0 or group.readiness < 50 or "partial-scan" in group.risks or "dynamic-exports" in group.risks or "wildcard-import" in group.risks or "cli-entry" in group.risks:
+        group.status = "caution"
+    size_value: int = min(20, group.lines // 4)
+    if group.lines >= 600:
+        size_value = 10
+    compute_value: int = min(50, loops * 400 // max(1, group.lines))
+    group.priority = (group.readiness + test_value + size_value + compute_value + 1) // 2
+
+
+def _precedes(left: PortGroup, right: PortGroup, wave_first: bool) -> bool:
+    if wave_first and left.wave != right.wave:
+        return left.wave < right.wave
+    if left.status != right.status:
+        return left.status == "ready" or right.status == "blocked"
+    if left.dependency_blocked != right.dependency_blocked:
+        return not left.dependency_blocked
+    if left.priority != right.priority:
+        return left.priority > right.priority
+    if left.readiness != right.readiness:
+        return left.readiness > right.readiness
+    if left.wave != right.wave:
+        return left.wave < right.wave
+    return left.id < right.id
+
+
+def rank_groups(groups: list[PortGroup], wave_first: bool) -> list[PortGroup]:
+    """Sort stably by dependency wave or candidate rank, with ID as the final tie-break."""
+    current: list[PortGroup] = groups[:]
+    width: int = 1
+    length: int = len(current)
+    while width < length:
+        output: list[PortGroup] = []
+        start: int = 0
+        while start < length:
+            left: int = start
+            midpoint: int = min(start + width, length)
+            right: int = midpoint
+            end: int = min(start + width * 2, length)
+            while left < midpoint and right < end:
+                if _precedes(current[right], current[left], wave_first):
+                    output.append(current[right])
+                    right += 1
+                else:
+                    output.append(current[left])
+                    left += 1
+            while left < midpoint:
+                output.append(current[left])
+                left += 1
+            while right < end:
+                output.append(current[right])
+                right += 1
+            start = end
+        current = output
+        width *= 2
+    return current
+
+
+def port_starters(groups: list[PortGroup]) -> list[str]:
+    """Suggest up to ten reachable, unblocked groups that have visible callables."""
+    large: list[PortGroup] = []
+    small: list[PortGroup] = []
+    for group in groups:
+        if group.reachable and group.exports > 0 and group.status != "blocked" and not group.dependency_blocked:
+            small.append(group)
+            if group.lines >= 20:
+                large.append(group)
+    if len(large) == 0:
+        large = small
+    result: list[str] = []
+    for group in rank_groups(large, False):
+        result.append(group.id)
+        if len(result) == 10:
+            break
+    return result

@@ -1,0 +1,114 @@
+"""Condense a directed dependency graph and compute dependency-first waves."""
+
+class CondensedGraph:
+    """SCC membership, group dependencies, and the wave for each group."""
+    group_of: list[int]
+    components: list[list[int]]
+    dependencies: list[list[int]]
+    waves: list[int]
+
+    def __init__(self, group_of: list[int], components: list[list[int]],
+                 dependencies: list[list[int]], waves: list[int]) -> None:
+        """Store the dense representation of the condensed graph."""
+        self.group_of = group_of
+        self.components = components
+        self.dependencies = dependencies
+        self.waves = waves
+
+
+def _reverse(edges: list[list[int]]) -> list[list[int]]:
+    reversed: list[list[int]] = []
+    for index in range(len(edges)):
+        reversed.append([])
+    for source in range(len(edges)):
+        for target in edges[source]:
+            reversed[target].append(source)
+    return reversed
+
+
+def _finish_order(edges: list[list[int]]) -> list[int]:
+    seen: list[bool] = []
+    for index in range(len(edges)):
+        seen.append(False)
+    order: list[int] = []
+    for start in range(len(edges)):
+        if seen[start]:
+            continue
+        nodes: list[int] = [start]
+        offsets: list[int] = [0]
+        seen[start] = True
+        while len(nodes) > 0:
+            top: int = len(nodes) - 1
+            node: int = nodes[top]
+            offset: int = offsets[top]
+            if offset == len(edges[node]):
+                order.append(nodes.pop())
+                offsets.pop()
+                continue
+            next_node: int = edges[node][offset]
+            offsets[top] += 1
+            if not seen[next_node]:
+                seen[next_node] = True
+                nodes.append(next_node)
+                offsets.append(0)
+    return order
+
+
+def _waves(edges: list[list[int]]) -> list[int]:
+    dependants: list[list[int]] = _reverse(edges)
+    remaining: list[int] = []
+    result: list[int] = []
+    ready: list[int] = []
+    for node in range(len(edges)):
+        remaining.append(len(edges[node]))
+        result.append(0)
+        if len(edges[node]) == 0:
+            ready.append(node)
+    cursor: int = 0
+    while cursor < len(ready):
+        node: int = ready[cursor]
+        cursor += 1
+        for user in dependants[node]:
+            result[user] = max(result[user], result[node] + 1)
+            remaining[user] -= 1
+            if remaining[user] == 0:
+                ready.append(user)
+    assert cursor == len(edges)
+    return result
+
+
+def condense_dependencies(edges: list[list[int]]) -> CondensedGraph:
+    """Find strongly connected groups, deduplicate their arcs, and assign port waves."""
+    order: list[int] = _finish_order(edges)
+    reversed: list[list[int]] = _reverse(edges)
+    group_of: list[int] = []
+    components: list[list[int]] = []
+    condensed: list[list[int]] = []
+    for index in range(len(edges)):
+        group_of.append(-1)
+    for index in range(len(order) - 1, -1, -1):
+        start: int = order[index]
+        if group_of[start] >= 0:
+            continue
+        group: int = len(components)
+        members: list[int] = []
+        pending: list[int] = [start]
+        group_of[start] = group
+        while len(pending) > 0:
+            node: int = pending.pop()
+            members.append(node)
+            for target in reversed[node]:
+                if group_of[target] < 0:
+                    group_of[target] = group
+                    pending.append(target)
+        components.append(members)
+        condensed.append([])
+    for group in range(len(components)):
+        seen: set[int] = set()
+        for node in components[group]:
+            for target in edges[node]:
+                other: int = group_of[target]
+                if other != group and other not in seen:
+                    seen.add(other)
+                    condensed[group].append(other)
+    return CondensedGraph(group_of, components, condensed, _waves(condensed))

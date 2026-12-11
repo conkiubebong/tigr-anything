@@ -5,5 +5,7 @@ from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult
 from .comparison import Difference, compare_result, first_difference
 from .project import CliPlan, plan_cli
 from .process_result import ProcessResult
+from .port_plan import PortGroup, PythonPortPlan, PythonUnit
+from .python_project import analyze_python_project
 from .recording import read_recording, write_recording
 from .replay import CaseMismatch, compare_suite
