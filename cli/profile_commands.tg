@@ -1,0 +1,55 @@
+"""Run and report a Python source workload through the native migration CLI."""
+
+from anything import PythonCallMetrics, PythonHotspot, PythonHotspotReport, PythonPortPlan, PythonProfileRun
+from anything import rank_python_profile
+from json_wire import json_string
+from portable_commands import python_cli_plan
+from workflow_host import profile_python
+
+
+def _metrics_json(metrics: PythonCallMetrics) -> str:
+    return ('{"calls":' + str(metrics.calls) + ',"primitiveCalls":' + str(metrics.primitive_calls) +
+            ',"selfNs":' + str(metrics.self_ns) + ',"cumulativeNs":' + str(metrics.cumulative_ns) + '}')
+
+
+def _hotspots_json(rows: list[PythonHotspot]) -> str:
+    items: list[str] = []
+    for row in rows:
+        callers: list[str] = []
+        for caller in row.function.callers:
+            callers.append('{"file":' + json_string(caller.location.file) + ',"line":' + str(caller.location.line) +
+                           ',"name":' + json_string(caller.location.name) + ',"metrics":' + _metrics_json(caller.metrics) + '}')
+        items.append('{"file":' + json_string(row.path) + ',"line":' + str(row.function.location.line) +
+                     ',"name":' + json_string(row.function.location.name) + ',"group":' + json_string(row.group_id) +
+                     ',"sharePermille":' + str(row.share_permille) + ',"restriction":' + json_string(row.restriction) +
+                     ',"metrics":' + _metrics_json(row.function.metrics) + ',"callers":[' + ",".join(callers) + ']}')
+    return "[" + ",".join(items) + "]"
+
+
+def profile_command(python: str, root: str, output: str, timeout_ms: int, options: list[str]) -> int:
+    """Run CPython with a project inventory and produce a JSON report on success.
+
+    Separate the inventory and workload with --. The caller owns the new stats file.
+    Return 2 for failed execution or missing attribution. Invalid arguments raise ValueError.
+    """
+    boundary: int = 0
+    while boundary < len(options) and options[boundary] != "--":
+        boundary += 1
+    if boundary == len(options) or boundary + 1 == len(options):
+        raise ValueError("profile-python requires a workload after --")
+    plan: PythonPortPlan = python_cli_plan(root, options[:boundary])
+    measured: PythonProfileRun = profile_python(python, options[boundary + 1:], [], timeout_ms, output)
+    if measured.process.kind != "exit":
+        print("profile-python", measured.process.kind, measured.process.operation, measured.process.code)
+        return 2
+    if measured.process.capture.status != 0:
+        print("profile-python workload exited", measured.process.capture.status)
+        return 2
+    report: PythonHotspotReport = rank_python_profile(root, plan, measured.functions)
+    if report.matched_functions == 0:
+        print("profile-python recorded no functions from the supplied inventory")
+        return 2
+    print('{"schema":"tigr-anything/python-profile@1","projectSelfNs":' + str(report.project_self_ns) +
+          ',"matchedFunctions":' + str(report.matched_functions) + ',"hotspots":' + _hotspots_json(report.hotspots) +
+          ',"candidates":' + _hotspots_json(report.candidates) + '}')
+    return 0

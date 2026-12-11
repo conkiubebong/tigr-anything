@@ -1,6 +1,6 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
-from anything import CaseMismatch, GoPortPlan, analyze_go_project, analyze_go_target
+from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project, analyze_go_target
 from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 
 
@@ -24,33 +24,33 @@ def cli_arguments(args: list[str], commands: list[str]) -> list[str]:
     return args[offset:]
 
 
-def _python_command(args: list[str]) -> int:
+def python_cli_plan(root: str, options: list[str]) -> PythonPortPlan:
+    """Parse the shared Python inventory arguments and build the static plan."""
     files: list[str] = []
     entries: list[str] = []
     prefix: str = ""
     reading_options: bool = True
-    position: int = 2
-    while position < len(args):
-        item: str = args[position]
+    position: int = 0
+    while position < len(options):
+        item: str = options[position]
         position += 1
         if reading_options and item == "--":
             reading_options = False
         elif reading_options and (item == "--source-root" or item == "--entry"):
-            if position == len(args) or args[position] == "" or args[position].startswith("--"):
+            if position == len(options) or options[position] == "" or options[position].startswith("--"):
                 raise ValueError("missing path after " + item)
             if item == "--source-root":
                 if prefix != "":
                     raise ValueError("duplicate --source-root")
-                prefix = args[position]
+                prefix = options[position]
             else:
-                entries.append(args[position])
+                entries.append(options[position])
             position += 1
         elif reading_options and item.startswith("--"):
             raise ValueError("unknown option " + item)
         else:
             files.append(item)
-    print(python_report(python_tool_plan(args[1], prefix, files, entries)))
-    return 0
+    return python_tool_plan(root, prefix, files, entries)
 
 
 def _go_command(args: list[str]) -> int:
@@ -98,7 +98,8 @@ def portable_main(args: list[str]) -> int:
         if command == "analyze-go":
             return _go_command(args)
         if command == "analyze-python":
-            return _python_command(args)
+            print(python_report(python_cli_plan(args[1], args[2:])))
+            return 0
         if command == "analyze-rust" and count <= 3:
             entry: str = args[2] if count == 3 else ""
             print(rust_report(args[1], entry))

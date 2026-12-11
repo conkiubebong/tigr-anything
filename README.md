@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -127,7 +127,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
-| Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
+| Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
 | Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, post-call argument vectors, and exact stdout and stderr. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
@@ -190,7 +190,21 @@ The starter list favors reachable groups with visible callables and no blocked p
 
 ## Profile a Python workload
 
-This feature is available from the source checkout. Use the `main.py` and `math_ops.py` example above. Save this as `profile.tg`. Build with `daomai build profile.tg --path SOURCE -o profile`, then run `./profile /usr/bin/python3 /absolute/project` from a scratch directory. On Windows import `anything.profile_windows`, use `profile.exe`, and pass the Windows Python executable and project paths.
+Use the full native CLI from the source checkout or a locally built toolkit bundle. From this checkout on Linux, run:
+
+```sh
+project="$PWD/tests/fixtures/python_profile"
+./tigr-anything profile-python /usr/bin/python3 "$project" fixture.pstats 10000 \
+  --entry bench.py bench.py payload.py -- "$project/bench.py" 250000
+```
+
+On Windows use `tigr-anything.exe` and pass the path to a native CPython executable. Supply an absolute project root for attribution, a new `.pstats` file in scratch, and the same inventory and optional `--source-root` and `--entry` flags as `analyze-python`. After `--`, pass a Python script path or `-m module` followed by literal workload arguments. The workload inherits the current working directory and runs with empty stdin.
+
+The CLI prints one `tigr-anything/python-profile@1` JSON report on success. It lists the top 20 measured hotspots and top 20 eligible candidates with call counts, self and cumulative nanoseconds, caller records, and the share of project self time. It returns status 2 when the workload fails, times out, or has no functions in the inventory. Child output is captured by the runner. The profile file may be empty or incomplete after a failed run. Use a fresh path for each attempt.
+
+### Profile through the Tigr API
+
+Use the `main.py` and `math_ops.py` example above. Save this as `profile.tg`. Build with `daomai build profile.tg --path SOURCE -o profile`, then run `./profile /usr/bin/python3 /absolute/project` from a scratch directory. On Windows import `anything.profile_windows`, use `profile.exe`, and pass the Windows Python executable and project paths.
 
 ```tigr
 import sys
