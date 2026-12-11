@@ -1,0 +1,59 @@
+"""Verify a Rust executable against its Tigr port before timing both artifacts."""
+
+import sys
+from anything import Capture, CliBenchmarkReport, CliCommand, CliInvocation, CliWorkflowResult, ProcessResult, gate_cli_benchmark
+from benchmark_test_host import benchmark_cli, record_cli, replay_cli
+
+
+def test_gate() -> None:
+    baseline: ProcessResult = ProcessResult("exit", 0, "", Capture(0, [], []))
+    report: CliBenchmarkReport = CliBenchmarkReport(baseline)
+    for milliseconds in [9, 10, 11]:
+        assert report.observe("reference", baseline, milliseconds, True)
+        assert report.observe("candidate", baseline, milliseconds + 3, True)
+    report.summarize()
+    assert report.reference_summary.median_ms == 10 and report.reference_summary.p95_ms == 11
+    assert report.candidate_summary.median_ms == 13 and report.candidate_summary.p95_ms == 14
+    assert gate_cli_benchmark(report, 1300) == "pass"
+    assert gate_cli_benchmark(report, 1299) == "regression"
+    print("PASS median regression gate with exact threshold")
+
+
+def main(rust: str, tigr: str) -> int:
+    cases: list[CliInvocation] = [
+        CliInvocation("one item", ["1"], []),
+        CliInvocation("normal work", ["12345"], []),
+        CliInvocation("invalid text", ["x"], []),
+        CliInvocation("outside domain", ["10000001"], [])
+    ]
+    reference_path: str = "rust-reference.tac"
+    recorded: CliWorkflowResult = record_cli(rust, [], cases, 5000, reference_path)
+    assert recorded.ok()
+    replayed: CliWorkflowResult = replay_cli(tigr, [], reference_path, 5000)
+    assert replayed.ok() and replayed.total == 4
+    regressed: CliWorkflowResult = replay_cli(tigr, ["--fixture-regression"], reference_path, 5000)
+    assert not regressed.ok() and len(regressed.differences) == 2
+    print("PASS Rust-to-Tigr replay 4/4; two planted incorrect results rejected")
+
+    case: CliInvocation = CliInvocation("timed checksum", ["6000000"], [])
+    reference: CliCommand = CliCommand(rust, [])
+    candidate: CliCommand = CliCommand(tigr, [])
+    report: CliBenchmarkReport = benchmark_cli(reference, candidate, case, 5, 1, 5000)
+    if report.status != "ok":
+        print(report.status, report.side, report.process.kind, report.difference.channel)
+    assert report.status == "ok"
+    assert report.reference_summary.count == 5 and report.candidate_summary.count == 5
+    assert report.reference_summary.median_ms > 0 and report.candidate_summary.median_ms > 0
+    print("bench Rust samples millisecond", report.reference)
+    print("bench Tigr samples millisecond", report.candidate)
+    print("bench Rust median/p95 millisecond", report.reference_summary.median_ms, report.reference_summary.p95_ms)
+    print("bench Tigr median/p95 millisecond", report.candidate_summary.median_ms, report.candidate_summary.p95_ms)
+    report = benchmark_cli(reference, CliCommand(tigr, ["--fixture-regression"]), case, 2, 0, 5000)
+    assert report.status == "mismatch" and report.side == "candidate"
+    assert gate_cli_benchmark(report, 1300) == "behavior"
+    test_gate()
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 2], sys.argv[argc - 1]))

@@ -22,6 +22,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
+| Benchmark a candidate CLI against an original Rust or other native executable and gate regressions | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`, with `anything.gate_cli_benchmark`. See [Verify and benchmark a Rust-to-Tigr port](#verify-and-benchmark-a-rust-to-tigr-port). |
 
 ## Compare CLI output
 
@@ -168,6 +169,23 @@ Recording runs the original twice per case and replaces the destination only aft
 
 The interpreter can still use `plan_cli`, the comparison functions and the portable recording API. For source use, put `anything/` inside the consumer's `modules/` directory or pass the checkout with `--path`.
 
+## Verify and benchmark a Rust-to-Tigr port
+
+Use the owned checksum fixture from a scratch directory. It builds a Rust reference and a Tigr candidate, records the Rust CLI, verifies the Tigr replay, and checks that a planted Tigr regression fails. It then runs alternating benchmark pairs using the same workload and checks every run against the reference capture.
+
+```sh
+rustc SOURCE/tests/fixtures/rust_to_tigr/workload.rs -C opt-level=3 -C overflow-checks=yes -C panic=abort -C codegen-units=1 -C lto=fat -o reference
+daomai build SOURCE/tests/fixtures/rust_to_tigr/workload.tg --release -o candidate
+daomai build SOURCE/tests/rust_to_tigr.tg --path SOURCE --path SOURCE/tests/benchmark/linux --release -o verify
+./verify "$PWD/reference" "$PWD/candidate"
+```
+
+On Windows use the `SOURCE/tests/benchmark/windows` path and `.exe` output names. `benchmark_cli` accepts two `CliCommand` objects, one shared `CliInvocation`, the number of measured repetitions, warmups, and a per-run timeout.
+
+`CliBenchmarkReport` exposes raw samples, median, and nearest-rank p95. `gate_cli_benchmark(report, 1100)` permits a candidate median up to 110% of the reference. It returns `behavior` when outputs differ and `regression` when matched samples exceed the threshold. A run that fails or has insufficient clock resolution has a separate status.
+
+This measures elapsed wall time in milliseconds, including process startup, descendant handling, and capture. It compares a single CLI workload on one host at a time. CPU counters, memory tracking, FPS, and assembly analysis require separate measurement.
+
 ## Native process capture
 
 Import `run_process` from `anything.process_windows` for Windows x64 or `anything.process_linux` for glibc Linux x64. Build the caller with `daomai build`. These two adapters only run as native executables. The comparison and recording APIs also run in the interpreter.
@@ -211,6 +229,8 @@ Import each symbol with `from anything import <name>`.
 | `record_cli(executable, prefix, inputs, timeout_ms, path) -> CliWorkflowResult` | Record and recheck the original, then atomically publish a complete stable suite. |
 | `replay_cli(executable, prefix, path, timeout_ms) -> CliWorkflowResult` | Run the candidate on every recorded case and collect differences and process failures. |
 | `CliWorkflowResult`, `CliRunFailure` | Report suite length, per-case process diagnostics, comparison differences and any publication error. |
+| `CliCommand(executable, prefix)`, `benchmark_cli(reference, candidate, case, repetitions, warmups, timeout_ms)` | Run alternating verified CLI trials and retain their elapsed samples and summaries. |
+| `gate_cli_benchmark(report, median_limit_permille) -> str` | Reject behavioral changes, incomplete measurements, and median regressions above the requested ratio. |
 
 ## Verify from source
 

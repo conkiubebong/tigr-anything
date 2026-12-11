@@ -1,0 +1,39 @@
+"""Tigr implementation of the owned Rust CLI workload."""
+
+import sys
+
+
+def parse_count(text: str) -> int:
+    result: int = 0
+    for character in text:
+        digit: int = ord(character) - 48
+        if digit < 0 or digit > 9:
+            return 0
+        result = result * 10 + digit
+        if result > 10000000:
+            return 0
+    return result
+
+
+def checksum(count: int) -> int:
+    result: int = 7
+    for index in range(count):
+        result = (result * 31337 + index % 97) % 1000000007
+    return result
+
+
+def main(args: list[str]) -> int:
+    count: int = 0
+    if len(args) > 0:
+        count = parse_count(args[len(args) - 1])
+    if count == 0:
+        print("count must be 1..10000000")
+        return 64
+    result: int = checksum(count)
+    if "--fixture-regression" in args:
+        result += 1
+    print("checksum=" + str(result))
+    return 0
+
+
+sys.exit(main(sys.argv))

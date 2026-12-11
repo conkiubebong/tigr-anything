@@ -1,0 +1,134 @@
+"""Behavior-checked elapsed-time comparison for native executable workloads."""
+
+from .cases import Capture
+from .comparison import Difference, compare_result
+from .process_result import ProcessResult
+
+
+class CliCommand:
+    """An executable path and arguments belonging to that command."""
+    executable: str
+    prefix: list[str]
+
+    def __init__(self, executable: str, prefix: list[str]) -> None:
+        """Store the executable and arguments before per-case argv."""
+        self.executable = executable
+        self.prefix = prefix
+
+
+class BenchmarkSummary:
+    """Sample count, median and nearest-rank 95th percentile in whole milliseconds."""
+    count: int
+    median_ms: int
+    p95_ms: int
+
+    def __init__(self, samples: list[int]) -> None:
+        """Summarize elapsed sample milliseconds without changing sample order."""
+        self.count = len(samples)
+        self.median_ms = 0
+        self.p95_ms = 0
+        if self.count > 0:
+            ordered: list[int] = samples[:]
+            ordered.sort()
+            middle: int = self.count // 2
+            self.median_ms = ordered[middle]
+            if self.count % 2 == 0:
+                lower: int = ordered[middle - 1]
+                self.median_ms = lower + (self.median_ms - lower) // 2
+            self.p95_ms = ordered[(95 * self.count + 99) // 100 - 1]
+
+
+class CliBenchmarkReport:
+    """Paired measurements and any failure that invalidated the comparison."""
+    status: str
+    side: str
+    process: ProcessResult
+    difference: Difference
+    reference: list[int]
+    candidate: list[int]
+    reference_summary: BenchmarkSummary
+    candidate_summary: BenchmarkSummary
+    _expected: Capture
+
+    def __init__(self, initial: ProcessResult) -> None:
+        """Create the untimed reference observation and start an empty report."""
+        self.status = "ok"
+        self.side = ""
+        self.process = initial
+        self.difference = Difference("", -1)
+        self.reference = []
+        self.candidate = []
+        self.reference_summary = BenchmarkSummary([])
+        self.candidate_summary = BenchmarkSummary([])
+        self._expected = initial.capture
+        if initial.kind != "exit":
+            self.status = "process"
+            self.side = "reference"
+
+    def observe(self, side: str, process: ProcessResult, elapsed: int, measured: bool) -> bool:
+        """Check one execution against the reference before accepting its measurement."""
+        if self.status != "ok":
+            return False
+        if process.kind != "exit":
+            self.status = "process"
+            self.side = side
+            self.process = process
+            return False
+        difference: Difference = compare_result(
+            self._expected.status, process.capture.status, self._expected.stdout,
+            process.capture.stdout, self._expected.stderr, process.capture.stderr
+        )
+        if difference.channel != "":
+            self.status = "mismatch"
+            self.side = side
+            self.difference = difference
+            return False
+        if elapsed < 0:
+            self.status = "clock"
+            self.side = side
+            return False
+        if measured:
+            if side == "reference":
+                self.reference.append(elapsed)
+            else:
+                self.candidate.append(elapsed)
+        return True
+
+    def summarize(self) -> None:
+        """Publish summaries after all samples have matched."""
+        if self.status == "ok":
+            self.reference_summary = BenchmarkSummary(self.reference)
+            self.candidate_summary = BenchmarkSummary(self.candidate)
+
+
+def timed_side(index: int, second: bool) -> bool:
+    """Alternate which program runs first. True selects the candidate."""
+    return second == (index % 2 == 0)
+
+
+def _elapsed_ceiling(reference_ms: int, multiplier_permille: int) -> int:
+    units: int = reference_ms // 1000
+    remainder: int = reference_ms % 1000
+    # Saturate the admissible time at the largest representable observation.
+    if units > 9223372036854775807 // multiplier_permille:
+        return 9223372036854775807
+    whole: int = units * multiplier_permille
+    tail: int = (remainder * (multiplier_permille // 1000)) + remainder * (multiplier_permille % 1000) // 1000
+    if tail > 9223372036854775807 - whole:
+        return 9223372036854775807
+    return whole + tail
+
+
+def gate_cli_benchmark(report: CliBenchmarkReport, median_limit_permille: int) -> str:
+    """Return pass, regression, incomplete, behavior, or resolution for a median ceiling."""
+    if median_limit_permille < 1:
+        raise ValueError("benchmark median ceiling must be positive")
+    if report.status == "mismatch":
+        return "behavior"
+    if report.status != "ok" or report.reference_summary.count == 0 or report.reference_summary.count != report.candidate_summary.count:
+        return "incomplete"
+    if report.reference_summary.median_ms <= 0 or report.candidate_summary.median_ms <= 0:
+        return "resolution"
+    if report.candidate_summary.median_ms > _elapsed_ceiling(report.reference_summary.median_ms, median_limit_permille):
+        return "regression"
+    return "pass"

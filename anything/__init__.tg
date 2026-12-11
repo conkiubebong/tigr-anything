@@ -1,6 +1,7 @@
 """Public API for planning and checking a CLI application port."""
 
 from .cases import Capture, CliCase
+from .benchmark import BenchmarkSummary, CliCommand, CliBenchmarkReport, gate_cli_benchmark
 from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult
 from .comparison import Difference, compare_result, first_difference
 from .project import CliPlan, plan_cli

@@ -1,0 +1,64 @@
+"""Behavior-checked CLI timing on native Windows x64."""
+
+import mem
+from .benchmark import CliBenchmarkReport, CliCommand, timed_side
+from .cli_workflow import CliInvocation
+from .process_windows import run_process
+from .process_result import ProcessResult
+
+
+@extern("C", dll="kernel32.dll", name="QueryPerformanceCounter")
+def _counter(output: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="QueryPerformanceFrequency")
+def _frequency(output: int) -> i32:
+    pass
+
+
+def _read_tick(clock: int) -> int:
+    if _counter(clock) == i32(0):
+        return -1
+    return mem.read_i64(clock)
+
+
+def benchmark_cli(reference: CliCommand, candidate: CliCommand, case: CliInvocation,
+                  repetitions: int, warmups: int, timeout_ms: int) -> CliBenchmarkReport:
+    """Compare both executables on every execution and measure end-to-end elapsed time."""
+    if repetitions < 1 or warmups < 0:
+        raise ValueError("expected at least one benchmark repetition and nonnegative warmups")
+    reference_args: list[str] = reference.prefix + case.args
+    candidate_args: list[str] = candidate.prefix + case.args
+    observed: ProcessResult = run_process(reference.executable, reference_args, case.stdin, timeout_ms)
+    report: CliBenchmarkReport = CliBenchmarkReport(observed)
+    if report.status != "ok":
+        return report
+    clock: int = mem.alloc(8)
+    try:
+        if _frequency(clock) == i32(0) or mem.read_i64(clock) <= 0:
+            report.status = "clock"
+            report.side = "reference"
+            return report
+        counts_per_second: int = mem.read_i64(clock)
+        for index in range(warmups + repetitions):
+            for second in [False, True]:
+                side: str = "reference"
+                executable: str = reference.executable
+                args: list[str] = reference_args
+                if timed_side(index, second):
+                    side = "candidate"
+                    executable = candidate.executable
+                    args = candidate_args
+                start: int = _read_tick(clock)
+                result: ProcessResult = run_process(executable, args, case.stdin, timeout_ms)
+                end: int = _read_tick(clock)
+                elapsed: int = -1
+                if start >= 0 and end >= start and end - start <= 9223372036854775:
+                    elapsed = (end - start) * 1000 // counts_per_second
+                if not report.observe(side, result, elapsed, index >= warmups):
+                    return report
+        report.summarize()
+        return report
+    finally:
+        mem.free(clock)
