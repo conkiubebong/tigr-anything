@@ -1,0 +1,85 @@
+"""Record stable HTTP cases and replay their saved wire requests."""
+
+import fs
+from anything import CliCase, Difference, compare_http_response, decode_http_response, read_recording
+from anything.cli_workflow import CliInvocation, recorded_inputs
+from anything.process_result import ProcessResult
+from anything.recording import encode_recording
+from http_case_manifest import read_http_manifest
+from http_io import executable_path
+from workflow_host import publish_recording_bytes, run_process
+
+
+def _capture(executable: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
+             phase: str) -> list[CliCase]:
+    result: list[CliCase] = []
+    for item in inputs:
+        observed: ProcessResult = run_process(executable, ["--http-worker", str(port)], item.stdin, timeout_ms)
+        if observed.kind != "exit":
+            print(phase, item.name, observed.kind, observed.operation, observed.code)
+            continue
+        if observed.capture.status != 0:
+            print(phase, item.name, "HTTP transport failed", observed.capture.status)
+            continue
+        try:
+            decode_http_response(observed.capture.stdout, item.args[1] == "HEAD")
+            result.append(CliCase(item.name, item.args, item.stdin, observed.capture))
+        except ValueError as error:
+            print(phase, item.name, str(error))
+    return result
+
+
+def _matches(reference: list[CliCase], comparison: list[CliCase]) -> bool:
+    expected: dict[str, CliCase] = {}
+    for case in reference:
+        expected[case.name] = case
+    matched: bool = True
+    for case in comparison:
+        head: bool = case.args[1] == "HEAD"
+        differences: list[Difference] = compare_http_response(
+            decode_http_response(expected[case.name].result.stdout, head),
+            decode_http_response(case.result.stdout, head))
+        for item in differences:
+            print(case.name, item.channel, item.offset)
+            matched = False
+    return matched
+
+
+def record_http(port: int, manifest: str, destination: str, timeout_ms: int) -> int:
+    """Record two stable semantic captures before publishing an HTTP suite."""
+    inputs: list[CliInvocation] = read_http_manifest(manifest)
+    executable: str = executable_path()
+    baseline: list[CliCase] = _capture(executable, port, inputs, timeout_ms, "original")
+    if len(baseline) != len(inputs):
+        return 2
+    repeated: list[CliCase] = _capture(executable, port, inputs, timeout_ms, "repeat")
+    if len(repeated) != len(inputs):
+        return 2
+    if not _matches(baseline, repeated):
+        return 1
+    error: int = publish_recording_bytes(destination, encode_recording(baseline))
+    if error != 0:
+        print("HTTP recording publication failed", error)
+        return 2
+    print("record-http passed", len(inputs), "cases")
+    return 0
+
+
+def replay_http(port: int, path: str, timeout_ms: int) -> int:
+    """Replay every saved request on a loopback candidate and compare responses."""
+    if not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("HTTP recording file does not exist")
+    reference: list[CliCase] = read_recording(path)
+    for case in reference:
+        if len(case.args) != 2 or case.args[0] != "HTTP1" or case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
+            raise ValueError("expected an HTTP suite recording")
+        decode_http_response(case.result.stdout, case.args[1] == "HEAD")
+    inputs: list[CliInvocation] = recorded_inputs(reference)
+    actual: list[CliCase] = _capture(executable_path(), port, inputs, timeout_ms, "candidate")
+    matched: bool = _matches(reference, actual)
+    if len(actual) != len(inputs):
+        return 2
+    if not matched:
+        return 1
+    print("replay-http passed", len(inputs), "cases")
+    return 0

@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -153,6 +153,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
+| Record a stable HTTP suite and replay saved requests against a loopback port | Native CLI `record-http`, `replay-http`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
@@ -180,6 +181,26 @@ print(result.offset)
 
 The example prints `stdout` and `0`. An empty channel means all three fields matched. The comparison preserves binary bytes, line endings and output order.
 
+## Record and replay HTTP cases
+
+Start the original and candidate HTTP services on local IPv4 ports. Create a case manifest such as:
+
+```json
+{"cases":[
+  {"id":"echo","method":"POST","path":"/echo?view=raw","headers":{"Content-Type":"application/octet-stream"},"body":[0,255]},
+  {"id":"head","method":"HEAD","path":"/health"}
+]}
+```
+
+```sh
+./tigr-anything record-http 8081 cases.json reference.tac 5000
+./tigr-anything replay-http 8082 reference.tac 5000
+```
+
+Use the full native toolkit on Windows x64 or glibc Linux x64. The tool opens one connection per case to `127.0.0.1`, sends the method, target, headers and exact body, and reads the response until the peer closes. It supplies Connection and Content-Length and defaults Host to `127.0.0.1`. The caller starts and resets the services.
+
+Recording runs the entire suite twice and publishes the tagged HTTP recording only when the decoded responses agree. Replay uses the requests stored in the recording. Case timeouts cover the transport worker and apply per request. Status 0 indicates a match, 1 a behavior difference and 2 an invalid input or failed exchange. The response comparison rules are shared with `diff-http`. This workflow currently supports plain HTTP/1.x on loopback. TLS, service lifecycle automation, session flows and external effects remain separate.
+
 ## Compare saved HTTP responses
 
 Compare two complete HTTP/1.0 or HTTP/1.1 wire captures from the same request:
@@ -191,7 +212,7 @@ Compare two complete HTTP/1.0 or HTTP/1.1 wire captures from the same request:
 
 Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . cli/main.tg -- diff-http …`.
 
-The comparison checks the final status, relevant headers and exact decoded body bytes. It treats header names case-insensitively, ignores framing and volatile fields such as Date, checks the presence of ETag and Last-Modified, and compares Content-Type parameters independently of their order. It reports status and header differences and the first differing body byte. Exit status is 0 for a match, 1 for differences and 2 for invalid input. A capture may use Content-Length, chunked transfer or connection-close framing. Use `--head` for HEAD responses. Capture one final response per file, with at most 4 MiB on the wire and 1 MiB of decoded body. Interim responses, content decompression and live request replay are outside this command.
+The comparison checks the final status, relevant headers and exact decoded body bytes. It treats header names case-insensitively, ignores framing and volatile fields such as Date, checks the presence of ETag and Last-Modified, and compares Content-Type parameters independently of their order. It reports status and header differences and the first differing body byte. Exit status is 0 for a match, 1 for differences and 2 for invalid input. A capture may use Content-Length, chunked transfer or connection-close framing. Use `--head` for HEAD responses. Capture one final response per file, with at most 4 MiB on the wire and 1 MiB of decoded body. Interim responses and content decompression remain outside scope. Use the [HTTP case workflow](#record-and-replay-http-cases) for live replay.
 
 ## Analyze and rank a Python port
 

@@ -13,6 +13,22 @@ def _array(source: str) -> JsonArray:
     return array
 
 
+def parse_case_bytes(source: str, label: str, name: str) -> list[int]:
+    """Decode a JSON array of byte integers for a named case field."""
+    data: list[int] = []
+    for token in _array(source).values:
+        if len(token) == 0 or len(token) > 3:
+            raise ValueError("invalid " + label + " byte: " + name)
+        for character in token:
+            if character < "0" or character > "9":
+                raise ValueError("invalid " + label + " byte: " + name)
+        byte: int = int(token)
+        if byte > 255:
+            raise ValueError("invalid " + label + " byte: " + name)
+        data.append(byte)
+    return data
+
+
 def read_case_manifest(path: str) -> list[CliInvocation]:
     """Read a nonempty suite. Invalid JSON, entries, or byte values raise ValueError."""
     if not fs.exists(path) or fs.exists(path + "/"):
@@ -34,17 +50,7 @@ def read_case_manifest(path: str) -> list[CliInvocation]:
             if "\0" in argument:
                 raise ValueError("argument contains a NUL byte: " + name)
             argv.append(argument)
-        stdin: list[int] = []
-        for token in _array(item.raw("stdin", "[]")).values:
-            if len(token) == 0 or len(token) > 3:
-                raise ValueError("invalid stdin byte: " + name)
-            for character in token:
-                if character < "0" or character > "9":
-                    raise ValueError("invalid stdin byte: " + name)
-            byte: int = int(token)
-            if byte > 255:
-                raise ValueError("invalid stdin byte: " + name)
-            stdin.append(byte)
+        stdin: list[int] = parse_case_bytes(item.raw("stdin", "[]"), "stdin", name)
         cases.append(CliInvocation(name, argv, stdin))
     validate_invocations(cases)
     return cases

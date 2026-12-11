@@ -1,0 +1,53 @@
+"""One loopback HTTP byte exchange in the timeout-controlled worker."""
+
+from http_io import allocate_buffer, close_http, connect_http, free_buffer, prepare_streams, read_request, recv_bytes, send_bytes, write_response
+
+
+def _exchange(fd: int, buffer: int) -> None:
+    request_size: int = 0
+    while True:
+        count: int = read_request(buffer, 16384)
+        if count < 0:
+            raise OSError("cannot read HTTP worker input")
+        if count == 0:
+            break
+        request_size += count
+        if request_size > 1114112:
+            raise ValueError("HTTP request exceeds its wire limit")
+        done: int = 0
+        while done < count:
+            sent: int = send_bytes(fd, buffer + done, count - done)
+            if sent <= 0:
+                raise OSError("cannot send HTTP request")
+            done += sent
+    total: int = 0
+    while True:
+        count: int = recv_bytes(fd, buffer, 16384)
+        if count < 0:
+            raise OSError("cannot read HTTP response")
+        if count == 0:
+            break
+        total += count
+        if total > 4194304:
+            raise ValueError("HTTP response exceeds 4 MiB")
+        done: int = 0
+        while done < count:
+            wrote: int = write_response(buffer + done, count - done)
+            if wrote <= 0:
+                raise OSError("cannot write HTTP worker output")
+            done += wrote
+
+
+def http_worker(port: int) -> int:
+    """Send stdin to a local server and return response bytes through stdout."""
+    prepare_streams()
+    fd: int = connect_http(port)
+    if fd < 0:
+        raise OSError("cannot connect to HTTP fixture")
+    buffer: int = allocate_buffer(16384)
+    try:
+        _exchange(fd, buffer)
+    finally:
+        free_buffer(buffer)
+        close_http(fd)
+    return 0

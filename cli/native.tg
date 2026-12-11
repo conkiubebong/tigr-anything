@@ -12,6 +12,8 @@ from toolkit_version import TOOLKIT_VERSION
 from profile_commands import profile_command
 from go_profile_command import rank_go_profile
 from go_profile_capture import profile_go
+from http_commands import record_http, replay_http
+from http_worker import http_worker
 
 
 def _usage() -> None:
@@ -24,6 +26,8 @@ def _usage() -> None:
     print("       tigr-anything profile-python <python-exe> <project-root> <new.pstats> <timeout-ms> [--source-root DIR] [--entry FILE]... <files...> -- <script|-m module> [args...]")
     print("       tigr-anything profile-go <go-exe> <project-root> <new.pprof> <timeout-ms> [--target GOOS GOARCH] [--tag TAG]... <files...> -- <package> [go test flags...]")
     print("       tigr-anything rank-go-profile <project-root> <pprof.raw> [--target GOOS GOARCH] [--tag TAG]... <files...>")
+    print("       tigr-anything record-http <port> <cases.json> <reference.tac> <timeout-ms>")
+    print("       tigr-anything replay-http <port> <reference.tac> <timeout-ms>")
     print("       tigr-anything --help | --version")
 
 
@@ -155,6 +159,12 @@ def main(args: list[str]) -> int:
             return profile_go(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"), args[5:])
         if command == "rank-go-profile" and len(args) >= 4:
             return rank_go_profile(args[1], args[2], args[3:])
+        if command == "record-http" and len(args) == 5:
+            return record_http(_number(args[1], 1, 65535, "port"), args[2], args[3], _number(args[4], 1, 2147483647, "timeout"))
+        if command == "replay-http" and len(args) == 4:
+            return replay_http(_number(args[1], 1, 65535, "port"), args[2], _number(args[3], 1, 2147483647, "timeout"))
+        if command == "--http-worker" and len(args) == 2:
+            return http_worker(_number(args[1], 1, 65535, "port"))
         if command == "gate" and 8 <= len(args) <= 10:
             return _gate(args)
     except ValueError as error:
@@ -167,4 +177,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "--http-worker", "--help", "--version"])))

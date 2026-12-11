@@ -1,0 +1,149 @@
+"""Windows byte I/O and executable discovery for the local HTTP worker."""
+
+import mem
+
+
+@extern("C", dll="kernel32.dll", name="GetModuleFileNameW")
+def _module_name(image: int, buffer: int, size: u32) -> u32:
+    pass
+
+
+@extern("C", dll="ucrtbase.dll", name="_setmode")
+def _setmode(fd: i32, mode: i32) -> i32:
+    pass
+
+
+@extern("C", dll="ucrtbase.dll", name="_read")
+def _read(fd: i32, ptr: int, count: u32) -> i32:
+    pass
+
+
+@extern("C", dll="ucrtbase.dll", name="_write")
+def _write(fd: i32, ptr: int, count: u32) -> i32:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="send")
+def _send(fd: int, ptr: int, count: i32, flags: i32) -> i32:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="recv")
+def _recv(fd: int, ptr: int, count: i32, flags: i32) -> i32:
+    pass
+
+
+def executable_path() -> str:
+    """Return the loaded toolkit executable path as Unicode."""
+    buffer: int = mem.alloc(65536)
+    try:
+        count: int = int(_module_name(0, buffer, u32(32768)))
+        if count == 0 or count == 32768:
+            raise OSError("cannot resolve toolkit executable")
+        pieces: list[str] = []
+        i: int = 0
+        while i < count:
+            code: int = int(mem.read_u16(buffer + 2 * i))
+            i += 1
+            if code >= 55296 and code <= 56319 and i < count:
+                second: int = int(mem.read_u16(buffer + 2 * i))
+                if second >= 56320 and second <= 57343:
+                    code = 65536 + (code - 55296) * 1024 + second - 56320
+                    i += 1
+            pieces.append(chr(code))
+        return "".join(pieces)
+    finally:
+        mem.free(buffer)
+
+
+def prepare_streams() -> None:
+    """Disable text translation on stdin and stdout."""
+    if _setmode(i32(0), i32(32768)) < i32(0) or _setmode(i32(1), i32(32768)) < i32(0):
+        raise OSError("cannot set binary standard streams")
+
+
+def read_request(ptr: int, count: int) -> int:
+    """Read exact bytes from the worker request stream."""
+    return int(_read(i32(0), ptr, u32(count)))
+
+
+def write_response(ptr: int, count: int) -> int:
+    """Write exact bytes from the socket receive buffer to the parent."""
+    return int(_write(i32(1), ptr, u32(count)))
+
+
+def send_bytes(fd: int, ptr: int, count: int) -> int:
+    """Send up to count bytes from the native buffer."""
+    return int(_send(fd, ptr, i32(count), i32(0)))
+
+
+def recv_bytes(fd: int, ptr: int, count: int) -> int:
+    """Receive up to count bytes into the native buffer."""
+    return int(_recv(fd, ptr, i32(count), i32(0)))
+
+
+@extern("C", dll="ws2_32.dll", name="WSAStartup")
+def _startup(version: u16, data: int) -> i32:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="WSACleanup")
+def _cleanup() -> i32:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="socket")
+def _socket(family: i32, kind: i32, protocol: i32) -> int:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="connect")
+def _connect(fd: int, address: int, count: i32) -> i32:
+    pass
+
+
+@extern("C", dll="ws2_32.dll", name="closesocket")
+def _close(fd: int) -> i32:
+    pass
+
+
+def connect_http(port: int) -> int:
+    """Open a Winsock loopback connection under the parent process deadline."""
+    state: int = mem.alloc(512)
+    started: i32 = _startup(u16(514), state)
+    mem.free(state)
+    if started != i32(0):
+        return -1
+    fd: int = _socket(i32(2), i32(1), i32(0))
+    if fd == -1:
+        _cleanup()
+        return -1
+    address: int = mem.alloc(16)
+    mem.fill(address, 0, 16)
+    mem.write_u16(address, 2)
+    mem.write_u8(address + 2, port >> 8)
+    mem.write_u8(address + 3, port & 255)
+    mem.write_u8(address + 4, 127)
+    mem.write_u8(address + 7, 1)
+    result: i32 = _connect(fd, address, i32(16))
+    mem.free(address)
+    if result < i32(0):
+        close_http(fd)
+        return -1
+    return fd
+
+
+def close_http(fd: int) -> None:
+    """Release the connection and its Winsock startup reference."""
+    _close(fd)
+    _cleanup()
+
+
+def allocate_buffer(size: int) -> int:
+    """Allocate native memory for the worker byte stream."""
+    return mem.alloc(size)
+
+
+def free_buffer(ptr: int) -> None:
+    """Release the native buffer."""
+    mem.free(ptr)

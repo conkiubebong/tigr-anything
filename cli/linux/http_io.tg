@@ -1,0 +1,115 @@
+"""glibc byte I/O and executable discovery for the local HTTP worker."""
+
+import mem
+
+
+@extern("C", dll="libc.so.6", name="read")
+def _read(fd: int, ptr: int, count: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="write")
+def _write(fd: int, ptr: int, count: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="send")
+def _send(fd: i32, ptr: int, count: int, flags: i32) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="recv")
+def _recv(fd: i32, ptr: int, count: int, flags: i32) -> int:
+    pass
+
+
+def executable_path() -> str:
+    """Return the worker entry path in the forked toolkit process."""
+    return "/proc/self/exe"
+
+
+def prepare_streams() -> None:
+    """Linux standard streams already preserve bytes."""
+    pass
+
+
+def read_request(ptr: int, count: int) -> int:
+    """Read exact bytes from the worker request stream."""
+    return _read(0, ptr, count)
+
+
+def write_response(ptr: int, count: int) -> int:
+    """Write exact bytes from the socket receive buffer to the parent."""
+    return _write(1, ptr, count)
+
+
+def send_bytes(fd: int, ptr: int, count: int) -> int:
+    """Send up to count bytes without delivering SIGPIPE on a peer close."""
+    return _send(i32(fd), ptr, count, i32(16384))
+
+
+def recv_bytes(fd: int, ptr: int, count: int) -> int:
+    """Receive up to count bytes into the native buffer."""
+    return _recv(i32(fd), ptr, count, i32(0))
+
+
+@extern("C", dll="libc.so.6", name="socket")
+def _socket(family: i32, kind: i32, protocol: i32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="connect")
+def _connect(fd: i32, address: int, count: u32) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="close")
+def _close(fd: int) -> i32:
+    pass
+
+
+def connect_http(port: int) -> int:
+    """Open a blocking loopback socket under the parent process deadline."""
+    fd: i32 = _socket(i32(2), i32(1), i32(0))
+    if fd < i32(0):
+        return -1
+    address: int = allocate_buffer(16)
+    mem.write_u8(address, 2)
+    mem.write_u8(address + 2, port >> 8)
+    mem.write_u8(address + 3, port & 255)
+    mem.write_u8(address + 4, 127)
+    mem.write_u8(address + 7, 1)
+    result: i32 = _connect(fd, address, u32(16))
+    free_buffer(address)
+    if result < i32(0):
+        _close(int(fd))
+        return -1
+    return int(fd)
+
+
+def close_http(fd: int) -> None:
+    """Release the connection."""
+    _close(fd)
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def _free(ptr: int) -> None:
+    pass
+
+
+def allocate_buffer(size: int) -> int:
+    """Allocate zero-filled native memory."""
+    ptr: int = _calloc(size, 1)
+    if ptr == 0:
+        raise OSError("cannot allocate HTTP buffer")
+    return ptr
+
+
+def free_buffer(ptr: int) -> None:
+    """Release the native buffer."""
+    _free(ptr)

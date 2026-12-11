@@ -1,0 +1,77 @@
+"""Validate HTTP case manifests and construct literal requests."""
+
+import fs
+from anything.cli_workflow import CliInvocation, validate_invocations
+from case_manifest import parse_case_bytes
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+_TOKEN: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~"
+
+
+def _token(value: str) -> bool:
+    if value == "":
+        return False
+    for char in value:
+        if char not in _TOKEN:
+            return False
+    return True
+
+
+def _request(method: str, target: str, extra: JsonObject, body: list[int]) -> list[int]:
+    if not _token(method) or method == "CONNECT":
+        raise ValueError("invalid HTTP case method")
+    if not target.startswith("/") or "#" in target:
+        raise ValueError("expected an HTTP origin-form target")
+    for char in target:
+        if ord(char) <= 32 or ord(char) >= 127:
+            raise ValueError("HTTP case target must use printable ASCII")
+    if len(body) > 1048576:
+        raise ValueError("HTTP case body exceeds 1 MiB")
+    lines: list[str] = [method + " " + target + " HTTP/1.1", "Connection: close",
+                       "Content-Length: " + str(len(body))]
+    seen: set[str] = set()
+    for name in extra.values.keys():
+        lower: str = name.lower()
+        if not _token(name) or lower in seen or lower in ["content-length", "transfer-encoding", "connection", "expect", "upgrade"]:
+            raise ValueError("invalid or duplicate HTTP request header: " + name)
+        seen.add(lower)
+        value: str = json_text(extra.raw(name, ""))
+        for char in value:
+            if ord(char) < 32 and char != "\t" or ord(char) > 126:
+                raise ValueError("HTTP request header must use printable ASCII")
+        lines.append(name + ": " + value)
+    if "host" not in seen:
+        lines.append("Host: 127.0.0.1")
+    head: str = "\r\n".join(lines) + "\r\n\r\n"
+    if len(head) > 65536:
+        raise ValueError("HTTP case request headers exceed 64 KiB")
+    return [ord(char) for char in head] + body
+
+
+def read_http_manifest(path: str) -> list[CliInvocation]:
+    """Produce tagged case invocations with exact HTTP wire bytes as input."""
+    if path == "" or not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("HTTP manifest file does not exist")
+    doc: JsonObject = framed_object(fs.read_text(path))
+    if len(doc.values) != 1 or not doc.has("cases"):
+        raise ValueError("HTTP manifest must contain cases")
+    array: JsonArray = parse_array(doc.raw("cases", ""))
+    if array.error_code != 0:
+        raise ValueError("invalid HTTP case array")
+    cases: list[CliInvocation] = []
+    for value in array.values:
+        case: JsonObject = framed_object(value)
+        if not case.has("id") or not case.has("method") or not case.has("path") or len(case.values) != 3 + int(case.has("headers")) + int(case.has("body")):
+            raise ValueError("HTTP case requires id, method, path and optional headers and body")
+        name: str = json_text(case.raw("id", ""))
+        if "\0" in name or "\r" in name or "\n" in name:
+            raise ValueError("HTTP case id must be a single line")
+        method: str = json_text(case.raw("method", ""))
+        target: str = json_text(case.raw("path", ""))
+        wire: list[int] = _request(method, target, framed_object(case.raw("headers", "{}")),
+                                   parse_case_bytes(case.raw("body", "[]"), "HTTP body", name))
+        cases.append(CliInvocation(name, ["HTTP1", method], wire))
+    validate_invocations(cases)
+    return cases
