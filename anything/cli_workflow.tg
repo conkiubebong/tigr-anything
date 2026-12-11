@@ -1,0 +1,80 @@
+"""Shared case inputs, results, and comparison for native CLI workflows."""
+
+from .cases import CliCase
+from .process_result import ProcessResult
+from .replay import CaseMismatch, compare_suite
+
+
+class CliInvocation:
+    """A unique case ID, argv after the command prefix, and exact stdin bytes."""
+    name: str
+    args: list[str]
+    stdin: list[int]
+
+    def __init__(self, name: str, args: list[str], stdin: list[int]) -> None:
+        """Store the invocation. Treat the provided lists as read-only."""
+        self.name = name
+        self.args = args
+        self.stdin = stdin
+
+
+class CliRunFailure:
+    """Diagnostic for a case that failed to return a usable capture."""
+    name: str
+    phase: str
+    result: ProcessResult
+
+    def __init__(self, name: str, phase: str, result: ProcessResult) -> None:
+        """Store the case, phase, and underlying process outcome."""
+        self.name = name
+        self.phase = phase
+        self.result = result
+
+
+class CliWorkflowResult:
+    """Outcome of recording or replaying a complete suite.
+
+    write_error is the native error code for failed recording publication, or 0.
+    """
+    total: int
+    run_failures: list[CliRunFailure]
+    differences: list[CaseMismatch]
+    write_error: int
+
+    def __init__(self, total: int) -> None:
+        """Create an empty outcome for the given number of cases."""
+        self.total = total
+        self.run_failures = []
+        self.differences = []
+        self.write_error = 0
+
+    def ok(self) -> bool:
+        """Return whether every process and comparison succeeded and publication succeeded."""
+        return len(self.run_failures) == 0 and len(self.differences) == 0 and self.write_error == 0
+
+
+def validate_invocations(cases: list[CliInvocation]) -> None:
+    """Raise ValueError before launch when a suite is empty or case IDs are invalid."""
+    if len(cases) == 0:
+        raise ValueError("suite has no cases")
+    names: set[str] = set()
+    for case in cases:
+        if case.name == "" or case.name in names:
+            raise ValueError("case names must be nonempty and unique")
+        names.add(case.name)
+
+
+def recorded_inputs(cases: list[CliCase]) -> list[CliInvocation]:
+    """Reconstruct the exact inputs in recording order."""
+    result: list[CliInvocation] = []
+    for case in cases:
+        result.append(CliInvocation(case.name, case.args, case.stdin))
+    validate_invocations(result)
+    return result
+
+
+def check_captures(reference: list[CliCase], captures: list[CliCase], result: CliWorkflowResult) -> None:
+    """Add output differences. Process failures already identify uncaptured cases."""
+    for difference in compare_suite(reference, captures):
+        if difference.channel != "missing":
+            result.differences.append(difference)

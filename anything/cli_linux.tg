@@ -1,0 +1,51 @@
+"""Record and replay complete CLI suites on native Linux x64."""
+
+from .cases import CliCase
+from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult, check_captures, recorded_inputs, validate_invocations
+from .process_linux import publish_recording_bytes, run_process
+from .process_result import ProcessResult
+from .recording import encode_recording, read_recording
+
+
+def _capture(executable: str, prefix: list[str], inputs: list[CliInvocation],
+             timeout_ms: int, phase: str, report: CliWorkflowResult) -> list[CliCase]:
+    captures: list[CliCase] = []
+    for case in inputs:
+        process: ProcessResult = run_process(executable, prefix + case.args, case.stdin, timeout_ms)
+        if process.kind == "exit":
+            captures.append(CliCase(case.name, case.args, case.stdin, process.capture))
+        else:
+            report.run_failures.append(CliRunFailure(case.name, phase, process))
+    return captures
+
+
+def record_cli(executable: str, prefix: list[str], inputs: list[CliInvocation],
+               timeout_ms: int, path: str) -> CliWorkflowResult:
+    """Run every case twice and atomically publish the recording if both runs agree.
+
+    The prefix belongs to the original command and is not saved with the case.
+    Apply timeout_ms separately to each run. Invalid suite IDs raise ValueError.
+    """
+    validate_invocations(inputs)
+    result: CliWorkflowResult = CliWorkflowResult(len(inputs))
+    reference: list[CliCase] = _capture(executable, prefix, inputs, timeout_ms, "original", result)
+    if result.ok():
+        repeat: list[CliCase] = _capture(executable, prefix, inputs, timeout_ms, "repeat", result)
+        check_captures(reference, repeat, result)
+        if result.ok():
+            result.write_error = publish_recording_bytes(path, encode_recording(reference))
+    return result
+
+
+def replay_cli(executable: str, prefix: list[str], path: str, timeout_ms: int) -> CliWorkflowResult:
+    """Run a candidate on every saved case and collect process failures and differences.
+
+    Supply any candidate-specific prefix. Keep the saved argv and stdin exact.
+    Invalid recordings raise ValueError as in read_recording.
+    """
+    reference: list[CliCase] = read_recording(path)
+    inputs: list[CliInvocation] = recorded_inputs(reference)
+    result: CliWorkflowResult = CliWorkflowResult(len(inputs))
+    actual: list[CliCase] = _capture(executable, prefix, inputs, timeout_ms, "candidate", result)
+    check_captures(reference, actual, result)
+    return result

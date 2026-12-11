@@ -1,0 +1,19 @@
+id: ONO-0515
+component: tigr-anything
+objective: Execute complete CLI suites in Tigr and enforce timeouts on descendant processes.
+branch: main
+depends_on: ONO-0514
+scope:
+  - anything/
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+  - update.json
+acceptance:
+  - Verify the existing comparison, recording and native process fixtures on Windows and Linux x64.
+  - Record an owned CLI's complete suite twice and replay matching, regressed and timed-out builds.
+  - Reject unstable originals and retain the previous recording when a new recording fails.
+  - Verify descendant output after the root exits and verify a timed-out detached descendant is gone.
+  - Verify the stored release ZIP by clean install on each target before promoting it.
+publication: release a verified replacement and archive the previous release locally

@@ -63,9 +63,8 @@ class _Reader:
         return self.data[start:self.cursor]
 
 
-def write_recording(path: str, cases: list[CliCase]) -> None:
-    """Write one complete recording to path. Serialize before opening the destination.
-    Raise ValueError for duplicate or empty case IDs, non-bytes or out-of-range exit status."""
+def encode_recording(cases: list[CliCase]) -> list[int]:
+    """Return the version 1 encoding or raise ValueError for invalid case data."""
     data: list[int] = []
     _put_int(data, 0x01434154)
     _put_int(data, len(cases))
@@ -84,7 +83,13 @@ def write_recording(path: str, cases: list[CliCase]) -> None:
         _put_int(data, case.result.status)
         _put_bytes(data, case.result.stdout)
         _put_bytes(data, case.result.stderr)
-    fs.write_bytes(path, data)
+    return data
+
+
+def write_recording(path: str, cases: list[CliCase]) -> None:
+    """Write one complete recording to path. Serialize before opening the destination.
+    Raise ValueError for duplicate or empty case IDs, non-bytes or out-of-range exit status."""
+    fs.write_bytes(path, encode_recording(cases))
 
 
 def read_recording(path: str) -> list[CliCase]:

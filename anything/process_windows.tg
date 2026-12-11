@@ -3,6 +3,7 @@
 import mem
 from .cases import Capture
 from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
+from .process_windows_job import open_job, start_job_process, wait_job
 
 
 @extern("C", dll="kernel32.dll", name="GetLastError")
@@ -88,6 +89,16 @@ def _exit_code(handle: int, code: int) -> i32:
 
 @extern("C", dll="kernel32.dll", name="TerminateProcess")
 def _terminate(handle: int, code: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="MoveFileExW")
+def _move(source: int, destination: int, flags: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetCurrentProcessId")
+def _pid() -> u32:
     pass
 
 
@@ -183,18 +194,7 @@ def _capture_stream(handle: int, info: int, result: list[int]) -> int:
     return error
 
 
-def _wait_capture(handle: int, handles: list[int], timeout_ms: int, info: int) -> ProcessResult:
-    waited: int = int(_wait(handle, timeout_ms))
-    if waited == 258:  # WAIT_TIMEOUT
-        if _terminate(handle, 1) == i32(0):
-            error: int = int(_last_error())
-            if _wait(handle, 0) != u32(0):
-                return process_failure("io", "terminate", error)
-        if _wait(handle, 4294967295) != u32(0):
-            return process_failure("io", "wait", int(_last_error()))
-        return process_failure("timeout", "wait", 0)
-    if waited != 0:
-        return process_failure("io", "wait", int(_last_error()))
+def _capture(handle: int, handles: list[int], info: int) -> ProcessResult:
     if _exit_code(handle, info) == i32(0):
         return process_failure("io", "exit", int(_last_error()))
     status: int = mem.read_i32(info)
@@ -210,23 +210,34 @@ def _wait_capture(handle: int, handles: list[int], timeout_ms: int, info: int) -
 
 
 def _create_child(executable: str, args: list[str], timeout_ms: int, handles: list[int],
-                  startup: int, process_info: int) -> ProcessResult:
+                  startup: int, process_info: int, job: int) -> ProcessResult:
     application: int = _wide(executable)
     command_parts: list[str] = [_quote(executable)]
     for arg in args:
         command_parts.append(_quote(arg))
     command: int = _wide(" ".join(command_parts))
-    # EXTENDED_STARTUPINFO_PRESENT. The handle list limits inheritance to the streams.
-    created: int = int(_create(application, command, 0, 0, 1, 524288, 0, 0, startup, process_info))
+    # EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED.
+    created: int = int(_create(application, command, 0, 0, 1, 524292, 0, 0, startup, process_info))
     error: int = int(_last_error())
     mem.free(application)
     mem.free(command)
     if created == 0:
         return process_failure("launch", "create", error)
     handle: int = mem.read_i64(process_info)
-    _close(mem.read_i64(process_info + 8))
+    thread: int = mem.read_i64(process_info + 8)
+    error = start_job_process(job, handle, thread)
+    _close(thread)
     try:
-        return _wait_capture(handle, handles, timeout_ms, process_info)
+        if error != 0:
+            _terminate(handle, 1)
+            _wait(handle, 4294967295)
+            return process_failure("launch", "job_assign_or_resume", error)
+        outcome: int = wait_job(job, timeout_ms)
+        if outcome < 0:
+            return process_failure("io", "job_wait", -outcome)
+        if outcome == 1:
+            return process_failure("timeout", "tree", 0)
+        return _capture(handle, handles, process_info)
     finally:
         _close(handle)
 
@@ -259,7 +270,13 @@ def _launch(executable: str, args: list[str], timeout_ms: int, handles: list[int
         try:
             if _update_attribute(attributes, 0, 131074, handle_list, 24, 0, 0) == i32(0):
                 return process_failure("launch", "inheritance", int(_last_error()))
-            return _create_child(executable, args, timeout_ms, handles, control, control + 112)
+            job: int = open_job()
+            if job < 0:
+                return process_failure("launch", "job_create", -job)
+            try:
+                return _create_child(executable, args, timeout_ms, handles, control, control + 112, job)
+            finally:
+                _close(job)
         finally:
             _delete_attributes(attributes)
             mem.free(handle_list)
@@ -271,8 +288,8 @@ def _launch(executable: str, args: list[str], timeout_ms: int, handles: list[int
 def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult:
     """Run an explicit executable path with Microsoft CRT argument quoting on Windows x64.
 
-    Inherit environment and working directory. Return the direct child's capture,
-    a timeout after terminating and waiting for it, or a diagnostic. Each returned
+    Inherit environment and working directory. Wait for every Job Object member.
+    On timeout terminate the job. Each returned
     output stream and stdin are limited to 16 MiB.
     """
     invalid: str = check_process_input(executable, args, stdin, timeout_ms)
@@ -309,3 +326,39 @@ def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: 
             _close(handle)
         mem.free(prefix)
         mem.free(scratch)
+
+
+def publish_recording_bytes(path: str, data: list[int]) -> int:
+    """Publish encoded data by renaming an exclusively created sibling on Windows."""
+    if path == "" or "\0" in path:
+        return 87
+    if len(data) > 2147483647:
+        return 223
+    destination: int = _wide(path)
+    count: int = mem.alloc(4)
+    try:
+        prefix: str = path + ".tmp-" + str(int(_pid())) + "-"
+        for attempt in range(1024):
+            stage: int = _wide(prefix + str(attempt))
+            try:
+                handle: int = _open(stage, 1073741824, 0, 0, 1, 128, 0)  # GENERIC_WRITE, CREATE_NEW
+                if handle == -1:
+                    error: int = int(_last_error())
+                    if error == 80 or error == 183:
+                        continue
+                    return error
+                error: int = _write_input(handle, data, count)
+                if _close(handle) == i32(0) and error == 0:
+                    error = int(_last_error())
+                if error == 0:
+                    if _move(stage, destination, 1) != i32(0):  # MOVEFILE_REPLACE_EXISTING
+                        return 0
+                    error = int(_last_error())
+                _delete(stage)
+                return error
+            finally:
+                mem.free(stage)
+        return 80
+    finally:
+        mem.free(count)
+        mem.free(destination)

@@ -1,6 +1,7 @@
 """Public API for planning and checking a CLI application port."""
 
 from .cases import Capture, CliCase
+from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult
 from .comparison import Difference, compare_result, first_difference
 from .project import CliPlan, plan_cli
 from .process_result import ProcessResult

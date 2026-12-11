@@ -1,0 +1,106 @@
+"""Win64 Job Object membership and deadline management."""
+
+import mem
+
+
+@extern("C", dll="kernel32.dll", name="CreateJobObjectW")
+def _create_job(security: int, name: int) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="SetInformationJobObject")
+def _set_job(job: int, kind: int, data: int, size: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="AssignProcessToJobObject")
+def _assign(job: int, process: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="QueryInformationJobObject")
+def _query(job: int, kind: int, data: int, size: int, returned: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="TerminateJobObject")
+def _terminate_job(job: int, status: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="ResumeThread")
+def _resume(thread: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="Sleep")
+def _sleep(ms: int) -> None:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetTickCount64")
+def _ticks() -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetLastError")
+def _job_error() -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="CloseHandle")
+def _job_close(handle: int) -> i32:
+    pass
+
+
+def open_job() -> int:
+    """Create a private, non-breakaway job. Return a handle or negative Win32 error."""
+    job: int = _create_job(0, 0)
+    if job == 0:
+        return -int(_job_error())
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on Win64.
+    limits: int = mem.alloc(144)
+    mem.fill(limits, 0, 144)
+    mem.write_u32(limits + 16, 8192)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ok: i32 = _set_job(job, 9, limits, 144)
+    error: int = int(_job_error())
+    mem.free(limits)
+    if ok == i32(0):
+        _job_close(job)
+        return -error
+    return job
+
+
+def start_job_process(job: int, process: int, thread: int) -> int:
+    """Assign the suspended executable before it can spawn, then resume it."""
+    if _assign(job, process) == i32(0):
+        return int(_job_error())
+    if _resume(thread) == u32(4294967295):
+        return int(_job_error())
+    return 0
+
+
+def wait_job(job: int, timeout_ms: int) -> int:
+    """Wait for all members. Return 0 for exit, 1 for timeout or a negative Win32 error."""
+    accounting: int = mem.alloc(48)
+    deadline: int = _ticks() + timeout_ms
+    timed_out: bool = False
+    try:
+        while True:
+            if _query(job, 1, accounting, 48, 0) == i32(0):
+                return -int(_job_error())
+            if mem.read_u32(accounting + 40) == 0:
+                if timed_out:
+                    return 1
+                return 0
+            remaining: int = deadline - _ticks()
+            if not timed_out and remaining <= 0:
+                if _terminate_job(job, 1) == i32(0):
+                    return -int(_job_error())
+                timed_out = True
+            if timed_out:
+                _sleep(5)
+            else:
+                _sleep(min(5, remaining))
+    finally:
+        mem.free(accounting)

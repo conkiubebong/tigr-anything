@@ -1,0 +1,89 @@
+"""Acceptance for suite execution and descendant timeout handling."""
+
+import fs
+import sys
+from anything import CliInvocation, CliWorkflowResult, ProcessResult, first_difference, read_recording
+from process_test_host import descendant_stopped, record_cli, replay_cli, run_process
+
+
+def test_tree(executable: str, fixture: str) -> None:
+    finished: ProcessResult = run_process(
+        executable, [fixture, "tree", "start", "finish", "finish.ready", "finish.done"], [], 5000
+    )
+    if finished.kind != "exit":
+        print(finished.kind, finished.operation, finished.code)
+    assert finished.kind == "exit" and finished.capture.status == 23
+    assert first_difference(finished.capture.stdout, [108, 101, 97, 102, 0, 255]) == -1
+    assert fs.exists("finish.done")
+    print("PASS waited for descendant output after the executable exited")
+
+    for scenario in ["hang", "detach"]:
+        timed: ProcessResult = run_process(
+            executable, [fixture, "tree", "start", scenario, scenario + ".ready", scenario + ".done"], [], 1000
+        )
+        if timed.kind != "timeout":
+            print(timed.kind, timed.operation, timed.code, timed.capture.status)
+        assert timed.kind == "timeout" and timed.operation == "tree"
+        assert fs.exists(scenario + ".ready")
+        assert fs.exists(scenario + ".ready.parent")
+        assert not fs.exists(scenario + ".done")
+        assert descendant_stopped(int(fs.read_text(scenario + ".ready")))
+    print("PASS tree deadlines after parent exit; descendant PID gone or signaled")
+
+
+def test_suite(executable: str, fixture: str) -> None:
+    plans: list[CliInvocation] = [
+        CliInvocation("echo", ["echo", "two \"words\" 🐯", ""], [65, 0, 255]),
+        CliInvocation("warn", ["warn"], []),
+        CliInvocation("invalid", ["invalid"], [])
+    ]
+    path: str = "native-suite.tac"
+    recorded: CliWorkflowResult = record_cli(executable, [fixture, "original"], plans, 5000, path)
+    if not recorded.ok():
+        print("record diagnostics", len(recorded.run_failures), len(recorded.differences), recorded.write_error)
+    assert recorded.ok() and recorded.total == 3
+    reference_bytes: list[int] = fs.read_bytes(path)
+    assert len(read_recording(path)) == 3
+    matched: CliWorkflowResult = replay_cli(executable, [fixture, "matching"], path, 5000)
+    assert matched.ok() and matched.total == 3
+    failed: CliWorkflowResult = replay_cli(executable, [fixture, "regressed"], path, 5000)
+    assert not failed.ok() and len(failed.run_failures) == 0 and len(failed.differences) == 3
+    assert failed.differences[0].name == "echo" and failed.differences[0].channel == "stdout"
+    assert failed.differences[1].name == "warn" and failed.differences[1].channel == "stderr"
+    assert failed.differences[2].name == "invalid" and failed.differences[2].channel == "exit"
+    print("PASS recorded 3 cases twice; 3 matching and 3 mismatching replays")
+
+    failed = replay_cli(executable, [fixture, "stalled"], path, 1000)
+    assert not failed.ok() and failed.total == 3 and len(failed.run_failures) == 1
+    assert failed.run_failures[0].name == "echo"
+    assert failed.run_failures[0].phase == "candidate" and failed.run_failures[0].result.kind == "timeout"
+    assert len(failed.differences) == 0
+    failed = record_cli(executable + ".missing", [], plans, 1000, path)
+    assert not failed.ok() and len(failed.run_failures) == 3
+    assert failed.run_failures[2].phase == "original" and failed.run_failures[2].result.kind == "launch"
+    assert first_difference(reference_bytes, fs.read_bytes(path)) == -1
+    print("PASS process diagnostics and continuation across the suite")
+
+    unstable: list[CliInvocation] = [CliInvocation("unstable", ["unstable", "counter.txt"], [])]
+    failed = record_cli(executable, [fixture, "unstable"], unstable, 5000, path)
+    assert not failed.ok() and len(failed.run_failures) == 0
+    assert len(failed.differences) == 1 and failed.differences[0].channel == "stdout"
+    assert first_difference(reference_bytes, fs.read_bytes(path)) == -1
+    failed = record_cli(executable, [fixture, "original"], plans, 5000, "missing-dir/suite.tac")
+    assert not failed.ok() and failed.write_error != 0
+    assert first_difference(reference_bytes, fs.read_bytes(path)) == -1
+    replaced: CliWorkflowResult = record_cli(executable, [fixture, "matching"], plans, 5000, path)
+    assert replaced.ok() and first_difference(reference_bytes, fs.read_bytes(path)) == -1
+    print("PASS unstable original and failed publication preserve the reference; verified replacement")
+
+
+def main(executable: str, fixture: str) -> int:
+    test_tree(executable, fixture)
+    test_suite(executable, fixture)
+    assert not fs.exists("hang.done") and not fs.exists("detach.done")
+    print("PASS terminated descendants never wrote their delayed marker")
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 2], sys.argv[argc - 1]))

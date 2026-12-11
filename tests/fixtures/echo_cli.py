@@ -1,10 +1,49 @@
 """A project-owned CLI with stable binary output and controlled regressions."""
 
+import os
+from pathlib import Path
+import subprocess
 import sys
 import time
 
 mode, action, *args = sys.argv[1:]
 data = sys.stdin.buffer.read()
+if mode == "tree":
+    scenario, ready, done = args
+    command = [sys.executable, __file__, "tree"]
+    if action == "start":
+        subprocess.Popen([*command, "middle", *args], stdin=subprocess.DEVNULL)
+        deadline = time.monotonic() + 3
+        while not Path(ready).exists():
+            if time.monotonic() >= deadline:
+                raise SystemExit(93)
+            time.sleep(0.005)
+        Path(ready + ".parent").write_text(str(os.getpid()), encoding="ascii")
+        raise SystemExit(23)
+    if action == "middle":
+        options = {}
+        if scenario == "detach":
+            if os.name == "posix":
+                options["start_new_session"] = True
+            else:
+                options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([*command, "leaf", *args], stdin=subprocess.DEVNULL, **options)
+        raise SystemExit(0)
+    if action == "leaf":
+        Path(ready).write_text(str(os.getpid()), encoding="ascii")
+        time.sleep(0.2 if scenario == "finish" else 2)
+        Path(done).write_bytes(b"completed")
+        sys.stdout.buffer.write(b"leaf\x00\xff")
+        raise SystemExit(0)
+    raise SystemExit(94)
+if mode == "unstable":
+    counter = Path(args[0])
+    text = "second" if counter.exists() else "first"
+    counter.write_text(text, encoding="ascii")
+    print(text)
+    raise SystemExit(0)
+if mode == "stalled" and action == "echo":
+    time.sleep(10)
 if mode == "process":
     if action == "exit127":
         raise SystemExit(127)

@@ -3,6 +3,7 @@
 import mem
 from .cases import Capture
 from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
+from .process_linux_tree import monotonic_ms, open_tree, terminate_tree, tree_timeout, wait_tree
 
 
 @extern("C", dll="libc.so.6", name="calloc")
@@ -90,18 +91,33 @@ def _wait(pid: int, status: int, options: int) -> i32:
     pass
 
 
-@extern("C", dll="libc.so.6", name="clock_gettime")
-def _clock(clock_id: int, timespec: int) -> i32:
+@extern("C", dll="libc.so.6", name="mmap")
+def _map(address: int, size: int, protection: int, flags: int, fd: int, offset: int) -> int:
     pass
 
 
-@extern("C", dll="libc.so.6", name="usleep")
-def _sleep(delay_us: int) -> i32:
+@extern("C", dll="libc.so.6", name="munmap")
+def _unmap(address: int, size: int) -> i32:
     pass
 
 
-@extern("C", dll="libc.so.6", name="kill")
-def _kill(pid: int, signal: int) -> i32:
+@extern("C", dll="libc.so.6", name="open")
+def _create_file(path: int, flags: int, mode: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="rename")
+def _rename(source: int, destination: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="unlink")
+def _unlink(path: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="getpid")
+def _pid() -> i32:
     pass
 
 
@@ -207,50 +223,7 @@ def _read_stream(fd: int, result: list[int]) -> int:
     return error
 
 
-def _monotonic_ms(block: int) -> int:
-    if _clock(1, block) != i32(0):  # CLOCK_MONOTONIC
-        return -1
-    return mem.read_i64(block) * 1000 + mem.read_i64(block + 8) // 1000000
-
-
-def _reap_after_kill(pid: int, status: int) -> int:
-    if _kill(pid, 9) != i32(0):
-        failure: int = _errno()
-        if failure != 3:  # ESRCH: child already exited
-            return failure
-    while _wait(pid, status, 0) < i32(0):
-        failure: int = _errno()
-        if failure != 4:
-            return failure
-    return 0
-
-
-def _wait_capture(pid: int, deadline: int, files: list[int], info: int) -> ProcessResult:
-    clock: int = info + 8
-    while True:
-        waited: int = int(_wait(pid, info, 1))  # WNOHANG
-        if waited == pid:
-            break
-        if waited < 0:
-            error: int = _errno()
-            if error != 4:  # EINTR
-                return process_failure("io", "wait", error)
-        now: int = _monotonic_ms(clock)
-        if now < 0:
-            error: int = _errno()
-            _reap_after_kill(pid, info)
-            return process_failure("io", "clock", error)
-        if now >= deadline:
-            error: int = _reap_after_kill(pid, info)
-            if error != 0:
-                return process_failure("io", "terminate", error)
-            return process_failure("timeout", "wait", 0)
-        _sleep(min(10, deadline - now) * 1000)
-    status: int = mem.read_i32(info)
-    signal: int = status & 127
-    exit_status: int = (status >> 8) & 255
-    if signal != 0:
-        exit_status = -signal
+def _capture(exit_status: int, files: list[int]) -> ProcessResult:
     stdout: list[int] = []
     stderr: list[int] = []
     error: int = _read_stream(files[1], stdout)
@@ -274,16 +247,16 @@ def _child(address: int, argv: int, env: int, files: list[int], pipe_read: int,
     _exit(127)
 
 
-def _await_exec(pid: int, deadline: int, files: list[int], pipe_read: int, info: int) -> ProcessResult:
+def _await_exec(pid: int, deadline: int, children: int, pipe_read: int, info: int) -> ProcessResult:
     # The pipe closes on exec; a failed exec instead writes errno before exiting.
     entry: int = info + 32  # pollfd
     mem.write_i32(entry, pipe_read)
     mem.write_u16(entry + 4, 1)  # POLLIN
     while True:
-        now: int = _monotonic_ms(info + 8)
+        now: int = monotonic_ms(info + 8)
         if now < 0:
             error: int = _errno()
-            _reap_after_kill(pid, info)
+            terminate_tree(children, info)
             return process_failure("io", "clock", error)
         if now >= deadline:
             break
@@ -291,30 +264,28 @@ def _await_exec(pid: int, deadline: int, files: list[int], pipe_read: int, info:
         if ready > 0:
             count: int = _read(pipe_read, info, 4)
             if count == 0:
-                return _wait_capture(pid, deadline, files, info)
+                return wait_tree(pid, deadline, children, info)
             if count == 4:
                 error: int = mem.read_i32(info)
-                _reap_after_kill(pid, info)
+                terminate_tree(children, info)
                 return process_failure("launch", "exec", error)
             if count < 0 and _errno() == 4:
                 continue
             error: int = _errno()
-            _reap_after_kill(pid, info)
+            terminate_tree(children, info)
             return process_failure("io", "launch_pipe", error)
         if ready < 0:
             error: int = _errno()
             if error == 4:
                 continue
-            _reap_after_kill(pid, info)
+            terminate_tree(children, info)
             return process_failure("io", "launch_pipe", error)
         break
-    error: int = _reap_after_kill(pid, info)
-    if error != 0:
-        return process_failure("io", "terminate", error)
-    return process_failure("timeout", "exec", 0)
+    return tree_timeout(children, info)
 
 
-def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int], info: int) -> ProcessResult:
+def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int],
+                        info: int, children: int) -> ProcessResult:
     if _pipe(info + 24, 524288) != i32(0):  # O_CLOEXEC
         return process_failure("launch", "pipe", _errno())
     pipe_read: int = _promote(mem.read_i32(info + 24))
@@ -322,7 +293,7 @@ def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int], 
     try:
         if pipe_read < 0 or pipe_write < 0:
             return process_failure("launch", "pipe", -min(pipe_read, pipe_write))
-        started: int = _monotonic_ms(info + 8)
+        started: int = monotonic_ms(info + 8)
         if started < 0:
             return process_failure("io", "clock", _errno())
         pid: int = int(_fork())
@@ -333,12 +304,57 @@ def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int], 
             return process_failure("launch", "fork", _errno())
         _close(pipe_write)
         pipe_write = -1
-        return _await_exec(pid, started + timeout_ms, files, pipe_read, info)
+        return _await_exec(pid, started + timeout_ms, children, pipe_read, info)
     finally:
         if pipe_read >= 0:
             _close(pipe_read)
         if pipe_write >= 0:
             _close(pipe_write)
+
+
+def _publish(report: int, result: ProcessResult) -> None:
+    mem.write_i32(report, result.code)
+    mem.write_i32(report + 4, result.capture.status)
+    for i in range(min(31, len(result.kind))):
+        mem.write_u8(report + 8 + i, ord(result.kind[i]))
+    for i in range(min(31, len(result.operation))):
+        mem.write_u8(report + 40 + i, ord(result.operation[i]))
+
+
+def _report_text(address: int) -> str:
+    chars: list[str] = []
+    for i in range(32):
+        code: int = mem.read_u8(address + i)
+        if code == 0:
+            break
+        chars.append(chr(code))
+    return "".join(chars)
+
+
+def _supervise(argv: int, env: int, timeout_ms: int, files: list[int], info: int,
+               report: int, proc_path: int) -> ProcessResult:
+    # Isolate subreaper status and reaping from the calling program.
+    supervisor: int = int(_fork())
+    if supervisor == 0:
+        children: int = open_tree(proc_path)
+        if children < 0:
+            _publish(report, process_failure("launch", "open_tree", -children))
+        else:
+            _publish(report, _fork_with_deadline(argv, env, timeout_ms, files, info, children))
+            _close(children)
+        _exit(0)
+    if supervisor < 0:
+        return process_failure("launch", "supervisor_fork", _errno())
+    while _wait(supervisor, info, 0) < i32(0):
+        error: int = _errno()
+        if error != 4:
+            return process_failure("io", "supervisor_wait", error)
+    kind: str = _report_text(report + 8)
+    if mem.read_i32(info) != 0 or kind == "":
+        return process_failure("io", "supervisor_exit", mem.read_i32(info))
+    if kind == "exit":
+        return _capture(mem.read_i32(report + 4), files)
+    return process_failure(kind, _report_text(report + 40), mem.read_i32(report))
 
 
 def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int]) -> ProcessResult:
@@ -351,21 +367,28 @@ def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int])
     mem.write_i64(argv, _c_string(executable))
     for index in range(len(args)):
         mem.write_i64(argv + 8 * (index + 1), _c_string(args[index]))
-    info: int = _allocate(40)
+    info: int = _allocate(4160)
+    proc_path: int = _c_string("/proc/thread-self/children")
+    report: int = _map(0, 80, 3, 33, -1, 0)  # read/write, shared anonymous
     try:
-        return _fork_with_deadline(argv, mem.read_i64(environment), timeout_ms, files, info)
+        if report == -1:
+            return process_failure("launch", "supervisor_map", _errno())
+        return _supervise(argv, mem.read_i64(environment), timeout_ms, files, info, report, proc_path)
     finally:
         for index in range(len(args) + 1):
             _free(mem.read_i64(argv + 8 * index))
         _free(argv)
         _free(info)
+        _free(proc_path)
+        if report != -1:
+            _unmap(report, 80)
 
 
 def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult:
     """Run an explicit executable path with literal arguments on native glibc Linux x64.
 
-    Inherit environment and working directory. Return the direct child's capture,
-    a timeout after killing and reaping it, or a diagnostic. Signal deaths have a
+    Inherit environment and working directory. A Linux subreaper waits for the tree
+    and terminates it on timeout. Signal deaths of the executable have a
     negative exit status. Each returned output stream and stdin are limited to 16 MiB.
     """
     invalid: str = check_process_input(executable, args, stdin, timeout_ms)
@@ -392,3 +415,35 @@ def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: 
         for fd in files:
             _close(fd)
         _free(name)
+
+
+def publish_recording_bytes(path: str, data: list[int]) -> int:
+    """Publish encoded data by renaming an exclusively created sibling on glibc Linux."""
+    if path == "" or "\0" in path:
+        return 22
+    destination: int = _c_string(path)
+    try:
+        prefix: str = path + ".tmp-" + str(int(_pid())) + "-"
+        for attempt in range(1024):
+            stage: int = _c_string(prefix + str(attempt))
+            try:
+                fd: int = int(_create_file(stage, 524481, 384))  # O_CLOEXEC|O_EXCL|O_CREAT|O_WRONLY, 0600
+                if fd < 0:
+                    error: int = _errno()
+                    if error == 17:  # EEXIST
+                        continue
+                    return error
+                error: int = _write_input(fd, data)
+                if _close(fd) < i32(0) and error == 0:
+                    error = _errno()
+                if error == 0:
+                    if _rename(stage, destination) == i32(0):
+                        return 0
+                    error = _errno()
+                _unlink(stage)
+                return error
+            finally:
+                _free(stage)
+        return 17
+    finally:
+        _free(destination)

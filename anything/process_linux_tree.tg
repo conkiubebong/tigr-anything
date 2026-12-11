@@ -1,0 +1,153 @@
+"""Descendant reaping for a dedicated Linux supervisor process."""
+
+import mem
+from .cases import Capture
+from .process_result import ProcessResult, process_failure
+
+
+@extern("C", dll="libc.so.6", name="prctl")
+def _prctl(option: int, value: int, third: int, fourth: int, fifth: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="open")
+def _open(path: int, flags: int, mode: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="lseek")
+def _seek(fd: int, offset: int, whence: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="read")
+def _read(fd: int, buffer: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="kill")
+def _kill(pid: int, signal: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def _wait(pid: int, status: int, options: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def _errno_location() -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="clock_gettime")
+def _clock(clock_id: int, timespec: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="usleep")
+def _sleep(delay_us: int) -> i32:
+    pass
+
+
+def tree_errno() -> int:
+    """Return libc errno for the current supervisor operation."""
+    return mem.read_i32(_errno_location())
+
+
+def monotonic_ms(block: int) -> int:
+    """Read monotonic milliseconds into a two-word scratch timespec; return -1 on error."""
+    if _clock(1, block) != i32(0):
+        return -1
+    return mem.read_i64(block) * 1000 + mem.read_i64(block + 8) // 1000000
+
+
+def open_tree(path: int) -> int:
+    """Become a subreaper and open this thread's procfs children listing."""
+    if _prctl(36, 1, 0, 0, 0) != i32(0):  # PR_SET_CHILD_SUBREAPER
+        return -tree_errno()
+    children: int = int(_open(path, 524288, 0))  # O_RDONLY | O_CLOEXEC
+    if children < 0:
+        return -tree_errno()
+    return children
+
+
+def _kill_children(children: int, buffer: int) -> int:
+    if _seek(children, 0, 0) < 0:
+        return tree_errno()
+    count: int = _read(children, buffer, 4096)
+    if count < 0:
+        return tree_errno()
+    pid: int = 0
+    for i in range(count):
+        char: int = mem.read_u8(buffer + i)
+        if char == 32:  # Linux emits a trailing space after each PID.
+            if pid > 0 and _kill(pid, 9) != i32(0):
+                error: int = tree_errno()
+                if error != 3:  # ESRCH
+                    return error
+            pid = 0
+        elif char >= 48 and char <= 57:
+            pid = pid * 10 + char - 48
+        else:
+            return 5  # EIO: malformed procfs data
+    # A partial PID at the buffer boundary is ignored until the next scan.
+    return 0
+
+
+def terminate_tree(children: int, info: int) -> int:
+    """Kill and reap direct and adopted children. Return zero or a positive errno."""
+    while True:
+        waited: int = int(_wait(-1, info, 1))  # WNOHANG
+        if waited < 0:
+            error: int = tree_errno()
+            if error == 10:  # ECHILD
+                return 0
+            if error != 4:
+                return error
+        elif waited == 0:
+            error: int = _kill_children(children, info + 64)
+            if error != 0 and error != 4:
+                return error
+            # Once a parent dies, previously hidden descendants are adopted here.
+            _sleep(1000)
+    return 0
+
+
+def tree_timeout(children: int, info: int) -> ProcessResult:
+    """Terminate the remaining tree and return timeout or cleanup failure."""
+    error: int = terminate_tree(children, info)
+    if error != 0:
+        return process_failure("io", "terminate_tree", error)
+    return process_failure("timeout", "tree", 0)
+
+
+def wait_tree(root: int, deadline: int, children: int, info: int) -> ProcessResult:
+    """Reap every child until the tree ends or the shared deadline expires."""
+    root_status: int = 0
+    root_reaped: bool = False
+    while True:
+        waited: int = int(_wait(-1, info, 1))
+        if waited == root:
+            root_status = mem.read_i32(info)
+            root_reaped = True
+        if waited < 0:
+            error: int = tree_errno()
+            if error == 10 and root_reaped:
+                break
+            if error != 4:
+                terminate_tree(children, info)
+                return process_failure("io", "wait_tree", error)
+        now: int = monotonic_ms(info + 8)
+        if now < 0:
+            error: int = tree_errno()
+            terminate_tree(children, info)
+            return process_failure("io", "clock", error)
+        if now >= deadline:
+            return tree_timeout(children, info)
+        if waited <= 0:
+            _sleep(min(5, deadline - now) * 1000)
+    signal: int = root_status & 127
+    if signal != 0:
+        return ProcessResult("exit", 0, "", Capture(-signal, [], []))
+    return ProcessResult("exit", 0, "", Capture((root_status >> 8) & 255, [], []))

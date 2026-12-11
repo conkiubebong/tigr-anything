@@ -23,18 +23,29 @@ print(result.offset)
 
 The example prints `stdout` and `0`. An empty channel means all three fields matched. The comparison preserves binary bytes, line endings and output order.
 
-## CLI workflow in this checkout
+## Record and replay a complete CLI suite
 
-The workflow and native process APIs first appear in v0.1.2. Version v0.1.1 provides the three comparison exports. For source use, place the `anything/` directory inside the consumer's `modules/` directory or pass the checkout as a `--path` option.
+Version v0.1.3 can drive recording and replay from a native Tigr caller. Import the two functions from `anything.cli_windows` on Windows x64 or `anything.cli_linux` on glibc Linux x64.
 
-1. Call `plan_cli(root, entry_point)` to find known root manifests and list the steps for the selected entry point.
-2. Run the original with representative argument lists and stdin bytes. Give each completed capture a unique ID. Store all captures in one file with `write_recording`.
-3. Load the file with `read_recording`. Run the candidate on each recorded argv and stdin, then compare the candidate captures with `compare_suite`.
-4. Require an empty mismatch list. The [sample checker](examples/check_recordings.tg) returns 0 for a full match, 1 for a mismatch and 2 for usage or format errors.
+```tigr
+from anything import CliInvocation, CliWorkflowResult
+from anything.cli_linux import record_cli, replay_cli
 
-Treat launch failures and timeouts as failed runs. Recordings are in-memory, versioned binary snapshots for bounded test suites. Keep golden snapshots under version control if changes to the reference need review. Serialize writers and use a fresh destination when replacing an important recording, since the filesystem write is direct.
+cases: list[CliInvocation] = [
+    CliInvocation("greeting", ["%s", "hello"], []),
+    CliInvocation("empty", ["%s", ""], [])
+]
+recorded: CliWorkflowResult = record_cli("/usr/bin/printf", [], cases, 1000, "reference.tac")
+assert recorded.ok()
+checked: CliWorkflowResult = replay_cli("/usr/bin/printf", [], "reference.tac", 1000)
+assert checked.ok()
+```
 
-The [upstream acceptance matrix](planning/UPSTREAM.md) describes coverage and remaining work for project analysis, profiling, function bridges, HTTP, side effects and the full application acceptance gate.
+Build with `daomai build`. Choose a unique case ID and supply argv and stdin for each input. Both calls take an executable path and a prefix for arguments belonging to that command, such as a script path. The recording contains only the per-case arguments, so the original and candidate can use different prefixes.
+
+Recording runs the original twice per case and replaces the destination only after both runs agree and every capture succeeds. Replay runs every recorded input and collects process errors and comparison differences. A timeout applies per invocation. `CliWorkflowResult.ok()` requires a complete match, and the report exposes process errors, differences and recording publication failures.
+
+The interpreter can still use `plan_cli`, the comparison functions and the portable recording API. For source use, put `anything/` inside the consumer's `modules/` directory or pass the checkout with `--path`. The [upstream acceptance matrix](https://github.com/conkiubebong/tigr-anything/blob/main/planning/UPSTREAM.md) describes remaining work for source analysis, profiling, bridges, HTTP, effects and the full application gate.
 
 ## Native process capture
 
@@ -51,7 +62,9 @@ assert result.capture.stdout == [104, 101, 108, 108, 111]
 
 Pass an executable path with a directory component, an argument list excluding the executable, stdin as bytes, and a timeout in milliseconds. The runner launches directly and inherits the environment and working directory. Windows uses Microsoft CRT quoting. Linux maps a signal death to a negative status. Windows returns the 32-bit exit status as a signed integer.
 
-Only `kind == "exit"` has a completed capture. Other outcomes are `timeout`, `launch`, `invalid` and `io`. Read `operation` and `code` for diagnostics. A timeout terminates and waits for the direct child. Descendant management and filesystem isolation remain with the caller. Stream backing is seekable on both platforms. Each returned output stream and stdin are limited to 16 MiB. The output size is checked after the child exits. Use a trusted executable that treats these handles as streams.
+Only `kind == "exit"` has a completed capture. Other outcomes are `timeout`, `launch`, `invalid` and `io`. Read `operation` and `code` for diagnostics. Windows assigns the executable to a Job Object before it starts. Linux uses a dedicated subreaper and requires a readable `/proc/thread-self/children`. Both wait for descendant output even when the root exits first, and terminate the remaining tree on timeout. The capture's status belongs to the root executable.
+
+The runner inherits the caller's filesystem and environment. Use trusted fixtures. Stream backing is seekable on both platforms. Each returned output stream and stdin are limited to 16 MiB, and output size is checked after the tree exits.
 
 ## API reference
 
@@ -64,9 +77,13 @@ Import each symbol with `from anything import <name>`.
 | `compare_result(expected_exit, actual_exit, expected_stdout, actual_stdout, expected_stderr, actual_stderr) -> Difference` | Check exit status, stdout and stderr in that order. |
 | `CliPlan(manifests, entry_point, steps)`, `plan_cli(root: str, entry_point: str) -> CliPlan` | Inventory recognized manifest filenames in the project root and plan a caller-selected CLI entry point. |
 | `Capture(status: int, stdout: list[int], stderr: list[int])`, `CliCase(name: str, args: list[str], stdin: list[int], result: Capture)` | Associate a completed capture with a case ID and inputs. `args` excludes the executable. Treat the supplied lists as read-only. |
-| `write_recording(path: str, cases: list[CliCase])`, `read_recording(path: str) -> list[CliCase]` | Persist or load a complete suite. The format preserves Unicode arguments, empty arguments and arbitrary byte streams. Exit status must fit in a signed 32-bit integer. Invalid format or duplicate IDs raise `ValueError`. |
+| `write_recording(path: str, cases: list[CliCase])`, `read_recording(path: str) -> list[CliCase]` | Persist or load a complete suite. The format preserves Unicode arguments, empty arguments and arbitrary byte streams. Exit status must fit in a signed 32-bit integer. Invalid format or duplicate IDs raise `ValueError`. Use the native workflow API for atomic publication. |
 | `CaseMismatch(name: str, channel: str, offset: int)`, `compare_suite(reference, candidate) -> list[CaseMismatch]` | Compare complete suites by ID. Reports missing or unexpected IDs, changed argv or stdin, and the first difference in each result. Empty reference suites or invalid IDs raise `ValueError`. |
-| `run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult` | Capture a native direct child using the platform module. The call waits for exit or timeout and returns a typed outcome. |
+| `run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult` | Capture a native process tree using the platform module. Wait for the tree or terminate it on timeout. |
+| `CliInvocation(name, args, stdin)` | Specify one case before any program runs. |
+| `record_cli(executable, prefix, inputs, timeout_ms, path) -> CliWorkflowResult` | Record and recheck the original, then atomically publish a complete stable suite. |
+| `replay_cli(executable, prefix, path, timeout_ms) -> CliWorkflowResult` | Run the candidate on every recorded case and collect differences and process failures. |
+| `CliWorkflowResult`, `CliRunFailure` | Report suite length, per-case process diagnostics, comparison differences and any publication error. |
 
 ## Verify from source
 
@@ -87,6 +104,6 @@ daomai build SOURCE/examples/check_recordings.tg --path SOURCE --release -o chec
 
 On Windows use `python` and give native outputs the `.exe` extension. With a standalone compiler executable, add `--path` for the compiler source directory containing `rt/` if the runtime support files cannot be found. The regression command should return 1 and report one mismatch for each output channel and the exit status.
 
-For the native process suite, build `SOURCE/tests/process_runner.tg` with `--path SOURCE` and `--path SOURCE/tests/process/linux` or `--path SOURCE/tests/process/windows`. Run the resulting executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as its two arguments. The fixture verifies argument boundaries, binary streams larger than 64 KiB, timeouts, error reporting and empty stdin.
+For native acceptance, build `SOURCE/tests/process_runner.tg` and `SOURCE/tests/native_workflow.tg` with `--path SOURCE` and the selected platform path `SOURCE/tests/process/linux` or `SOURCE/tests/process/windows`. Run each executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as arguments. Use an empty scratch directory for the native workflow test.
 
 See the [module map](MODULE_MAP.md) for source ownership and imports. Available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

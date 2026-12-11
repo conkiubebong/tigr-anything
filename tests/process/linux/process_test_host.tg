@@ -1,1 +1,18 @@
+import mem
 from anything.process_linux import run_process
+from anything.cli_linux import record_cli, replay_cli
+
+
+@extern("C", dll="libc.so.6", name="kill")
+def _test_kill(pid: int, signal: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def _test_errno() -> int:
+    pass
+
+
+def descendant_stopped(pid: int) -> bool:
+    """Check that a known descendant PID has been reaped."""
+    return _test_kill(pid, 0) < i32(0) and mem.read_i32(_test_errno()) == 3
