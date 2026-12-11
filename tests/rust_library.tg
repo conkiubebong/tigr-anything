@@ -1,0 +1,96 @@
+"""Compare Rust's recorded library calls to a directly imported Tigr library."""
+
+import fs
+import sys
+from anything import CaseMismatch, I64UnitCase, I64UnitOutcome, verify_i64_unit
+from ledger import apply_delta
+
+
+def numbers(text: str) -> list[int]:
+    values: list[int] = []
+    for piece in text.split(","):
+        if piece == "-9223372036854775808":
+            values.append(-9223372036854775807 - 1)
+        else:
+            values.append(int(piece))
+    return values
+
+
+def reference(path: str) -> list[I64UnitCase]:
+    cases: list[I64UnitCase] = []
+    for row in fs.read_text(path).replace("\r\n", "\n").split("\n"):
+        if row != "":
+            parts: list[str] = row.split("\t")
+            assert len(parts) == 6
+            error: str = parts[4]
+            if error == "ok":
+                error = ""
+            cases.append(I64UnitCase(parts[0], numbers(parts[1]), numbers(parts[2]),
+                                     I64UnitOutcome(int(parts[3]), error, parts[5])))
+    return cases
+
+
+def invoke(values: list[int]) -> I64UnitOutcome:
+    try:
+        return I64UnitOutcome(apply_delta(values), "", "")
+    except ValueError as error:
+        return I64UnitOutcome(0, "invalid", str(error))
+
+
+def regressed(values: list[int]) -> I64UnitOutcome:
+    result: I64UnitOutcome = invoke(values)
+    if result.error == "":
+        values[1] -= 1
+        result.value += 1
+    elif len(values) == 3 and values[0] == 999:
+        result.error = "different-error-kind"
+    else:
+        result.message = "different error"
+    return result
+
+
+def capture(cases: list[I64UnitCase], regress: bool) -> list[I64UnitCase]:
+    captured: list[I64UnitCase] = []
+    for case in cases:
+        arguments: list[int] = case.arguments[:]
+        outcome: I64UnitOutcome = regressed(arguments) if regress else invoke(arguments)
+        captured.append(I64UnitCase(case.name, case.arguments, arguments, outcome))
+    return captured
+
+
+def main(path: str) -> None:
+    cases: list[I64UnitCase] = reference(path)
+    assert len(cases) == 8
+    failures: list[CaseMismatch] = verify_i64_unit(cases, capture(cases, False))
+    for failure in failures:
+        print(failure.name, failure.channel, failure.offset)
+    assert len(failures) == 0
+    assert len(verify_i64_unit(cases, capture(cases, False))) == 0
+    print("PASS 8 direct Rust-to-Tigr library calls, including signed extremes, errors and mutations")
+    failures = verify_i64_unit(cases, capture(cases, True))
+    assert len(failures) == 10
+    assert failures[0].channel == "return"
+    assert failures[1].channel == "mutation" and failures[1].offset == 1
+    assert failures[4].channel == "message" and failures[5].channel == "error"
+    print("PASS planted return, argument mutation, error-name and error-message differences rejected")
+    try:
+        verify_i64_unit([], [])
+        assert False
+    except ValueError:
+        pass
+    try:
+        verify_i64_unit([cases[0], cases[0]], [])
+        assert False
+    except ValueError:
+        pass
+    candidate: list[I64UnitCase] = capture(cases, False)
+    candidate[0].arguments[1] = 99
+    candidate[1].name = "extra"
+    failures = verify_i64_unit(cases, candidate)
+    assert len(failures) == 3
+    assert failures[0].channel == "arguments" and failures[0].offset == 1
+    assert failures[1].channel == "missing" and failures[2].channel == "unexpected"
+    print("PASS altered inputs, missing and extra cases, empty references and duplicate IDs rejected")
+
+
+main(sys.argv[len(sys.argv) - 1])

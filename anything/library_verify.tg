@@ -1,0 +1,82 @@
+"""Compare observed signed-integer calls at a library API boundary."""
+
+from .comparison import first_difference
+from .replay import CaseMismatch
+
+
+class I64UnitOutcome:
+    """An integer return or a named error with an exact message."""
+    value: int
+    error: str
+    message: str
+
+    def __init__(self, value: int, error: str, message: str) -> None:
+        """Use empty error/message for a return, or zero value for an error."""
+        if error == "" and message != "":
+            raise ValueError("a successful unit call cannot have an error message")
+        if error != "" and value != 0:
+            raise ValueError("a failed unit call cannot have a return value")
+        self.value = value
+        self.error = error
+        self.message = message
+
+
+class I64UnitCase:
+    """The inputs, result and argument mutations observed in a library call."""
+    name: str
+    arguments: list[int]
+    after: list[int]
+    outcome: I64UnitOutcome
+
+    def __init__(self, name: str, arguments: list[int], after: list[int], outcome: I64UnitOutcome) -> None:
+        """Copy the before/after argument lists and store the outcome."""
+        self.name = name
+        self.arguments = arguments[:]
+        self.after = after[:]
+        self.outcome = outcome
+
+
+def _index(cases: list[I64UnitCase]) -> dict[str, I64UnitCase]:
+    by_name: dict[str, I64UnitCase] = {}
+    for case in cases:
+        if case.name == "" or case.name in by_name:
+            raise ValueError("case names must be nonempty and unique")
+        by_name[case.name] = case
+    return by_name
+
+
+def verify_i64_unit(reference: list[I64UnitCase], candidate: list[I64UnitCase]) -> list[CaseMismatch]:
+    """Compare complete suites by case ID across an original and a Tigr port.
+
+    Return failures in reference order followed by unexpected candidate IDs.
+    Return independent diagnostics for result and mutation differences on the
+    same inputs. An empty reference or invalid case ID raises ValueError.
+    """
+    if len(reference) == 0:
+        raise ValueError("reference suite has no cases")
+    expected_cases: dict[str, I64UnitCase] = _index(reference)
+    actual_cases: dict[str, I64UnitCase] = _index(candidate)
+    failures: list[CaseMismatch] = []
+    for expected in reference:
+        name: str = expected.name
+        if name not in actual_cases:
+            failures.append(CaseMismatch(name, "missing", -1))
+            continue
+        actual: I64UnitCase = actual_cases[name]
+        offset: int = first_difference(expected.arguments, actual.arguments)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "arguments", offset))
+            continue
+        if expected.outcome.error != actual.outcome.error:
+            failures.append(CaseMismatch(name, "error", -1))
+        elif expected.outcome.message != actual.outcome.message:
+            failures.append(CaseMismatch(name, "message", -1))
+        elif expected.outcome.value != actual.outcome.value:
+            failures.append(CaseMismatch(name, "return", -1))
+        offset = first_difference(expected.after, actual.after)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "mutation", offset))
+    for actual in candidate:
+        if actual.name not in expected_cases:
+            failures.append(CaseMismatch(actual.name, "unexpected", -1))
+    return failures

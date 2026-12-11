@@ -1,0 +1,18 @@
+"""Standalone Tigr port of the fixture ledger's integer update API."""
+
+
+def apply_delta(values: list[int]) -> int:
+    """Apply the delta and increase the entry count, or raise ValueError."""
+    if len(values) != 3:
+        raise ValueError("expected three integers")
+    balance: int = values[0]
+    entries: int = values[1]
+    delta: int = values[2]
+    if balance < 0 or balance > 1000 or entries < 0 or entries >= 1000 or delta < -1000 or delta > 1000:
+        raise ValueError("outside ledger limits")
+    next_balance: int = balance + delta
+    if next_balance < 0 or next_balance > 1000:
+        raise ValueError("balance would leave range")
+    values[0] = next_balance
+    values[1] = entries + 1
+    return next_balance

@@ -16,13 +16,14 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Compare binary process results and save or load recorded cases | `anything.compare_result`, `compare_suite`, `read_recording`, `write_recording` | `comparison.tg`, `replay.tg`, `recording.tg` |
 | Run native executables and terminate descendant processes on timeout | `anything.process_windows.run_process` or `anything.process_linux.run_process` | Platform process and tree modules below |
 | Record original cases twice, publish stable captures, and replay every candidate case | `record_cli` and `replay_cli` in `anything.cli_windows` or `anything.cli_linux` | Platform CLI adapters and `cli_workflow.tg` |
+| Verify a directly imported port against library call observations, including results, errors, and argument mutations | Source preview. `anything.I64UnitCase`, `anything.I64UnitOutcome`, `anything.verify_i64_unit`. | `library_verify.tg` |
 | Compare elapsed time, CPU time and peak resident memory for a Rust or other CLI baseline and a Tigr candidate after validating every run | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`. Use `anything.gate_cli_benchmark` for elapsed time and `anything.gate_cli_resource` for CPU or RSS. | `benchmark.tg`, `benchmark_windows.tg`, `benchmark_linux.tg` |
 
 ## Source and dependencies
 
 | Owner | Public API | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, CLI benchmark records and gate, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay` |
+| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay` |
 | `anything/cases.tg` | `Capture`, `CliCase` | None |
 | `anything/comparison.tg` | `Difference`, `first_difference`, `compare_result` | None |
 | `anything/project.tg` | `CliPlan`, `plan_cli` | Built-in `fs` |
@@ -47,6 +48,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/cli_workflow.tg` | `CliInvocation`, `CliWorkflowResult`, `CliRunFailure` | `.cases`, `.process_result`, `.replay` |
 | `anything/cli_windows.tg` | Windows `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
 | `anything/cli_linux.tg` | Linux `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
+| `anything/library_verify.tg` | Signed-integer library cases, results, coverage and mutation checks | `.comparison`, `.replay` |
 | `anything/benchmark.tg` | CLI command, report, paired elapsed/resource samples, and portable median gates | `.cases`, `.comparison`, `.process_result` |
 | `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |
 | `anything/benchmark_linux.tg` | Native Linux `benchmark_cli` | `.benchmark`, `.cli_workflow`, `.process_linux`, `.process_linux_tree`, `.process_result` |

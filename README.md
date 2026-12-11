@@ -2,7 +2,7 @@
 
 `tigr-anything` helps agents plan, verify, and benchmark migrations to Tigr. It records original CLI behavior and checks the port's exit status, stdout, and stderr byte for byte. Its public import is `anything`.
 
-`tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. The Python adapters inspect or call the Python original while the port is written in Tigr and built by DaoMai.
+`tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. Python adapters inspect Python originals and can help collect migration evidence. A completed port is a Tigr library or application that runs independently of the original. For closed-source originals, evaluate an open-source implementation of the same feature, check its license and behavior, and use it as a source for the Tigr port.
 
 ## Install and use
 
@@ -18,7 +18,8 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | --- | --- |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
-| Generate an in-process bridge from selected Python functions to native Tigr functions | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
+| Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
+| Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, and post-call argument vectors. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
@@ -168,6 +169,26 @@ Build with `daomai build`. Choose a unique case ID and supply argv and stdin for
 Recording runs the original twice per case and replaces the destination only after both runs agree and every capture succeeds. Replay runs every recorded input and collects process errors and comparison differences. A timeout applies per invocation. `CliWorkflowResult.ok()` requires a complete match, and the report exposes process errors, differences and recording publication failures.
 
 The interpreter can still use `plan_cli`, the comparison functions and the portable recording API. For source use, put `anything/` inside the consumer's `modules/` directory or pass the checkout with `--path`.
+
+## Verify a standalone Tigr library
+
+Record calls against the original library, then call the port through its Tigr import. Compare both sets of observations using `verify_i64_unit`. The owned fixture uses the Rust implementation to produce test data. A separate Tigr consumer imports the port directly and checks both signed integer return values and errors, including argument mutations.
+
+```python
+from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit
+
+def credit(arguments: list[int]) -> int:
+    arguments[0] += arguments[1]
+    return arguments[0]
+
+original: I64UnitCase = I64UnitCase("credit", [5, 10], [15, 10], I64UnitOutcome(15, "", ""))
+arguments: list[int] = original.arguments[:]
+value: int = credit(arguments)
+port: I64UnitCase = I64UnitCase("credit", original.arguments, arguments, I64UnitOutcome(value, "", ""))
+assert len(verify_i64_unit([original], [port])) == 0
+```
+
+Use stable case IDs and start each call with a fresh argument vector. Capture supported errors as a name and exact message. The caller supplies original observations and invokes the candidate. The verifier checks full case coverage and changed inputs. Richer types, printed output, and external effects are outside this verifier's scope.
 
 ## Verify and benchmark a Rust-to-Tigr port
 
