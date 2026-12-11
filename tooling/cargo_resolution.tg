@@ -1,0 +1,128 @@
+"""Selected feature and dependency facts from Cargo format 1 resolution."""
+
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+class CargoSelection:
+    """An explicit target and feature set for locked offline resolution."""
+    platform: str
+    features: list[str]
+    default_features: bool
+    all_features: bool
+
+    def __init__(self):
+        """Use declaration analysis until a target is specified."""
+        self.platform = ""
+        self.features = []
+        self.default_features = True
+        self.all_features = False
+
+
+class ResolvedCargoDependency:
+    """An enabled dependency edge with the exact Cargo package and kind."""
+    id: str
+    alias: str
+    member: str
+    kind: str
+    target: str
+
+    def __init__(self, id: str, alias: str, kind: JsonObject):
+        """Preserve the resolver's alias and declared dependency kind."""
+        self.id = id
+        self.alias = alias
+        self.member = ""
+        self.kind = kind.text("kind", "normal")
+        self.target = kind.text("target", "")
+
+
+class ResolvedCargoNode:
+    """The enabled features and dependency edges of one Cargo package."""
+    features: list[str]
+    dependencies: list[ResolvedCargoDependency]
+
+    def __init__(self, node: JsonObject):
+        """Read a node and preserve each resolved kind and target edge."""
+        self.features = [json_text(value) for value in _array(node.raw("features", "")).values]
+        self.features.sort()
+        self.dependencies = []
+        for raw in _array(node.raw("deps", "")).values:
+            edge: JsonObject = framed_object(raw)
+            id: str = json_text(edge.raw("pkg", ""))
+            alias: str = json_text(edge.raw("name", ""))
+            kinds: JsonArray = _array(edge.raw("dep_kinds", ""))
+            if len(kinds.values) == 0:
+                raise ValueError("resolved Cargo edge is missing dependency kinds")
+            for kind in kinds.values:
+                self.dependencies.append(ResolvedCargoDependency(id, alias, framed_object(kind)))
+
+
+def _array(token: str) -> JsonArray:
+    result: JsonArray = parse_array(token)
+    if result.error_code != 0:
+        raise ValueError("invalid Cargo resolution array")
+    return result
+
+
+def read_cargo_resolution(token: str) -> dict[str, ResolvedCargoNode]:
+    """Index locked Cargo resolution nodes by their package IDs."""
+    result: dict[str, ResolvedCargoNode] = {}
+    doc: JsonObject = framed_object(token)
+    for raw in _array(doc.raw("nodes", "")).values:
+        node: JsonObject = framed_object(raw)
+        id: str = json_text(node.raw("id", ""))
+        if id in result:
+            raise ValueError("duplicate Cargo resolution package ID")
+        result[id] = ResolvedCargoNode(node)
+    return result
+
+
+def cargo_feature_enabled(feature: str, node: ResolvedCargoNode, nodes: dict[str, ResolvedCargoNode]) -> bool:
+    """Check a local feature or a feature on a resolved named dependency."""
+    if feature in node.features:
+        return True
+    slash: int = feature.find("/")
+    if slash < 1 or slash == len(feature) - 1:
+        return False
+    alias: str = feature[:slash].replace("-", "_")
+    required: str = feature[slash + 1:]
+    for edge in node.dependencies:
+        if edge.alias.replace("-", "_") == alias and edge.id in nodes and required in nodes[edge.id].features:
+            return True
+    return False
+
+
+def cargo_selection(options: list[str]) -> CargoSelection:
+    """Accept a target triple with explicitly scoped Cargo feature options."""
+    result: CargoSelection = CargoSelection()
+    index: int = 0
+    while index < len(options):
+        flag: str = options[index]
+        index += 1
+        if flag == "--target" and result.platform == "" and index < len(options):
+            platform: str = options[index]
+            if not ("-" in platform) or platform.startswith("-"):
+                raise ValueError("expected a Cargo target triple")
+            for char in platform:
+                if char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.":
+                    raise ValueError("expected a Cargo target triple")
+            result.platform = platform
+            index += 1
+        elif flag == "--features" and index < len(options):
+            value: str = options[index]
+            for feature in value.split(","):
+                if feature == "" or feature.startswith("-") or "\0" in feature:
+                    raise ValueError("expected comma-separated Cargo features")
+                result.features.append(feature)
+            index += 1
+        elif flag == "--no-default-features" and result.default_features:
+            result.default_features = False
+        elif flag == "--all-features" and not result.all_features:
+            result.all_features = True
+        else:
+            raise ValueError("invalid Cargo workspace option: " + flag)
+    if len(options) > 0 and result.platform == "":
+        raise ValueError("Cargo feature selection requires --target")
+    if result.all_features and (not result.default_features or len(result.features) > 0):
+        raise ValueError("--all-features must be used without other Cargo feature flags")
+    return result

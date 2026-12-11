@@ -2,6 +2,7 @@
 
 import fs
 from anything.process_result import ProcessResult, check_process_input
+from cargo_resolution import CargoSelection, cargo_selection
 from cargo_workspace import analyze_cargo_metadata
 from cargo_workspace_json import workspace_json
 from json_wire import utf8_line
@@ -13,13 +14,24 @@ def _absolute(path: str) -> bool:
     return normalized.startswith("/") or (len(normalized) >= 3 and normalized[1:3] == ":/")
 
 
-def analyze_rust_workspace(cargo: str, manifest: str, timeout_ms: int) -> int:
-    """Report a Cargo workspace without building or resolving registry dependencies."""
+def analyze_rust_workspace(cargo: str, manifest: str, timeout_ms: int, options: list[str]) -> int:
+    """Report declared or locked target-specific dependencies without building."""
     if not _absolute(cargo) or not _absolute(manifest) or "\0" in manifest:
         raise ValueError("analyze-rust-workspace requires absolute Cargo and manifest paths")
     if not fs.exists(manifest) or fs.exists(manifest + "/"):
         raise ValueError("Cargo manifest does not exist")
-    command: list[str] = ["metadata", "--offline", "--no-deps", "--format-version", "1", "--manifest-path", manifest]
+    selection: CargoSelection = cargo_selection(options)
+    command: list[str] = ["metadata", "--offline", "--format-version", "1", "--manifest-path", manifest]
+    if selection.platform == "":
+        command.append("--no-deps")
+    else:
+        command.extend(["--locked", "--filter-platform", selection.platform])
+        if not selection.default_features:
+            command.append("--no-default-features")
+        if selection.all_features:
+            command.append("--all-features")
+        if len(selection.features) > 0:
+            command.append("--features=" + ",".join(selection.features))
     invalid: str = check_process_input(cargo, command, [], timeout_ms)
     if invalid != "":
         raise ValueError("invalid Cargo metadata process: " + invalid)
@@ -32,5 +44,5 @@ def analyze_rust_workspace(cargo: str, manifest: str, timeout_ms: int) -> int:
         if len(result.capture.stderr) > 0:
             print(utf8_line(result.capture.stderr))
         return 2
-    print(workspace_json(analyze_cargo_metadata(utf8_line(result.capture.stdout))))
+    print(workspace_json(analyze_cargo_metadata(utf8_line(result.capture.stdout), selection)))
     return 0

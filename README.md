@@ -53,7 +53,18 @@ Run the full native CLI with the absolute paths to Cargo and the workspace manif
 
 The command uses `cargo metadata --offline --no-deps --format-version 1` under a process-tree deadline. It reports Cargo workspace members, default members, declared targets, dependency aliases, optional and target-specific edges, and native link declarations. It reads the selected library and binary source trees using the Rust crate analyzer. It does not build packages or execute build scripts.
 
-The JSON report uses schema `tigr-anything/cargo-workspace@1`. Inspect `packages` for Cargo declarations and source findings, `groups` for dependency-first waves and blockers, and `startHere` for ready groups with visible symbols reachable from the default members. Waves cover unconditional, non-optional normal dependencies between workspace members. Feature selection, conditional, build and development dependencies, registry resolution, and macro expansion require separate review. The analyzer accepts up to 256 packages and applies the crate scan limits to each target. Verified with Cargo 1.100 on Windows x64 and Cargo 1.85.1 on Debian WSL x64.
+The JSON report uses schema `tigr-anything/cargo-workspace@1`. Inspect `packages` for Cargo declarations and source findings, `groups` for dependency-first waves and blockers, and `startHere` for ready groups with visible symbols reachable from the default members. Without a target, waves cover unconditional, non-optional normal dependencies between workspace members.
+
+Supply `--target TRIPLE` for a resolved graph. Use `--features LIST` with comma-separated names, optionally `--no-default-features`, or use `--all-features`.
+
+```sh
+./tigr-anything analyze-rust-workspace /absolute/path/to/cargo /workspace/Cargo.toml 30000 \
+  --target x86_64-unknown-linux-gnu --features app/tools --no-default-features
+```
+
+Resolved mode uses `cargo metadata --locked --offline --filter-platform`. Keep a current `Cargo.lock` and cache the dependencies needed for offline Cargo resolution. The report includes Cargo's enabled features and resolved edge kinds. Waves use the enabled normal edges between workspace members, including selected optional and target-specific edges. Build and development edges are listed separately. The source inventory skips targets whose required features are absent from the metadata. Source scanning remains lexical, so review per-compilation feature differences, `cfg` branches, generated code and macros with the original build. [Cargo metadata documentation](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
+
+The analyzer accepts up to 256 packages and applies the crate scan limits to each selected target. Verified with Cargo 1.100 on Windows x64 and Cargo 1.85.1 on Debian WSL x64.
 
 ### Plan a Go port with the CLI
 
@@ -164,7 +175,7 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | Task | Public import and runtime |
 | --- | --- |
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
-| Inventory Cargo members and targets, build a package dependency graph and rank migration starters | Native CLI `analyze-rust-workspace` with a local Cargo executable. See [Plan a Cargo workspace port](#plan-a-cargo-workspace-port). |
+| Inventory Cargo members and targets, resolve platform and feature dependencies, and rank migration starters | Native CLI `analyze-rust-workspace` with a local Cargo executable. See [Plan a Cargo workspace port](#plan-a-cargo-workspace-port). |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |

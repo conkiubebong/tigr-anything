@@ -3,6 +3,7 @@
 from anything.analysis_graph import CondensedGraph, condense_dependencies
 from anything.port_plan import PortGroup, rank_groups
 from anything.rust_project import RustPortPlan, analyze_rust_project
+from cargo_resolution import CargoSelection, ResolvedCargoDependency, ResolvedCargoNode, cargo_feature_enabled, read_cargo_resolution
 from json_wire import framed_object, json_text
 from tigr_json import JsonArray, JsonObject, parse_array
 
@@ -39,6 +40,7 @@ class CargoTarget:
     source: str
     files: list[str]
     features: list[str]
+    feature_eligible: bool
 
     def __init__(self, entry: JsonObject, source: str):
         """Keep the declared source, crate kind and explicit required features."""
@@ -47,28 +49,35 @@ class CargoTarget:
         self.source = source
         self.files = []
         self.features = _strings(entry.raw("required-features", "[]"))
+        self.feature_eligible = len(self.features) == 0
 
 
 class CargoMember:
     """Source and dependency facts for one Cargo workspace package."""
+    id: str
     name: str
     manifest: str
     group: str
     targets: list[CargoTarget]
     dependencies: list[CargoDependency]
+    enabled_features: list[str]
+    resolved_dependencies: list[ResolvedCargoDependency]
     exports: list[str]
     risks: list[str]
     default_member: bool
     reachable: bool
     native_links: str
 
-    def __init__(self, name: str, manifest: str, default_member: bool):
+    def __init__(self, id: str, name: str, manifest: str, default_member: bool):
         """Use the workspace-relative manifest as a stable graph key."""
+        self.id = id
         self.name = name
         self.manifest = manifest
         self.group = ""
         self.targets = []
         self.dependencies = []
+        self.enabled_features = []
+        self.resolved_dependencies = []
         self.exports = []
         self.risks = []
         self.default_member = default_member
@@ -79,13 +88,15 @@ class CargoMember:
 class CargoWorkspace:
     """Cargo members, migration groups, and eligible starting groups."""
     root: str
+    selection: CargoSelection
     members: list[CargoMember]
     groups: list[PortGroup]
     start_here: list[str]
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, selection: CargoSelection):
         """Initialize a workspace before collecting its package facts."""
         self.root = root
+        self.selection = selection
         self.members = []
         self.groups = []
         self.start_here = []
@@ -124,18 +135,26 @@ def _add(items: list[str], value: str) -> None:
         items.append(value)
 
 
-def _source_targets(member: CargoMember, directory: str, workspace: str, raw: str) -> None:
+def _source_targets(member: CargoMember, directory: str, workspace: CargoWorkspace, raw: str,
+                    nodes: dict[str, ResolvedCargoNode]) -> None:
     for token in _array(raw).values:
         entry: JsonObject = framed_object(token)
         absolute: str = json_text(entry.raw("src_path", "")).replace("\\", "/")
-        source: str = _relative(workspace, absolute)
+        source: str = _relative(workspace.root, absolute)
         target: CargoTarget = CargoTarget(entry, source)
         member.targets.append(target)
+        if workspace.selection.platform != "":
+            target.feature_eligible = True
+            for feature in target.features:
+                if not cargo_feature_enabled(feature, nodes[member.id], nodes):
+                    target.feature_eligible = False
+            if not target.feature_eligible:
+                continue
         if "custom-build" in target.kind:
             _add(member.risks, "build-script")
         if "proc-macro" in target.kind:
             _add(member.risks, "proc-macro")
-        if len(target.features) > 0:
+        if len(target.features) > 0 and workspace.selection.platform == "":
             _add(member.risks, "feature-gated-target")
         if source == "":
             _add(member.risks, "outside-workspace-source")
@@ -147,7 +166,7 @@ def _source_targets(member: CargoMember, directory: str, workspace: str, raw: st
             continue
         plan: RustPortPlan = analyze_rust_project(directory, relative)
         for unit in plan.units:
-            path: str = _relative(workspace, directory + "/" + unit.path)
+            path: str = _relative(workspace.root, directory + "/" + unit.path)
             target.files.append(path)
             for symbol in unit.exports:
                 _add(member.exports, path + "::" + symbol)
@@ -220,13 +239,15 @@ def _rank(workspace: CargoWorkspace, edges: list[list[int]]) -> None:
     workspace.groups = rank_groups(ordered, True)
 
 
-def analyze_cargo_metadata(text: str) -> CargoWorkspace:
+def analyze_cargo_metadata(text: str, selection: CargoSelection) -> CargoWorkspace:
     """Read Cargo format 1 metadata and inspect workspace source targets."""
     # Cargo ends the single JSON object with a newline.
     doc: JsonObject = framed_object(text)
     if doc.integer("version", 0) != 1:
         raise ValueError("expected Cargo metadata format 1")
-    workspace: CargoWorkspace = CargoWorkspace(json_text(doc.raw("workspace_root", "")).replace("\\", "/"))
+    workspace: CargoWorkspace = CargoWorkspace(json_text(doc.raw("workspace_root", "")).replace("\\", "/"), selection)
+    resolved: bool = selection.platform != ""
+    nodes: dict[str, ResolvedCargoNode] = read_cargo_resolution(doc.raw("resolve", "")) if resolved else {}
     member_ids: list[str] = _strings(doc.raw("workspace_members", ""))
     defaults: list[str] = _strings(doc.raw("workspace_default_members", ""))
     if len(member_ids) == 0 or len(member_ids) > 256:
@@ -234,9 +255,12 @@ def analyze_cargo_metadata(text: str) -> CargoWorkspace:
     if len(defaults) == 0:
         defaults = member_ids
     by_directory: dict[str, int] = {}
+    by_id: dict[str, int] = {}
+    sources: dict[str, str] = {}
     for token in _array(doc.raw("packages", "")).values:
         item: JsonObject = framed_object(token)
         id: str = json_text(item.raw("id", ""))
+        sources[id] = item.text("source", "")
         if id not in member_ids:
             continue
         absolute: str = json_text(item.raw("manifest_path", "")).replace("\\", "/")
@@ -244,14 +268,20 @@ def analyze_cargo_metadata(text: str) -> CargoWorkspace:
         if manifest == "":
             raise ValueError("workspace package manifest is outside its root")
         directory: str = _parent(absolute)
-        member: CargoMember = CargoMember(json_text(item.raw("name", "")), manifest, id in defaults)
+        member: CargoMember = CargoMember(id, json_text(item.raw("name", "")), manifest, id in defaults)
+        if resolved:
+            if id not in nodes:
+                raise ValueError("Cargo resolution is missing workspace package: " + manifest)
+            member.enabled_features = nodes[id].features
+            member.resolved_dependencies = nodes[id].dependencies
         member.native_links = item.text("links", "")
         if member.native_links != "":
             member.risks.append("native-link-declaration")
-        _source_targets(member, directory, workspace.root, item.raw("targets", ""))
+        _source_targets(member, directory, workspace, item.raw("targets", ""), nodes)
         for declaration in _array(item.raw("dependencies", "")).values:
             member.dependencies.append(CargoDependency(framed_object(declaration)))
         by_directory[_path_key(directory)] = len(workspace.members)
+        by_id[id] = len(workspace.members)
         workspace.members.append(member)
     if len(workspace.members) != len(member_ids):
         raise ValueError("Cargo metadata is missing workspace packages")
@@ -263,10 +293,20 @@ def analyze_cargo_metadata(text: str) -> CargoWorkspace:
             if key in by_directory:
                 index: int = by_directory[key]
                 dependency.member = workspace.members[index].manifest
-                if dependency.required_runtime() and index not in required:
+                if not resolved and dependency.required_runtime() and index not in required:
                     required.append(index)
-            elif dependency.required_runtime():
+            elif not resolved and dependency.required_runtime():
                 _add(member.risks, "external-runtime-dependency" if dependency.path == "" else "outside-workspace-path-dependency")
+        for resolved_edge in member.resolved_dependencies:
+            if resolved_edge.id in by_id:
+                index: int = by_id[resolved_edge.id]
+                resolved_edge.member = workspace.members[index].manifest
+                if resolved_edge.kind == "normal" and index not in required:
+                    required.append(index)
+            elif resolved_edge.id not in sources:
+                raise ValueError("Cargo metadata is missing a resolved dependency package")
+            elif resolved_edge.kind == "normal":
+                _add(member.risks, "external-runtime-dependency" if sources[resolved_edge.id] != "" else "outside-workspace-path-dependency")
         member.exports.sort()
         member.risks.sort()
         edges.append(required)
