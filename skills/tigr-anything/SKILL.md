@@ -20,3 +20,21 @@ Go and Rust units take integers of any width, floats, bool, strings, slices or v
 When MCP is available, call `analyze_rust`, `analyze_go`, `analyze_python`, `diff_recordings` or `diff_library_recordings` with the equivalent paths. Use the Python tool's `groups` and `units` fields to read dependency waves and blockers programmatically. The tool response includes the report and, for comparison, a `matched` boolean.
 
 Read `README.md` in the toolkit root (the source repository's README is the full reference) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzers use lexical source facts. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.
+
+## Project layout
+
+Before writing Tigr source, choose a repository shape from the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`). Pick the matching kind:
+
+- **Library** — portable, no OS calls.
+- **Platform module** — calls OS APIs; separate `windows/` and `linux/` subfolders.
+- **Toolkit** — importable core plus `cli/` or `mcp/` entry points.
+- **Application or UI** — a runnable program or widget toolkit.
+- **Large application** — multiple sub-apps, layered domain, UI. Aim for 8–12 top-level folders.
+
+For large applications (the common case when porting a full Rust or Go program), apply the large-application template from that skill. The key rules:
+
+- All UI goes under `app/` (`app/widgets/`, `app/features/<view>/`, `app/platform/`). Never add a top-level folder for a new screen.
+- All stateless domain logic goes under `core/` (`core/devices/`, `core/video/`, `core/shell/`). Workers and background tasks are part of `shell/`.
+- A sub-application with its own window and entry point gets its own top-level folder.
+- Private or vendored packages go in `package/` (gitignored); public installed modules go in `modules/` (gitignored).
+- Porting plans, agent notes, and build output never enter git — they belong in `work/` or `planning/` (both gitignored).
