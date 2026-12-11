@@ -21,6 +21,37 @@ When MCP is available, call `analyze_rust`, `analyze_go`, `analyze_python`, `dif
 
 Read `README.md` in the toolkit root (the source repository's README is the full reference) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzers use lexical source facts. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.
 
+## UI application porting
+
+Porting a UI screen or panel is **not done** until it is reachable and visible in the running application — passing unit tests alone is not sufficient.
+
+### After porting each screen / panel / component
+
+1. **Wire it into the main window.** The main entry file (e.g. `window_windows.tg`) must import the new component and call it from the render/event loop. A file that is only imported in tests is not wired.
+2. **Build and launch the app** (`b.ps1 app_main -Run` or equivalent). Do not rely on `daomai run` for GUI apps that use platform FFI — build the native executable.
+3. **Take a screenshot** and compare it side-by-side with a screenshot of the original app at the same state. Check:
+   - All panels are present (left device list, center view, right control panel).
+   - All buttons, labels, and controls in the new component are visible and correctly placed.
+   - Clicking / interacting with the new component produces the expected response.
+4. **If anything is missing or misplaced**, fix the layout or wiring before marking the wave done. A component whose tests pass but whose UI is absent or wrong is a bug, not a success.
+
+### Layout map — check before closing a wave
+
+Before marking a wave complete, read the main window file and confirm that every newly ported component appears in its import list AND is called from the draw/iterate function. Use this checklist:
+
+- [ ] Component imported at top of main window file.
+- [ ] Component called from the main render loop or event handler.
+- [ ] Component state initialized in the app setup function.
+- [ ] Screenshot matches original at the equivalent state.
+
+### Screenshot comparison rule
+
+Keep one reference screenshot of the **original app** (Rust/Go/Python) per major view. After each wave, take a new screenshot of the Tigr port at the same state and diff the layouts manually. Gaps (missing panels, wrong button order, absent controls) must be noted as open items and resolved before the next wave starts. Document gaps in a `work/port-gaps.md` file (gitignored).
+
+### Common mistake: "ported but not wired"
+
+The most frequent error when porting UI in waves is writing and unit-testing a component in isolation, then forgetting to connect it to the window that actually displays it. Always verify end-to-end: component exists in source → imported in main window → visible in running app → matches original screenshot.
+
 ## Project layout
 
 Before writing Tigr source, choose a repository shape from the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`). Pick the matching kind:
