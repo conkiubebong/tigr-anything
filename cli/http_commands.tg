@@ -153,7 +153,7 @@ def replay_http(port: int, path: str, timeout_ms: int, candidate: HttpServiceLau
         raise ValueError("HTTP recording file does not exist")
     reference: list[CliCase] = read_recording(path)
     for case in reference:
-        tagged: bool = len(case.args) == 2 or (len(case.args) == 3 and case.args[2] == "uuids")
+        tagged: bool = len(case.args) == 2 or (len(case.args) == 3 and case.args[2] in ["uuids", "key-order"])
         if not tagged or case.args[0] != "HTTP1" or case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
             raise ValueError("expected an HTTP suite recording")
         decode_http_response(case.result.stdout, case.args[1] == "HEAD")

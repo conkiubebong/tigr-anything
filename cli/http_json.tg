@@ -1,0 +1,58 @@
+"""Compare structured JSON bodies while preserving raw HTTP observations."""
+
+from json_wire import json_text, utf8_line
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+
+
+def _values_match(left: str, right: str) -> bool:
+    if left.startswith("{") or left.startswith("["):
+        return _structured_match(left, right)
+    # Keep the original numeric tokens and scalar types.
+    if left == right:
+        return True
+    if left[0] != right[0]:
+        return False
+    if left.startswith('"'):
+        return json_text(left) == json_text(right)
+    return False
+
+
+def _structured_match(left: str, right: str) -> bool:
+    if left.startswith("{") and right.startswith("{"):
+        expected: JsonObject = parse_object(left)
+        actual: JsonObject = parse_object(right)
+        if expected.error_code != 0 or actual.error_code != 0 or len(expected.values) != len(actual.values):
+            return False
+        for key in expected.values.keys():
+            if not actual.has(key) or not _values_match(expected.values[key], actual.values[key]):
+                return False
+        return True
+    if left.startswith("[") and right.startswith("["):
+        expected_array: JsonArray = parse_array(left)
+        actual_array: JsonArray = parse_array(right)
+        if expected_array.error_code != 0 or actual_array.error_code != 0 or len(expected_array.values) != len(actual_array.values):
+            return False
+        for i in range(len(expected_array.values)):
+            if not _values_match(expected_array.values[i], actual_array.values[i]):
+                return False
+        return True
+    return False
+
+
+def equivalent_json_bodies(expected: list[int], actual: list[int]) -> bool:
+    """Compare complete JSON documents or individual structured newline-delimited records."""
+    try:
+        left: str = utf8_line(expected)
+        right: str = utf8_line(actual)
+        if _structured_match(left.strip(), right.strip()):
+            return True
+        left_lines: list[str] = left.split("\n")
+        right_lines: list[str] = right.split("\n")
+        if len(left_lines) != len(right_lines):
+            return False
+        for i in range(len(left_lines)):
+            if left_lines[i] != right_lines[i] and not _structured_match(left_lines[i].strip(), right_lines[i].strip()):
+                return False
+        return True
+    except ValueError:
+        return False

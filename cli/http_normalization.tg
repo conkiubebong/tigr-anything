@@ -1,6 +1,7 @@
 """Apply a saved HTTP comparison policy to decoded response fields."""
 
 from anything import Difference, HttpResponseCapture, compare_http_response
+from http_json import equivalent_json_bodies
 from json_wire import utf8_line
 
 
@@ -58,7 +59,13 @@ def _text_pair(left: list[int], right: list[int]) -> bool:
 
 
 def compare_http_case(expected: HttpResponseCapture, actual: HttpResponseCapture, args: list[str]) -> list[Difference]:
-    """Compare one case, applying its saved UUID policy to header values and UTF-8 bodies."""
+    """Compare one case with its saved JSON or UUID policy."""
+    if len(args) == 3 and args[2] == "key-order":
+        differences: list[Difference] = compare_http_response(expected, actual)
+        for item in differences:
+            if item.channel == "body" and equivalent_json_bodies(expected.body, actual.body):
+                return [difference for difference in differences if difference.channel != "body"]
+        return differences
     if len(args) == 2:
         return compare_http_response(expected, actual)
     left: list[int] = expected.body

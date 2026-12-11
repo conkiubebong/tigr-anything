@@ -27,6 +27,14 @@ def reply(client: int) -> None:
         send_response(client, "200 OK", "request=" + token + ";duplicate=" + token + ";value=7",
                       "X-Request-ID: " + token + "\r\n")
         return
+    if request.startswith("GET /document HTTP/1.1\r\n"):
+        send_response(client, "200 OK", '{"values":[1,null,{"b":3,"a":2}],"meta":{"name":"caf\\u00e9","ok":true}}',
+                      "", "application/json")
+        return
+    if request.startswith("GET /records HTTP/1.1\r\n"):
+        send_response(client, "200 OK", 'begin\n{"x":[1,2],"y":false}\n[{"p":1,"q":2}]\nend\n',
+                      "", "application/json")
+        return
     if not request.startswith("GET /count HTTP/1.1\r\n"):
         return
     initial: int = 0
@@ -42,8 +50,8 @@ def reply(client: int) -> None:
     send_response(client, "200 OK", body)
 
 
-def send_response(client: int, status: str, body: str, headers: str = "") -> None:
-    response: str = ("HTTP/1.1 " + status + "\r\n" + headers + "Content-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
+def send_response(client: int, status: str, body: str, headers: str = "", media_type: str = "text/plain") -> None:
+    response: str = ("HTTP/1.1 " + status + "\r\n" + headers + "Content-Type: " + media_type + "\r\nConnection: close\r\nContent-Length: " +
                      str(len(body)) + "\r\n\r\n" + body)
     offset: int = 0
     while offset < len(response):

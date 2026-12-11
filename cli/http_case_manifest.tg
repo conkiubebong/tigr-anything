@@ -75,7 +75,9 @@ def read_http_manifest(path: str) -> list[CliInvocation]:
         args: list[str] = ["HTTP1", method]
         if case.has("normalize"):
             normalization: str = json_text(case.raw("normalize", ""))
-            if normalization != "uuids":
+            if normalization == "json":
+                normalization = "key-order"
+            if normalization not in ["uuids", "key-order"]:
                 raise ValueError("unknown HTTP case normalizer: " + normalization)
             args.append(normalization)
         cases.append(CliInvocation(name, args, wire))

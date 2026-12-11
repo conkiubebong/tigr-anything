@@ -155,7 +155,7 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
-| Record and replay loopback HTTP requests with optional service launch and per-case UUID normalization | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
+| Record and replay loopback HTTP requests with optional service launch and per-case UUID or JSON normalization | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Inspect the optional Python bridge experiment | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object for a signed-integer test slice. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
@@ -212,6 +212,12 @@ Add `"normalize": "uuids"` to a case to accept changing UUIDs in its response he
 ```
 
 The tool compares standalone hexadecimal UUID shapes delimited by ASCII punctuation, whitespace, or the start or end of the field. Tokens attached to identifiers or non-ASCII characters stay exact. Bodies stay byte-for-byte if either body has invalid UTF-8. The recorded request and response bytes stay intact, and replay reads the comparison setting from the recording. The status, header presence, and other bytes remain subject to the usual comparison rules.
+
+### Compare JSON without requiring the same formatting
+
+Set `"normalize": "key-order"` or `"normalize": "json"` on an HTTP case. The toolkit compares JSON objects by key and preserves array order. Equivalent string escapes and whitespace around JSON syntax can differ. It also compares JSON objects or arrays on corresponding lines in a newline-delimited body while preserving other lines and line order.
+
+The mode compares valid UTF-8 body content. Number spellings remain exact. A changed record containing duplicate keys or invalid JSON still produces a body mismatch. Status and headers use the usual HTTP comparison rules. The original wire bytes and comparison policy are saved in the recording.
 
 ### Launch a service for each HTTP sweep
 
