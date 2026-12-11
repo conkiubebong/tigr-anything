@@ -26,6 +26,14 @@ def encode_i64_call_footer(after: list[int], outcome: I64UnitOutcome) -> list[in
     The harness must flush both observed streams and exit successfully after
     writing the footer. This encodes the exact mutation vector and outcome.
     """
+    payload: list[int] = _unit_payload(after, outcome)
+    size: int = len(payload)
+    _put_int(payload, size)
+    _put_int(payload, _MAGIC)
+    return payload
+
+
+def _unit_payload(after: list[int], outcome: I64UnitOutcome) -> list[int]:
     _validate_outcome(outcome.value, outcome.error, outcome.message)
     if len(after) > (MAX_STREAM_BYTES - 28) // 8 or len(outcome.error) + len(outcome.message) > (MAX_STREAM_BYTES - 28 - len(after) * 8) // 4:
         raise ValueError("unit footer exceeds capture limit")
@@ -36,9 +44,6 @@ def encode_i64_call_footer(after: list[int], outcome: I64UnitOutcome) -> list[in
     _put_int(payload, len(after))
     for value in after:
         _put_i64(payload, value)
-    size: int = len(payload)
-    _put_int(payload, size)
-    _put_int(payload, _MAGIC)
     return payload
 
 
@@ -54,7 +59,12 @@ def _decode(name: str, arguments: list[int], stdout: list[int], stderr: list[int
     if trailer.integer() != _MAGIC or size < 20 or size > len(stdout) - 8:
         raise ValueError("invalid unit footer: " + name)
     start: int = len(stdout) - 8 - size
-    payload: list[int] = stdout[start:start + size]
+    return _read_observation(name, arguments, stdout[:start], stderr, stdout[start:start + size])
+
+
+def _read_observation(name: str, arguments: list[int], stdout: list[int], stderr: list[int], payload: list[int]) -> I64UnitCase:
+    if len(stdout) + len(payload) + 8 > MAX_STREAM_BYTES or len(stderr) > MAX_STREAM_BYTES:
+        raise ValueError("unit observation streams exceed capture limit: " + name)
     for byte in payload:
         if byte < 0 or byte > 255:
             raise ValueError("unit footer contains a non-byte")
@@ -69,7 +79,7 @@ def _decode(name: str, arguments: list[int], stdout: list[int], stderr: list[int
     if reader.cursor != len(payload):
         raise ValueError("trailing bytes in unit footer: " + name)
     observation: I64UnitCase = I64UnitCase(name, arguments, after, I64UnitOutcome(value, error, message))
-    observation.set_output(stdout[:start], stderr)
+    observation.set_output(stdout, stderr)
     return observation
 
 

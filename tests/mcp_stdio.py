@@ -15,7 +15,7 @@ def messages(stream, output):
     output.put(None)
 
 
-def exercise(plugin_root, cli, fixture, scratch, env=None):
+def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False):
     manifest = json.loads((plugin_root / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
     skill = plugin_root / manifest["skills"] / "tigr-anything" / "SKILL.md"
     assert skill.read_text(encoding="utf-8").startswith("---\nname: tigr-anything\n")
@@ -66,7 +66,7 @@ def exercise(plugin_root, cli, fixture, scratch, env=None):
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_python", "diff_recordings"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_python", "diff_recordings", "diff_library_recordings"]
         assert tools[1]["inputSchema"]["required"] == ["root", "files"]
         assert tools[1]["annotations"]["readOnlyHint"] is True
 
@@ -137,6 +137,23 @@ def exercise(plugin_root, cli, fixture, scratch, env=None):
             assert response["structuredContent"]["matched"] == (expected == 0)
             assert response["structuredContent"]["report"] == "\n".join(native.stdout.decode().splitlines())
         assert result(10, "diff_recordings", {"reference": "reference.tac", "candidate": "missing.tac"})["isError"]
+
+        if library_records:
+            for index, (candidate, expected) in enumerate((("library-matching.tal", 0), ("library-regressed.tal", 1)), 60):
+                native = subprocess.run(
+                    [cli, "diff-library", "library-reference.tal", candidate], cwd=scratch, env=env, capture_output=True
+                )
+                assert native.returncode == expected, native
+                observed = result(index, "diff_library_recordings", {
+                    "reference": "library-reference.tal", "candidate": candidate,
+                })["structuredContent"]
+                assert observed["matched"] == (expected == 0)
+                assert observed["report"] == "\n".join(native.stdout.decode().splitlines())
+            invalid = result(62, "diff_library_recordings", {
+                "reference": "library-reference.tal", "candidate": "reference.tac",
+            })
+            assert invalid["isError"]
+            print("PASS read-only MCP library comparison and typed diagnostics")
 
         assert request(11, "unknown")["error"]["code"] == -32601
         assert request(12, "tools/call", {"name": "unknown"})["error"]["code"] == -32602

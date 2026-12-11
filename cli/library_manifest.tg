@@ -1,0 +1,70 @@
+"""Read named vectors of signed integer arguments from JSON."""
+
+import fs
+from anything.library_recording import _suite_name
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+class UnitInvocation:
+    """One named harness input."""
+
+    name: str
+    arguments: list[int]
+
+    def __init__(self, name: str, arguments: list[int]):
+        """Store the ID and decimal argument values."""
+        self.name = name
+        self.arguments = arguments
+
+
+def _integer(token: str) -> int:
+    if token == "":
+        raise ValueError("expected a signed 64-bit integer")
+    signed: bool = token[0] == "-"
+    digits: str = token[1:] if signed else token
+    limit: str = "9223372036854775808" if signed else "9223372036854775807"
+    if len(digits) == 0 or len(digits) > 19 or (len(digits) == 19 and digits > limit):
+        raise ValueError("expected a signed 64-bit integer")
+    for digit in digits:
+        if digit < "0" or digit > "9":
+            raise ValueError("expected a signed 64-bit integer")
+    if token == "-9223372036854775808":
+        return -9223372036854775807 - 1
+    return int(token)
+
+
+def _array(source: str) -> JsonArray:
+    array: JsonArray = parse_array(source)
+    if array.error_code != 0:
+        raise ValueError("expected a JSON array")
+    return array
+
+
+def read_library_manifest(path: str) -> list[UnitInvocation]:
+    """Validate a nonempty manifest before starting any harness."""
+    if not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("library manifest file does not exist: " + path)
+    object: JsonObject = framed_object(fs.read_text(path))
+    if len(object.values) != 1 or not object.has("cases"):
+        raise ValueError("library manifest must contain cases")
+    cases: list[UnitInvocation] = []
+    seen: set[str] = set()
+    entries: JsonArray = _array(object.raw("cases", ""))
+    for source in entries.values:
+        case: JsonObject = framed_object(source)
+        if len(case.values) != 2 or not case.has("id") or not case.has("arguments"):
+            raise ValueError("each library case needs id and arguments")
+        name: str = json_text(case.raw("id", ""))
+        _suite_name(name)
+        if name in seen:
+            raise ValueError("duplicate library case ID: " + name)
+        seen.add(name)
+        data: JsonArray = _array(case.raw("arguments", ""))
+        arguments: list[int] = []
+        for token in data.values:
+            arguments.append(_integer(token))
+        cases.append(UnitInvocation(name, arguments))
+    if len(cases) == 0:
+        raise ValueError("library suite has no cases")
+    return cases

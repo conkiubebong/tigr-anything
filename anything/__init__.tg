@@ -14,5 +14,6 @@ from .python_bridge import PythonI64Function, PythonI64BridgeSources, generate_p
 from .recording import read_recording, write_recording
 from .replay import CaseMismatch, compare_suite
 from .library_call import encode_i64_call_footer, observe_i64_process
+from .library_recording import encode_i64_recording, read_i64_recording
 from .library_verify import I64UnitCase, I64UnitOutcome, verify_i64_unit
 from .rust_project import RustUnit, RustPortPlan, analyze_rust_project

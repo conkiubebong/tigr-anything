@@ -1,6 +1,8 @@
 """Shared actions for the command-line and MCP front ends."""
 
 import fs
+from .library_recording import read_i64_recording
+from .library_verify import verify_i64_unit
 from .port_plan import PythonPortPlan
 from .python_project import analyze_python_project
 from .recording import read_recording
@@ -89,6 +91,18 @@ def diff_recordings(reference: str, candidate: str) -> list[CaseMismatch]:
         if not fs.exists(path) or fs.exists(path + "/"):
             raise ValueError("recording file does not exist: " + path)
     return compare_suite(read_recording(reference), read_recording(candidate))
+
+
+def diff_library_recordings(reference: str, candidate: str) -> list[CaseMismatch]:
+    """Compare saved library suites without executing either harness."""
+    return verify_i64_unit(read_i64_recording(reference), read_i64_recording(candidate))
+
+
+def library_diff_report(failures: list[CaseMismatch]) -> str:
+    """Render portable library diagnostics shared by CLI and MCP."""
+    if len(failures) == 0:
+        return "All recorded library cases matched"
+    return diff_report(failures)
 
 
 def diff_report(failures: list[CaseMismatch]) -> str:

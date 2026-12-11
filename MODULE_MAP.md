@@ -11,7 +11,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | --- | --- | --- |
 | Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
 | Build a standalone native toolkit bundle with CLI, MCP, plugin and Skill | `packaging/build_portable.py` on Windows x64 or glibc Linux x64 | `packaging/`, `cli/native.tg`, `mcp/main.tg` |
-| Agent tool discovery, Rust and Python source analysis and saved-recording comparison over MCP stdio | `analyze_rust`, `analyze_python`, `diff_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
+| Agent tool discovery, Rust and Python source analysis and saved CLI or library recording comparison over MCP stdio | `analyze_rust`, `analyze_python`, `diff_recordings`, `diff_library_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
 | Record a JSON CLI suite, replay both executables against one snapshot, and gate elapsed time, CPU time, or peak RSS | Native `tigr-anything record`, `replay`, and `gate` | `cli/native.tg`, `cli/case_manifest.tg`, platform workflow and benchmark modules |
 | CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | CLI `analyze-python`, MCP `analyze_python`, or `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
@@ -22,6 +22,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Run native executables and terminate descendant processes on timeout | `anything.process_windows.run_process` or `anything.process_linux.run_process` | Platform process and tree modules below |
 | Record original cases twice, publish stable captures, and replay every candidate case | `record_cli` and `replay_cli` in `anything.cli_windows` or `anything.cli_linux` | Platform CLI adapters and `cli_workflow.tg` |
 | Verify a directly imported port against library call observations, including results, errors, argument mutations, stdout and stderr | Source preview. `anything.I64UnitCase`, `anything.I64UnitOutcome`, `anything.verify_i64_unit`. | `library_verify.tg` |
+| Record a stable library suite, replay its saved inputs, or diff two suites | CLI `record-library`, `verify-library`, `diff-library`; MCP `diff_library_recordings` | `cli/library_commands.tg`, `cli/library_manifest.tg`, `library_recording.tg` |
 | Automatically capture exact output, mutation vector and outcome from a native library harness | `capture_i64_unit` in `anything.library_windows` or `anything.library_linux`, `anything.encode_i64_call_footer` | `library_call.tg`, `library_windows.tg`, `library_linux.tg` |
 | Compare elapsed time, CPU time and peak resident memory for a Rust or other CLI baseline and a Tigr candidate after validating every run | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`. Use `anything.gate_cli_benchmark` for elapsed time and `anything.gate_cli_resource` for CPU or RSS. | `benchmark.tg`, `benchmark_windows.tg`, `benchmark_linux.tg` |
 
@@ -29,13 +30,15 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 
 | Owner | Public API | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
+| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
 | `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
 | `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
-| `cli/native.tg` | Native CLI including saved-reference gates | Built-in `fs`, `sys`, `anything`, `case_manifest`, `portable_commands`, platform `workflow_host`, `toolkit_version` |
+| `cli/native.tg` | Native CLI including saved-reference gates | Built-in `fs`, `sys`, `anything`, `case_manifest`, `library_commands`, `portable_commands`, platform `workflow_host`, `toolkit_version` |
+| `cli/library_commands.tg` | Record stable or verify saved library suites | `anything`, `anything.tool_reports`, `library_manifest`, platform `workflow_host` |
+| `cli/library_manifest.tg` | Signed integer argument inventories | Built-in `fs`, `tigr_json`, `json_wire`, `anything.library_recording` |
 | `cli/case_manifest.tg` | Exact argv and stdin manifest parser | Built-in `fs`, `anything.cli_workflow`, `json_wire`, `tigr_json` |
 | `cli/{windows,linux}/workflow_host.tg` | Platform selection for recording, replay, and benchmarking | Platform `anything.cli_*` and `anything.benchmark_*` |
-| `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.port_plan`, `.python_project`, `.recording`, `.replay`, `.rust_project` |
+| `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.recording`, `.replay`, `.rust_project` |
 | `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `json_wire` |
 | `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `json_wire`, `python_tool`, `toolkit_version` |
 | `mcp/python_tool.tg` | Python inventory input and structured graph JSON | `tigr_json`, `anything`, `json_wire` |
@@ -71,7 +74,8 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/cli_windows.tg` | Windows `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
 | `anything/cli_linux.tg` | Linux `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
 | `anything/library_call.tg` | TAU1 footer encoding and process observation | `.library_verify`, `.process_result`, `.recording` |
-| `anything/library_linux.tg`, `anything/library_windows.tg` | Native harness capture | `.library_call`, `.library_verify`, `.process_result`, platform process adapter |
+| `anything/library_linux.tg`, `anything/library_windows.tg` | Native harness capture | `.library_call`, `.library_recording`, `.library_verify`, `.process_result`, platform process adapter |
+| `anything/library_recording.tg` | TAL1 reference serialization and validated reads | Built-in `fs`, `.library_call`, `.library_verify`, `.process_result`, `.recording` |
 | `anything/library_verify.tg` | Signed-integer library cases, result, coverage, mutation and output checks | `.comparison`, `.replay` |
 | `anything/benchmark.tg` | CLI command, report, paired elapsed/resource samples, and portable median gates | `.cases`, `.comparison`, `.process_result` |
 | `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` and `benchmark_recorded_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |

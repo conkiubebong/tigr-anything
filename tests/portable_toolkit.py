@@ -9,6 +9,7 @@ import sys
 import zipfile
 
 from mcp_stdio import exercise
+from native_library_cli import verify_library_commands
 
 
 def unpack(archive_path, bundle):
@@ -39,7 +40,7 @@ def unpack(archive_path, bundle):
         return manifest
 
 
-def main(archive_path, fixture, capture, scratch):
+def main(archive_path, fixture, capture, scratch, original_library=None, candidate_library=None):
     bundle = scratch / "bundle"
     project = scratch / "consumer"
     project.mkdir()
@@ -71,7 +72,9 @@ def main(archive_path, fixture, capture, scratch):
     assert "passed 1 cases" in command(cli, 0, "replay", capture, "reference.tac", "5000")
     assert "argv" in command(cli, 1, "diff", "reference.tac", "regressed.tac")
 
-    exercise(relocated, cli, fixture, project, env=env)
+    if original_library is not None:
+        verify_library_commands(cli, original_library, candidate_library, project, env)
+    exercise(relocated, cli, fixture, project, env=env, library_records=original_library is not None)
     print("PASS exact ZIP payload, relocated CLI and plugin with empty runtime PATH")
 
 

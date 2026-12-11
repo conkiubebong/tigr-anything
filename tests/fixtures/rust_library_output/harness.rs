@@ -42,6 +42,15 @@ fn main() -> io::Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(3));
             return Ok(());
         }
+        Some("unstable") => {
+            let marker = args.next().expect("marker path");
+            if std::path::Path::new(&marker).exists() {
+                io::stdout().write_all(b"second")?;
+            } else {
+                std::fs::write(&marker, b"first")?;
+                io::stdout().write_all(b"first")?;
+            }
+        }
         Some("observe") => {}
         _ => std::process::exit(2),
     }

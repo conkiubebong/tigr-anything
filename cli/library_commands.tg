@@ -1,0 +1,47 @@
+"""Native recording and verification for signed-integer harness suites."""
+
+from anything import CaseMismatch, I64UnitCase, encode_i64_recording, read_i64_recording, verify_i64_unit
+from anything.tool_reports import library_diff_report
+from library_manifest import UnitInvocation, read_library_manifest
+from workflow_host import capture_i64_unit, publish_recording_bytes
+
+
+def _observe(executable: str, prefix: list[str], cases: list[UnitInvocation], timeout_ms: int) -> list[I64UnitCase]:
+    result: list[I64UnitCase] = []
+    for case in cases:
+        observation: I64UnitCase = capture_i64_unit(executable, prefix, case.name, case.arguments, timeout_ms)
+        result.append(observation)
+    return result
+
+
+def record_library(executable: str, manifest: str, path: str, timeout_ms: int, prefix: list[str]) -> int:
+    """Record two matching suites before atomically publishing the first one."""
+    cases: list[UnitInvocation] = read_library_manifest(manifest)
+    reference: list[I64UnitCase] = _observe(executable, prefix, cases, timeout_ms)
+    repeat: list[I64UnitCase] = _observe(executable, prefix, cases, timeout_ms)
+    failures: list[CaseMismatch] = verify_i64_unit(reference, repeat)
+    if len(failures) > 0:
+        print("library reference changed between runs")
+        print(library_diff_report(failures))
+        return 1
+    error: int = publish_recording_bytes(path, encode_i64_recording(reference))
+    if error != 0:
+        print("library reference publication failed", error)
+        return 2
+    print("record-library passed", len(reference), "cases")
+    return 0
+
+
+def verify_library(executable: str, path: str, timeout_ms: int, prefix: list[str]) -> int:
+    """Verify a candidate harness against all the inputs in a saved suite."""
+    reference: list[I64UnitCase] = read_i64_recording(path)
+    cases: list[UnitInvocation] = []
+    for case in reference:
+        cases.append(UnitInvocation(case.name, case.arguments))
+    candidate: list[I64UnitCase] = _observe(executable, prefix, cases, timeout_ms)
+    failures: list[CaseMismatch] = verify_i64_unit(reference, candidate)
+    if len(failures) > 0:
+        print(library_diff_report(failures))
+        return 1
+    print("verify-library passed", len(reference), "cases")
+    return 0

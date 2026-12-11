@@ -1,7 +1,7 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
 from anything import CaseMismatch
-from anything.tool_reports import diff_recordings, diff_report, python_report, python_tool_plan, rust_report
+from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, library_diff_report, python_report, python_tool_plan, rust_report
 
 
 def portable_usage() -> int:
@@ -9,6 +9,7 @@ def portable_usage() -> int:
     print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
     print("       tigr-anything analyze-python <project-root> [--source-root DIR] [--entry FILE]... <files...>")
     print("       tigr-anything diff <reference.tac> <candidate.tac>")
+    print("       tigr-anything diff-library <reference.tal> <candidate.tal>")
     return 2
 
 
@@ -64,6 +65,10 @@ def portable_main(args: list[str]) -> int:
             entry: str = args[2] if count == 3 else ""
             print(rust_report(args[1], entry))
             return 0
+        if command == "diff-library" and count == 3:
+            library_failures: list[CaseMismatch] = diff_library_recordings(args[1], args[2])
+            print(library_diff_report(library_failures))
+            return 1 if len(library_failures) > 0 else 0
         if command == "diff" and count == 3:
             failures: list[CaseMismatch] = diff_recordings(args[1], args[2])
             print(diff_report(failures))

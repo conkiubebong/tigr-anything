@@ -5,6 +5,7 @@ import sys
 from anything import CliBenchmarkReport, CliCase, CliCommand, CliRunFailure, CliWorkflowResult
 from anything import gate_cli_benchmark, gate_cli_resource, read_recording
 from case_manifest import read_case_manifest
+from library_commands import record_library, verify_library
 from portable_commands import cli_arguments, portable_main, portable_usage
 from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
 from toolkit_version import TOOLKIT_VERSION
@@ -14,6 +15,8 @@ def _usage() -> None:
     portable_usage()
     print("       tigr-anything record <original-exe> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay <candidate-exe> <reference.tac> <timeout-ms>")
+    print("       tigr-anything record-library <harness> <cases.json> <reference.tal> <timeout-ms> [prefix...]")
+    print("       tigr-anything verify-library <harness> <reference.tal> <timeout-ms> [prefix...]")
     print("       tigr-anything gate <reference.tac> <case-id> <original-exe> <candidate-exe> <trials> <timeout-ms> <elapsed-permille> [cpu-permille] [rss-permille]")
     print("       tigr-anything --help | --version")
 
@@ -128,7 +131,7 @@ def main(args: list[str]) -> int:
         print("tigr-anything " + TOOLKIT_VERSION)
         return 0
     try:
-        if command in ["analyze-rust", "analyze-python", "diff"]:
+        if command in ["analyze-rust", "analyze-python", "diff", "diff-library"]:
             return portable_main(args)
         if command == "record" and len(args) == 5:
             timeout: int = _number(args[4], 1, 2147483647, "timeout")
@@ -136,6 +139,10 @@ def main(args: list[str]) -> int:
         if command == "replay" and len(args) == 4:
             timeout: int = _number(args[3], 1, 2147483647, "timeout")
             return _workflow_status("replay", replay_cli_cases(args[1], [], _snapshot(args[2]), timeout))
+        if command == "record-library" and len(args) >= 5:
+            return record_library(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"), args[5:])
+        if command == "verify-library" and len(args) >= 4:
+            return verify_library(args[1], args[2], _number(args[3], 1, 2147483647, "timeout"), args[4:])
         if command == "gate" and 8 <= len(args) <= 10:
             return _gate(args)
     except ValueError as error:
@@ -148,4 +155,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "diff", "record", "replay", "gate", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "diff", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "--help", "--version"])))

@@ -1,0 +1,72 @@
+"""Versioned reference suites for signed-integer library calls."""
+
+import fs
+from .library_call import _i64, _put_i64, _read_observation, _unit_payload
+from .library_verify import I64UnitCase, _index
+from .process_result import MAX_STREAM_BYTES
+from .recording import _Reader, _put_bytes, _put_int, _put_text
+
+_MAGIC: int = 0x314C4154
+
+
+def _suite_name(name: str) -> None:
+    if name == "" or "\r" in name or "\n" in name or "\0" in name:
+        raise ValueError("library case ID must be a nonempty single line")
+
+
+def encode_i64_recording(cases: list[I64UnitCase]) -> list[int]:
+    """Serialize a nonempty library reference, retaining its order and byte streams."""
+    if len(cases) == 0:
+        raise ValueError("library recording has no cases")
+    _index(cases)
+    output: list[int] = []
+    _put_int(output, _MAGIC)
+    _put_int(output, len(cases))
+    for case in cases:
+        _suite_name(case.name)
+        _put_text(output, case.name)
+        _put_int(output, len(case.arguments))
+        for value in case.arguments:
+            _put_i64(output, value)
+        payload: list[int] = _unit_payload(case.after, case.outcome)
+        if len(case.stdout) + len(payload) + 8 > MAX_STREAM_BYTES or len(case.stderr) > MAX_STREAM_BYTES:
+            raise ValueError("library recording streams exceed capture limit: " + case.name)
+        _put_bytes(output, payload)
+        _put_bytes(output, case.stdout)
+        _put_bytes(output, case.stderr)
+    return output
+
+
+def _read_case(reader: _Reader, seen: set[str]) -> I64UnitCase:
+    name: str = reader.text()
+    _suite_name(name)
+    if name in seen:
+        raise ValueError("duplicate library case ID: " + name)
+    seen.add(name)
+    count: int = reader.count(8)
+    arguments: list[int] = []
+    for index in range(count):
+        arguments.append(_i64(reader))
+    payload: list[int] = reader.stream()
+    stdout: list[int] = reader.stream()
+    stderr: list[int] = reader.stream()
+    return _read_observation(name, arguments, stdout, stderr, payload)
+
+
+def read_i64_recording(path: str) -> list[I64UnitCase]:
+    """Read and validate one complete TAL1 reference. Malformed data raises ValueError."""
+    if not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("library recording file does not exist: " + path)
+    reader: _Reader = _Reader(fs.read_bytes(path))
+    if reader.integer() != _MAGIC:
+        raise ValueError("unknown library recording format")
+    count: int = reader.count(44)
+    if count == 0:
+        raise ValueError("library recording has no cases")
+    cases: list[I64UnitCase] = []
+    seen: set[str] = set()
+    for index in range(count):
+        cases.append(_read_case(reader, seen))
+    if reader.cursor != len(reader.data):
+        raise ValueError("trailing data in library recording")
+    return cases

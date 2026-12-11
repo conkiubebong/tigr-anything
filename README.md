@@ -9,9 +9,9 @@
 | Component | Status |
 | --- | --- |
 | Tigr core | The installable distribution exposes `import anything`. |
-| CLI | Build from this checkout. `analyze-rust`, `analyze-python`, and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, and `gate`. |
+| CLI | Build from this checkout. `analyze-rust`, `analyze-python`, and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, `gate`, `record-library` and `verify-library`. |
 | Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
-| MCP server | Native stdio server with `analyze_rust`, `analyze_python`, and `diff_recordings`. |
+| MCP server | Native stdio server with `analyze_rust`, `analyze_python`, `diff_recordings` and `diff_library_recordings`. |
 | Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. Portable toolkit ZIPs include both executables. |
 
 ### Portable toolkit ZIP
@@ -93,6 +93,7 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | `analyze_rust` | `root`, optional `entry` | The same dependency-first report as CLI `analyze-rust`. |
 | `analyze_python` | `root`, `files`, optional `sourceRoot` and `entries` | CLI-equivalent report plus structured `entryPaths`, `startHere`, `groups` and `units`, including import, risk and wave data. |
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
+| `diff_library_recordings` | `reference`, `candidate` | Match boolean and the same library-call mismatch report as CLI `diff-library`. |
 
 The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
 
@@ -112,6 +113,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
+| Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
 | Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, post-call argument vectors, and exact stdout and stderr. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
@@ -288,6 +290,23 @@ Use stable case IDs and start each call with a fresh argument vector. Capture su
 Import `capture_i64_unit(executable, prefix, name, arguments, timeout_ms)` from `anything.library_windows` or `anything.library_linux`. The runner launches the executable with the prefix followed by decimal signed integer arguments. It captures the library's actual stdout and stderr, including NUL bytes. The harness calls the library directly, reports the mapped outcome and post-call arguments, and exits zero. A launch failure, timeout, unexpected exit or malformed result raises `ValueError`.
 
 A Tigr harness uses `encode_i64_call_footer(after, outcome)` and writes the returned bytes to stdout after flushing the library output. The footer has a signed little-endian 64-bit return, the error name and message, a little-endian 32-bit count and the signed 64-bit post-call arguments. Each text field is a little-endian 32-bit count followed by that many 32-bit Unicode scalar values. End with the little-endian 32-bit payload length and the four bytes `TAU1`. A harness for another source language can emit that same footer. The collector removes it before comparing stdout. See the [Rust and standalone Tigr fixture](tests/fixtures/rust_library_output).
+
+### Save and replay a library suite
+
+Give each case a unique ID and an array of signed 64-bit integer arguments.
+
+```json
+{"cases":[{"id":"credit","arguments":[5,1,10]},{"id":"arity","arguments":[]}]}
+```
+
+```sh
+./tigr-anything record-library ./rust-harness ledger.json reference.tal 4000 observe
+./tigr-anything verify-library ./tigr-harness reference.tal 4000 observe
+./tigr-anything record-library ./tigr-harness ledger.json candidate.tal 4000 observe
+./tigr-anything diff-library reference.tal candidate.tal
+```
+
+Use locally built harnesses that emit TAU1. The optional arguments after the timeout are passed verbatim before each case's decimal operands. In this example `observe` selects the fixture's normal mode. Recording publishes a TAL1 suite atomically after two matching runs. Verification reuses the saved inputs, and the diff command reads only the saved suites. Diagnostics distinguish returns, errors, argument mutations, stdout and stderr. Exit status 0 means success, 1 means a mismatch and 2 means a malformed input, incomplete harness run or publication failure.
 
 ## Verify and benchmark a Rust-to-Tigr port
 
