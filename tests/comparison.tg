@@ -1,0 +1,31 @@
+import sys
+from anything import Difference, compare_result, first_difference
+
+
+def main() -> int:
+    binary: list[int] = [10, 0, 255]
+    same: list[int] = [10, 0, 255]
+    changed: list[int] = [10, 1, 255]
+    short: list[int] = [10, 0]
+    empty: list[int] = []
+    if first_difference(binary, same) != -1 or first_difference(empty, empty) != -1:
+        return 1
+    if first_difference(binary, changed) != 1 or first_difference(binary, short) != 2:
+        return 2
+    result: Difference = compare_result(0, 1, binary, changed, empty, empty)
+    if result.channel != "exit" or result.offset != -1:
+        return 3
+    result = compare_result(0, 0, binary, changed, empty, empty)
+    if result.channel != "stdout" or result.offset != 1:
+        return 4
+    result = compare_result(0, 0, binary, same, short, binary)
+    if result.channel != "stderr" or result.offset != 2:
+        return 5
+    result = compare_result(0, 0, binary, same, empty, empty)
+    if result.channel != "" or result.offset != -1:
+        return 6
+    print("Port comparison passed")
+    return 0
+
+
+sys.exit(main())

@@ -1,0 +1,41 @@
+"""Compare recorded program behavior at a porting boundary."""
+
+class Difference:
+    """First mismatching channel and byte offset, with -1 for no offset."""
+
+    channel: str
+    offset: int
+
+    def __init__(self, channel: str, offset: int) -> None:
+        self.channel = channel
+        self.offset = offset
+
+
+def first_difference(expected: list[int], actual: list[int]) -> int:
+    """Return the first differing byte offset or -1 when both streams match."""
+    shared: int = len(expected)
+    if len(actual) < shared:
+        shared = len(actual)
+    for index in range(shared):
+        if expected[index] != actual[index]:
+            return index
+    if len(expected) != len(actual):
+        return shared
+    return -1
+
+
+def compare_result(
+    expected_exit: int, actual_exit: int,
+    expected_stdout: list[int], actual_stdout: list[int],
+    expected_stderr: list[int], actual_stderr: list[int]
+) -> Difference:
+    """Check exit status, stdout, then stderr against a captured result."""
+    if expected_exit != actual_exit:
+        return Difference("exit", -1)
+    offset: int = first_difference(expected_stdout, actual_stdout)
+    if offset >= 0:
+        return Difference("stdout", offset)
+    offset = first_difference(expected_stderr, actual_stderr)
+    if offset >= 0:
+        return Difference("stderr", offset)
+    return Difference("", -1)
