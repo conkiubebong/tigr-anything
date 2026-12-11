@@ -1,0 +1,36 @@
+"""Machine-readable package, target and migration group reports."""
+
+from cargo_workspace import CargoDependency, CargoMember, CargoTarget, CargoWorkspace
+from json_wire import json_string
+from port_plan_json import group_json, json_flag, json_strings
+
+
+def _target(target: CargoTarget) -> str:
+    return ('{"name":' + json_string(target.name) + ',"kind":' + json_strings(target.kind) +
+            ',"source":' + json_string(target.source) + ',"files":' + json_strings(target.files) +
+            ',"requiredFeatures":' + json_strings(target.features) + '}')
+
+
+def _dependency(dep: CargoDependency) -> str:
+    return ('{"name":' + json_string(dep.name) + ',"alias":' + json_string(dep.alias) +
+            ',"member":' + json_string(dep.member) + ',"path":' + json_string(dep.path) +
+            ',"kind":' + json_string(dep.kind) + ',"target":' + json_string(dep.target) +
+            ',"optional":' + json_flag(dep.optional) + ',"requiredRuntime":' + json_flag(dep.required_runtime()) + '}')
+
+
+def _member(member: CargoMember) -> str:
+    return ('{"name":' + json_string(member.name) + ',"manifest":' + json_string(member.manifest) +
+            ',"group":' + json_string(member.group) + ',"defaultMember":' + json_flag(member.default_member) +
+            ',"reachable":' + json_flag(member.reachable) + ',"nativeLinks":' + json_string(member.native_links) +
+            ',"risks":' + json_strings(member.risks) +
+            ',"exports":' + json_strings(member.exports) +
+            ',"targets":[' + ",".join([_target(target) for target in member.targets]) +
+            '],"dependencies":[' + ",".join([_dependency(dep) for dep in member.dependencies]) + ']}')
+
+
+def workspace_json(workspace: CargoWorkspace) -> str:
+    """Render a Cargo workspace report independently of Cargo display output."""
+    return ('{"schema":"tigr-anything/cargo-workspace@1","workspaceRoot":' + json_string(workspace.root) +
+            ',"packages":[' + ",".join([_member(member) for member in workspace.members]) +
+            '],"groups":[' + ",".join([group_json(group) for group in workspace.groups]) +
+            '],"startHere":' + json_strings(workspace.start_here) + '}')

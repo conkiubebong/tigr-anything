@@ -11,13 +11,26 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
+| Inventory a Cargo workspace, group mandatory local dependency edges, and rank ready packages | Native CLI `analyze-rust-workspace` using offline Cargo metadata | `cli/cargo_analysis.tg`, `tooling/cargo_workspace.tg`, `tooling/cargo_workspace_json.tg` |
 | Build a standalone native toolkit bundle with CLI, MCP, plugin and Skill | `packaging/build_portable.py` on Windows x64 or glibc Linux x64 | `packaging/`, `cli/native.tg`, `mcp/main.tg` |
 | Agent tool discovery, Rust, Go and Python source analysis, saved Python profile ranking and saved recording comparison over MCP stdio | `analyze_rust`, `analyze_go`, `analyze_python`, `rank_python_profile`, `diff_recordings`, `diff_library_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
 | Record a JSON CLI suite, replay both executables against one snapshot, and gate elapsed time, CPU time, or peak RSS | Native `tigr-anything record`, `replay`, and `gate` | `cli/native.tg`, `cli/case_manifest.tg`, platform workflow and benchmark modules |
-| Record and replay repeatable HTTP cases with exact method, path, headers and body | Native CLI `record-http`, `replay-http` | `cli/http_case_manifest.tg`, `cli/http_commands.tg`, `cli/http_worker.tg`, platform `http_io.tg` |
-| Compare dynamic response UUIDs while preserving the saved wire bytes | HTTP case manifest `"normalize": "uuids"` for `record-http` and `replay-http`, including their managed variants | `cli/http_case_manifest.tg`, `cli/http_normalization.tg` |
-| Compare JSON bodies by structure, including newline-delimited objects and arrays | HTTP case manifest `"normalize": "key-order"` or `"normalize": "json"` | `cli/http_case_manifest.tg`, `cli/http_normalization.tg`, `cli/http_json.tg` |
-| Run ordered HTTP flows using JSON response values as later path segments and assert same-run references | HTTP case manifest `flow.expect_status`, `flow.capture`, and `flow.response_refs` | `cli/http_case_manifest.tg`, `cli/http_flow.tg`, `cli/http_flow_json.tg` |
+| Record and replay repeatable HTTP cases with exact method, path, headers and body | Native CLI `record-http`, `replay-http` | `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
+| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `json_wire`, `tigr_json` |
+| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo worksheet | `cargo_workspace`, `json_wire`, `port_plan_json` |
+| `cli/http_case_manifest.tg`, `cli/http_commands.tg`, `cli/http_worker.tg`, platform `http_io.tg` |
+| Compare dynamic response UUIDs while preserving the saved wire bytes | HTTP case manifest `"normalize": "uuids"` for `record-http` and `replay-http`, including their managed variants | `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
+| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `json_wire`, `tigr_json` |
+| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo worksheet | `cargo_workspace`, `json_wire`, `port_plan_json` |
+| `cli/http_case_manifest.tg`, `cli/http_normalization.tg` |
+| Compare JSON bodies by structure, including newline-delimited objects and arrays | HTTP case manifest `"normalize": "key-order"` or `"normalize": "json"` | `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
+| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `json_wire`, `tigr_json` |
+| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo worksheet | `cargo_workspace`, `json_wire`, `port_plan_json` |
+| `cli/http_case_manifest.tg`, `cli/http_normalization.tg`, `cli/http_json.tg` |
+| Run ordered HTTP flows using JSON response values as later path segments and assert same-run references | HTTP case manifest `flow.expect_status`, `flow.capture`, and `flow.response_refs` | `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
+| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `json_wire`, `tigr_json` |
+| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo worksheet | `cargo_workspace`, `json_wire`, `port_plan_json` |
+| `cli/http_case_manifest.tg`, `cli/http_flow.tg`, `cli/http_flow_json.tg` |
 | Launch and reap an HTTP service per sweep, seed named files, and wait for application readiness | Native CLI `record-http-app`, `replay-http-app`, `--seed FILE`, `--ready-path PATH` | `cli/http_commands.tg`, `cli/http_seed.tg`, platform `http_service.tg` and `http_workspace_io.tg` |
 | Compare saved HTTP responses by status, relevant headers and decoded body bytes | CLI `diff-http`, `anything.decode_http_response`, `anything.compare_http_response` | `anything/http_response.tg`, `anything/tool_reports.tg`, `cli/portable_commands.tg` |
 | CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
@@ -43,7 +56,10 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 | `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.go_build`, `.go_project`, `.go_profile`, `.rust_project`, `.http_response` |
 | `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
 | `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
-| `cli/native.tg` | Native CLI including saved-reference gates, profiling and HTTP workflows | Built-in `fs`, `sys`, `anything`, `case_manifest`, `library_commands`, `portable_commands`, `profile_commands`, `go_profile_command`, `go_profile_capture`, `http_case_manifest`, `http_commands`, `http_seed`, `http_worker`, platform `workflow_host`, `toolkit_version` |
+| `cli/native.tg` | Native CLI including Cargo workspace analysis, saved-reference gates, profiling and HTTP workflows | Built-in `fs`, `sys`, `anything`, `case_manifest`, `cargo_analysis`, `library_commands`, `portable_commands`, `profile_commands`, `go_profile_command`, `go_profile_capture`, `http_case_manifest`, `http_commands`, `http_seed`, `http_worker`, platform `workflow_host`, `toolkit_version` |
+| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
+| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `json_wire`, `tigr_json` |
+| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo worksheet | `cargo_workspace`, `json_wire`, `port_plan_json` |
 | `cli/http_case_manifest.tg` | Validate HTTP case JSON and serialize exact requests | Built-in `fs`, `anything.cli_workflow`, `case_manifest`, `json_wire`, `tigr_json` |
 | `cli/http_commands.tg` | Repeated capture, semantic comparison and publication of HTTP suites | Built-in `fs`, `anything`, `anything.cli_workflow`, `anything.process_result`, `anything.recording`, `http_case_manifest`, `http_flow`, `http_normalization`, `http_seed`, platform `http_io`, `http_service` and `workflow_host` |
 | `cli/http_flow.tg` | Validate a flow, render bound path segments and check response references | `anything`, `anything.cli_workflow`, `http_flow_json`, `json_wire`, `tigr_json` |
@@ -66,8 +82,9 @@ Install the **core API** with `daomai install tigr-anything` and `import anythin
 | `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.comparison`, `.http_response`, `.go_project`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.recording`, `.replay`, `.rust_project` |
 | `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `json_wire` |
 | `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | Built-in `fs`, `tigr_json`, `anything`, `anything.tool_reports`, `json_wire`, `go_tool`, `plan_json`, `python_tool`, `python_profile_json`, `toolkit_version` |
-| `mcp/plan_json.tg` | Shared inventory arguments and migration group JSON | `tigr_json`, `anything`, `json_wire` |
-| `mcp/go_tool.tg`, `mcp/python_tool.tg` | Structured Go and Python facts | `anything`, `json_wire`, `plan_json` |
+| `mcp/plan_json.tg` | Shared MCP inventory argument parsing | `tigr_json`, `json_wire` |
+| `tooling/port_plan_json.tg` | Shared CLI and MCP migration group JSON | `anything`, `json_wire` |
+| `mcp/go_tool.tg`, `mcp/python_tool.tg` | Structured Go and Python facts | `anything`, `json_wire`, `port_plan_json` |
 | `tooling/toolkit_version.tg` | Shared native CLI and MCP version | None |
 | `packaging/build_portable.py` | Portable toolkit archive and checksum manifest | Python standard library, DaoMai, `tigr_json` source and license |
 | `tooling/json_wire.tg` | UTF-8 and JSON message framing | `tigr_json` |

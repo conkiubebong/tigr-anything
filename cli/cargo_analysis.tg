@@ -1,0 +1,36 @@
+"""Run offline Cargo metadata under the native process deadline."""
+
+import fs
+from anything.process_result import ProcessResult, check_process_input
+from cargo_workspace import analyze_cargo_metadata
+from cargo_workspace_json import workspace_json
+from json_wire import utf8_line
+from workflow_host import run_process
+
+
+def _absolute(path: str) -> bool:
+    normalized: str = path.replace("\\", "/")
+    return normalized.startswith("/") or (len(normalized) >= 3 and normalized[1:3] == ":/")
+
+
+def analyze_rust_workspace(cargo: str, manifest: str, timeout_ms: int) -> int:
+    """Report a Cargo workspace without building or resolving registry dependencies."""
+    if not _absolute(cargo) or not _absolute(manifest) or "\0" in manifest:
+        raise ValueError("analyze-rust-workspace requires absolute Cargo and manifest paths")
+    if not fs.exists(manifest) or fs.exists(manifest + "/"):
+        raise ValueError("Cargo manifest does not exist")
+    command: list[str] = ["metadata", "--offline", "--no-deps", "--format-version", "1", "--manifest-path", manifest]
+    invalid: str = check_process_input(cargo, command, [], timeout_ms)
+    if invalid != "":
+        raise ValueError("invalid Cargo metadata process: " + invalid)
+    result: ProcessResult = run_process(cargo, command, [], timeout_ms)
+    if result.kind != "exit":
+        print("cargo metadata", result.kind, result.operation, result.code)
+        return 2
+    if result.capture.status != 0:
+        print("cargo metadata exited", result.capture.status)
+        if len(result.capture.stderr) > 0:
+            print(utf8_line(result.capture.stderr))
+        return 2
+    print(workspace_json(analyze_cargo_metadata(utf8_line(result.capture.stdout))))
+    return 0

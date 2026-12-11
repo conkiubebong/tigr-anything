@@ -1,0 +1,28 @@
+"""Shared JSON output for port plans."""
+
+from anything import PortGroup
+from json_wire import json_string
+
+
+def json_strings(values: list[str]) -> str:
+    """Encode a list of strings as one JSON array."""
+    tokens: list[str] = []
+    for value in values:
+        tokens.append(json_string(value))
+    return "[" + ",".join(tokens) + "]"
+
+
+def json_flag(value: bool) -> str:
+    """Encode a JSON boolean literal."""
+    return "true" if value else "false"
+
+
+def group_json(group: PortGroup) -> str:
+    """Encode shared wave, readiness and dependency metadata."""
+    return (
+        '{"id":' + json_string(group.id) + ',"files":' + json_strings(group.files) +
+        ',"dependsOn":' + json_strings(group.dependencies) + ',"risks":' + json_strings(group.risks) +
+        ',"wave":' + str(group.wave) + ',"status":' + json_string(group.status) +
+        ',"readiness":' + str(group.readiness) + ',"priority":' + str(group.priority) +
+        ',"reachable":' + json_flag(group.reachable) + ',"blockedDependency":' + json_flag(group.dependency_blocked) + '}'
+    )

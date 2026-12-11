@@ -5,6 +5,7 @@ import sys
 from anything import CliBenchmarkReport, CliCase, CliCommand, CliRunFailure, CliWorkflowResult
 from anything import gate_cli_benchmark, gate_cli_resource, read_recording
 from case_manifest import read_case_manifest
+from cargo_analysis import analyze_rust_workspace
 from library_commands import record_library, verify_library
 from portable_commands import cli_arguments, portable_main, portable_usage
 from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
@@ -20,6 +21,7 @@ from http_worker import http_ready_worker, http_worker
 
 def _usage() -> None:
     portable_usage()
+    print("       tigr-anything analyze-rust-workspace <cargo-exe> <Cargo.toml> <timeout-ms>")
     print("       tigr-anything record <original-exe> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay <candidate-exe> <reference.tac> <timeout-ms>")
     print("       tigr-anything record-library <harness> <cases.json> <reference.tal> <timeout-ms> [prefix...]")
@@ -170,6 +172,8 @@ def main(args: list[str]) -> int:
     try:
         if command in ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library"]:
             return portable_main(args)
+        if command == "analyze-rust-workspace" and len(args) == 4:
+            return analyze_rust_workspace(args[1], args[2], _number(args[3], 1, 2147483647, "timeout"))
         if command == "record" and len(args) == 5:
             timeout: int = _number(args[4], 1, 2147483647, "timeout")
             return _workflow_status("record", record_cli(args[1], [], read_case_manifest(args[2]), timeout, args[3]))
@@ -221,4 +225,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust-workspace", "analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "--help", "--version"])))

@@ -2,7 +2,7 @@
 
 from anything import GoPackage, GoPortPlan
 from json_wire import json_string
-from plan_json import group_json, json_flag, json_strings
+from port_plan_json import group_json, json_flag, json_strings
 
 
 def _package_json(package: GoPackage) -> str:

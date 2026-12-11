@@ -11,7 +11,7 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -42,6 +42,18 @@ daomai build cli/main.tg --path . --release -o tigr-anything
 The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
 
 The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+
+### Plan a Cargo workspace port
+
+Run the full native CLI with the absolute paths to Cargo and the workspace manifest. On Windows use the `.exe` binaries and Windows paths.
+
+```sh
+./tigr-anything analyze-rust-workspace /absolute/path/to/cargo /workspace/Cargo.toml 30000
+```
+
+The command uses `cargo metadata --offline --no-deps --format-version 1` under a process-tree deadline. It reports Cargo workspace members, default members, declared targets, dependency aliases, optional and target-specific edges, and native link declarations. It reads the selected library and binary source trees using the Rust crate analyzer. It does not build packages or execute build scripts.
+
+The JSON report uses schema `tigr-anything/cargo-workspace@1`. Inspect `packages` for Cargo declarations and source findings, `groups` for dependency-first waves and blockers, and `startHere` for ready groups with visible symbols reachable from the default members. Waves cover unconditional, non-optional normal dependencies between workspace members. Feature selection, conditional, build and development dependencies, registry resolution, and macro expansion require separate review. The analyzer accepts up to 256 packages and applies the crate scan limits to each target. Verified with Cargo 1.100 on Windows x64 and Cargo 1.85.1 on Debian WSL x64.
 
 ### Plan a Go port with the CLI
 
@@ -152,6 +164,7 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | Task | Public import and runtime |
 | --- | --- |
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
+| Inventory Cargo members and targets, build a package dependency graph and rank migration starters | Native CLI `analyze-rust-workspace` with a local Cargo executable. See [Plan a Cargo workspace port](#plan-a-cargo-workspace-port). |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
