@@ -1,15 +1,21 @@
 """JSON-RPC lifecycle and read-only MCP tool dispatch."""
 
 from tigr_json import JsonObject
-from anything import CaseMismatch
-from anything.tool_reports import diff_recordings, diff_report, rust_report
+from anything import CaseMismatch, PythonPortPlan
+from anything.tool_reports import diff_recordings, diff_report, python_report, python_tool_plan, rust_report
 from json_wire import framed_object, json_string, json_text
 from toolkit_version import TOOLKIT_VERSION
+from python_tool import path_array, python_plan_fields
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (
     '{"name":"analyze_rust","description":"Plan a Tigr port of a Rust crate without running its code.",' +
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"entry":{"type":"string"}},"required":["root"],"additionalProperties":false},' +
+    '"annotations":{"readOnlyHint":true}},' +
+    '{"name":"analyze_python","description":"Plan a Tigr port from an explicit Python inventory without running its code.",' +
+    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"sourceRoot":{"type":"string"},' +
+    '"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
+    '"entries":{"type":"array","items":{"type":"string"},"maxItems":256}},"required":["root","files"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
     '{"name":"diff_recordings","description":"Compare two existing CLI recordings from a port.",' +
     '"inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"candidate":{"type":"string"}},"required":["reference","candidate"],"additionalProperties":false},' +
@@ -49,6 +55,8 @@ def _tool(name: str, args: JsonObject) -> str:
             entry: str = _argument(args, "entry") if args.has("entry") else ""
             report: str = rust_report(root, entry)
             return _tool_result(report, '"report":' + json_string(report), False)
+        if name == "analyze_python":
+            return _analyze_python(args)
         if len(args.values) != 2:
             raise ValueError("expected reference and candidate")
         failures: list[CaseMismatch] = diff_recordings(_argument(args, "reference"), _argument(args, "candidate"))
@@ -59,6 +67,18 @@ def _tool(name: str, args: JsonObject) -> str:
         return _tool_result(str(error), "", True)
     except OSError as error:
         return _tool_result(str(error), "", True)
+
+
+def _analyze_python(args: JsonObject) -> str:
+    if not args.has("root") or not args.has("files") or len(args.values) != 2 + int(args.has("sourceRoot")) + int(args.has("entries")):
+        raise ValueError("expected root, files and optional sourceRoot and entries")
+    root: str = _argument(args, "root")
+    prefix: str = _argument(args, "sourceRoot") if args.has("sourceRoot") else ""
+    files: list[str] = path_array(args.raw("files", ""))
+    entries: list[str] = path_array(args.raw("entries", "[]"))
+    plan: PythonPortPlan = python_tool_plan(root, prefix, files, entries)
+    report: str = python_report(plan)
+    return _tool_result(report, '"report":' + json_string(report) + "," + python_plan_fields(plan), False)
 
 
 def _valid_id(token: str) -> bool:
@@ -115,7 +135,7 @@ class McpSession:
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "diff_recordings"]:
+                if name not in ["analyze_rust", "analyze_python", "diff_recordings"]:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

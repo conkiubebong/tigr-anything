@@ -1,12 +1,13 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
 from anything import CaseMismatch
-from anything.tool_reports import diff_recordings, diff_report, rust_report
+from anything.tool_reports import diff_recordings, diff_report, python_report, python_tool_plan, rust_report
 
 
 def portable_usage() -> int:
     """Show the portable commands."""
     print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
+    print("       tigr-anything analyze-python <project-root> [--source-root DIR] [--entry FILE]... <files...>")
     print("       tigr-anything diff <reference.tac> <candidate.tac>")
     return 2
 
@@ -21,14 +22,45 @@ def cli_arguments(args: list[str], commands: list[str]) -> list[str]:
     return args[offset:]
 
 
+def _python_command(args: list[str]) -> int:
+    files: list[str] = []
+    entries: list[str] = []
+    prefix: str = ""
+    reading_options: bool = True
+    position: int = 2
+    while position < len(args):
+        item: str = args[position]
+        position += 1
+        if reading_options and item == "--":
+            reading_options = False
+        elif reading_options and (item == "--source-root" or item == "--entry"):
+            if position == len(args) or args[position] == "" or args[position].startswith("--"):
+                raise ValueError("missing path after " + item)
+            if item == "--source-root":
+                if prefix != "":
+                    raise ValueError("duplicate --source-root")
+                prefix = args[position]
+            else:
+                entries.append(args[position])
+            position += 1
+        elif reading_options and item.startswith("--"):
+            raise ValueError("unknown option " + item)
+        else:
+            files.append(item)
+    print(python_report(python_tool_plan(args[1], prefix, files, entries)))
+    return 0
+
+
 def portable_main(args: list[str]) -> int:
     """Run analysis or diff, returning 0 for success, 1 for mismatch or 2 for invalid input."""
     count: int = len(args)
-    if count < 2 or count > 3:
+    if count < 2:
         return portable_usage()
     try:
         command: str = args[0]
-        if command == "analyze-rust":
+        if command == "analyze-python":
+            return _python_command(args)
+        if command == "analyze-rust" and count <= 3:
             entry: str = args[2] if count == 3 else ""
             print(rust_report(args[1], entry))
             return 0
@@ -37,6 +69,9 @@ def portable_main(args: list[str]) -> int:
             print(diff_report(failures))
             return 1 if len(failures) > 0 else 0
     except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
         print(str(error))
         return 2
     return portable_usage()

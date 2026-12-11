@@ -9,9 +9,9 @@
 | Component | Status |
 | --- | --- |
 | Tigr core | The installable distribution exposes `import anything`. |
-| CLI | Build from this checkout. `analyze-rust` and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, and `gate`. |
+| CLI | Build from this checkout. `analyze-rust`, `analyze-python`, and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, and `gate`. |
 | Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
-| MCP server | Native stdio server with `analyze_rust` and `diff_recordings`. |
+| MCP server | Native stdio server with `analyze_rust`, `analyze_python`, and `diff_recordings`. |
 | Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. Portable toolkit ZIPs include both executables. |
 
 ### Portable toolkit ZIP
@@ -39,7 +39,15 @@ daomai build cli/main.tg --path . --release -o tigr-anything
 
 The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
 
-The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. Both CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+
+### Plan a Python port with the CLI
+
+```sh
+./tigr-anything analyze-python tests/fixtures/python_src_layout --source-root src --entry src/worker.py src/helper.py src/worker.py
+```
+
+Supply 1 to 256 project-relative Python files, including any tests you want referenced in the report. The optional `--source-root` is the import base. Repeat `--entry` for multiple explicit entries, or omit it to infer simple scripts, `__main__.py` and main guards. The report includes the dependency waves, grouped cycles, reachable starters, unresolved imports and blocked prerequisites. Analysis reads source without importing it. Review dynamic imports, generated sources and packaging configuration with the original build.
 
 ## Record, replay, and gate a CLI port
 
@@ -83,9 +91,10 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | MCP tool | Input | Result |
 | --- | --- | --- |
 | `analyze_rust` | `root`, optional `entry` | The same dependency-first report as CLI `analyze-rust`. |
+| `analyze_python` | `root`, `files`, optional `sourceRoot` and `entries` | CLI-equivalent report plus structured `entryPaths`, `startHere`, `groups` and `units`, including import, risk and wave data. |
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
 
-The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. Both use the same core actions as the CLI. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
+The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
 
 ## Install and use the Tigr core
 
@@ -100,7 +109,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Task | Public import and runtime |
 | --- | --- |
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
-| Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
+| Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, and post-call argument vectors. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |

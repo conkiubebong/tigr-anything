@@ -66,7 +66,9 @@ def exercise(plugin_root, cli, fixture, scratch, env=None):
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "diff_recordings"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_python", "diff_recordings"]
+        assert tools[1]["inputSchema"]["required"] == ["root", "files"]
+        assert tools[1]["annotations"]["readOnlyHint"] is True
 
         cli_analysis = subprocess.check_output([cli, "analyze-rust", str(unicode_crate)], cwd=scratch, env=env)
         analyzed = result("port-🐯", "analyze_rust", {"root": str(unicode_crate)})
@@ -75,6 +77,58 @@ def exercise(plugin_root, cli, fixture, scratch, env=None):
         assert result(5, "analyze_rust", {"root": str(unicode_crate), "entry": 123})["isError"]
         assert result(6, "analyze_rust", {"root": str(unicode_crate), "entry": "../outside.rs"})["isError"]
         assert result(7, "analyze_rust", {"root": str(unicode_crate)})["content"] == analyzed["content"]
+
+        python_root = scratch / "Python sources 🐯"
+        shutil.copytree(fixture.parent / "python_port", python_root, dirs_exist_ok=True)
+        paths = sorted(path.relative_to(python_root).as_posix() for path in python_root.rglob("*.py"))
+        python_args = {"root": str(python_root), "files": paths[::-1]}
+        response = result(20, "analyze_python", python_args)
+        assert not response.get("isError"), response
+        plan = response["structuredContent"]
+        local = subprocess.check_output([cli, "analyze-python", str(python_root), *paths], cwd=scratch, env=env)
+        assert plan["report"] == "\n".join(local.decode().splitlines()) == response["content"][0]["text"]
+        assert plan["language"] == "python" and plan["entryPaths"] == ["app.py"] and plan["startHere"] == ["core.py"]
+        groups = {group["id"]: group for group in plan["groups"]}
+        assert len(groups) == 8 and groups["core.py"]["wave"] == 0 and groups["app.py"]["wave"] == 3
+        assert groups["app.py"]["blockedDependency"] and groups["hazard.py"]["status"] == "blocked"
+        assert groups["cycle_a.py"]["files"] == ["cycle_a.py", "cycle_b.py"]
+        assert groups["cycle_a.py"]["dependsOn"] == ["core.py"]
+        units = {unit["path"]: unit for unit in plan["units"]}
+        assert len(units) == 11 and units["core.py"]["tests"] == ["tests/test_core.py"]
+        assert units["unused.py"]["externalImports"] == ["requests"] and not units["unused.py"]["reachable"]
+        assert units["app.py"]["standardImports"] == ["json"] and units["app.py"]["entry"]
+        for group in groups.values():
+            assert all(groups[dep]["wave"] < group["wave"] for dep in group["dependsOn"])
+
+        src_root = scratch / "explicit source root"
+        shutil.copytree(fixture.parent / "python_src_layout", src_root, dirs_exist_ok=True)
+        helper = src_root / "src/helper.py"
+        helper.write_text("raise RuntimeError('analysis must not execute this module')\n" + helper.read_text(encoding="utf-8"), encoding="utf-8")
+        files = ["src/worker.py", "src/helper.py"]
+        src_plan = result(21, "analyze_python", {
+            "root": str(src_root), "files": files, "sourceRoot": "src", "entries": ["src/worker.py"],
+        })["structuredContent"]
+        local = subprocess.check_output(
+            [cli, "analyze-python", str(src_root), "--source-root", "src", "--entry", "src/worker.py", *files],
+            cwd=scratch, env=env,
+        )
+        assert src_plan["report"] == "\n".join(local.decode().splitlines())
+        assert src_plan["entryPaths"] == ["src/worker.py"]
+        assert src_plan["units"][1]["dependsOn"] == ["src/helper.py"]
+
+        for index, overrides in enumerate((
+            {"files": []}, {"files": "app.py"}, {"files": [0]}, {"files": ["../app.py"]},
+            {"files": ["app.py", "app.py"]}, {"files": ["app.py\u0000"]},
+            {"files": ["\napp.py"]}, {"sourceRoot": 3}, {"entries": ["absent.py"]},
+            {"unknown": True}, {"files": ["app.py"] * 257},
+        ), 30):
+            error = result(index, "analyze_python", {**python_args, **overrides})
+            assert error["isError"] and "structuredContent" not in error, error
+        for args in ([], ["--source-root"], ["--source-root", "src", "--source-root", "src", "app.py"],
+                     ["--entry", "absent.py", "app.py"], ["--bogus"], ["../app.py"]):
+            invalid = subprocess.run([cli, "analyze-python", str(python_root), *args], cwd=scratch, env=env, capture_output=True)
+            assert invalid.returncode == 2, invalid
+        print("PASS Python CLI and MCP dependency graphs, source root, explicit entry and invalid paths")
 
         for candidate, expected in (("matching.tac", 0), ("regressed.tac", 1)):
             native = subprocess.run([cli, "diff", "reference.tac", candidate], cwd=scratch, env=env, capture_output=True)

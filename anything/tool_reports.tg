@@ -1,6 +1,8 @@
 """Shared actions for the command-line and MCP front ends."""
 
 import fs
+from .port_plan import PythonPortPlan
+from .python_project import analyze_python_project
 from .recording import read_recording
 from .replay import CaseMismatch, compare_suite
 from .rust_project import RustPortPlan, analyze_rust_project
@@ -25,6 +27,57 @@ def rust_report(root: str, entry: str) -> str:
             lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
         if len(unit.unresolved) > 0:
             lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def python_tool_plan(root: str, source_root: str, files: list[str], entries: list[str]) -> PythonPortPlan:
+    """Analyze a caller-supplied Python inventory for the CLI and MCP."""
+    if len(files) == 0 or len(files) > 256 or len(entries) > len(files):
+        raise ValueError("expected 1 to 256 Python file paths and at most that many entries")
+    _path_line(root)
+    _path_line(source_root)
+    for path in files:
+        _path_line(path)
+    for path in entries:
+        _path_line(path)
+    prefix: str = "" if source_root == "." else source_root
+    return analyze_python_project(root, prefix, files, entries)
+
+
+def _path_line(path: str) -> None:
+    if "\0" in path or "\r" in path or "\n" in path:
+        raise ValueError("project paths must be a single line without NUL")
+
+
+def python_report(plan: PythonPortPlan) -> str:
+    """Render dependency waves, migration risks, entry points and starting groups."""
+    lines: list[str] = ["Language Python"]
+    for entry in plan.entry_paths:
+        lines.append("entry " + entry)
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        lines.append("  readiness " + str(group.readiness) + " priority " + str(group.priority))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.units:
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
+        if len(unit.standard_imports) > 0:
+            lines.append("stdlib " + unit.path + " " + ", ".join(unit.standard_imports))
+        if len(unit.external_imports) > 0:
+            lines.append("external " + unit.path + " " + ", ".join(unit.external_imports))
+        if len(unit.unresolved_imports) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved_imports))
+        if len(unit.test_references) > 0:
+            lines.append("tests " + unit.path + " " + ", ".join(unit.test_references))
     for starter in plan.start_here:
         lines.append("start " + starter)
     return "\n".join(lines)
