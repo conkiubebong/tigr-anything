@@ -404,6 +404,40 @@ Supply an unused profile path in a private scratch directory. Script and `-m` mo
 
 The portable reader decodes cProfile recordings up to 8 MiB and reports calls, recursive call counts, self and cumulative nanoseconds and incoming caller edges. It was checked with CPython 3.11 on Windows x64 and 3.13 on Debian WSL x64. Use an absolute project root for absolute paths in the report. Ranking uses measured self time for files in the static plan. The candidate list filters by source scope, public callables and blocked dependencies. cProfile traces calls and adds overhead. These measurements help locate work to investigate and cannot establish a performance gain by themselves. Thread profiling, subprocess attribution, I/O-wait subtraction, batching advice and other language adapters remain outside this preview.
 
+## Port Go and Rust functions
+
+`adapters/python/tigr_unit.py` runs the same `bridge`, `record`, `diff`, `gate`, `enable`, `disable` loop for a `.go` or `.rs` file. `record` runs the original through a temporary test (a Go overlay, or a copy of the crate), so the source tree is not edited. `enable` renames the original and generates a function of the same name that loads the gated library; `disable` restores the exact bytes.
+
+| | Go | Rust |
+| --- | --- | --- |
+| Functions | Top level, not generic, not methods | Free functions at the top level of a file in a single crate |
+| Types | integers, `float32`, `float64`, `bool`, `string`, `[]T`, `map[string]T` | integers, `f32`, `f64`, `bool`, `String`, `&str`, `Vec`, slices, `HashMap` and `BTreeMap` with `String` keys |
+| Errors | `error` result | `Result<T, String>` |
+| Enabled on | windows/amd64 | 64-bit Windows |
+
+Known differences the gate cannot see: a nil slice or map returns as empty; wrapped or sentinel errors keep only their text; calls into one unit are serialized. Integer overflow that wraps in the original must be written out in the port. Check with `python tests/native_unit_loop.py DAOMAI TIGR_JSON_DIR EMPTY_SCRATCH [go] [rust]`.
+
+## Port one Python function at a time
+
+Source preview, checked on Windows x64 with CPython 3.11 and DaoMai 0.2.2. The adapter runs on the original's Python, builds with DaoMai and needs a [tigr-json](https://github.com/conkiubebong/tigr-json) source folder.
+
+```sh
+export DAOMAI=/path/to/daomai TIGR_JSON=/path/to/tigr-json
+python adapters/python/tigr_unit.py bridge app/textkit.py word_counts
+python adapters/python/tigr_unit.py record app/tigr/textkit_word_counts
+# write the Tigr code in app/tigr/textkit_word_counts/port.tg
+python adapters/python/tigr_unit.py diff app/tigr/textkit_word_counts
+python adapters/python/tigr_unit.py gate app/tigr/textkit_word_counts
+python adapters/python/tigr_unit.py enable app/tigr/textkit_word_counts
+python adapters/python/tigr_unit.py disable app/tigr/textkit_word_counts
+```
+
+The function needs type annotations using `int`, `float`, `bool`, `str`, `list[T]` or `dict[str, T]`, and may return `None`. `record` captures the return value or built-in exception, stdout, stderr and the arguments after the call. `gate` requires a current recording, a finished port, a native build, every recorded case and fresh generated inputs. `enable` appends one marked block to the original module and `disable` removes it. Arguments outside the declared types go to the Python original, as does every call when `TIGR_ANYTHING_DISABLE` is set.
+
+**Use DaoMai 0.2.4 or later.** It raises a runtime fault in a library (bad index, missing key, invalid `int()` conversion, integer overflow) as an exception, which `diff` reports as a mismatch. With an earlier compiler the fault ends the host process. Overflow of fixed-width types and exhausted memory or stack still end it. Passing `gate` covers the tested inputs only.
+
+Recording runs the original's real code. Work on a copy when it has side effects. See the [end-to-end test](tests/python_unit_loop.py).
+
 ## Bridge Python calls to native Tigr
 
 In a fresh bridge project, save this as `generate.tg` and run `daomai run --path SOURCE generate.tg`, where `SOURCE` is the tigr-anything checkout.
