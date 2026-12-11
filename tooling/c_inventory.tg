@@ -1,6 +1,7 @@
 """Explicit translation-unit inventory for a C or C++ dependency scan."""
 
 import fs
+from c_symbols import CSymbolFacts
 from json_wire import framed_object, json_text
 from tigr_json import JsonArray, JsonObject, parse_array
 
@@ -10,6 +11,8 @@ class CUnit:
     path: str
     language: str
     standard: str
+    object_path: str
+    symbols: CSymbolFacts
     headers: list[str]
     defines: list[str]
     includes: list[str]
@@ -24,6 +27,8 @@ class CUnit:
         self.path = path
         self.language = language
         self.standard = standard
+        self.object_path = ""
+        self.symbols = CSymbolFacts()
         self.headers = headers
         self.defines = defines
         self.includes = []
@@ -39,12 +44,14 @@ class CInventory:
     root: str
     include_dirs: list[str]
     units: list[CUnit]
+    symbol_analysis: bool
 
-    def __init__(self, root: str, include_dirs: list[str], units: list[CUnit]):
+    def __init__(self, root: str, include_dirs: list[str], units: list[CUnit], symbol_analysis: bool):
         """Keep path order and source ownership from the manifest."""
         self.root = root
         self.include_dirs = include_dirs
         self.units = units
+        self.symbol_analysis = symbol_analysis
 
 
 def absolute_c_path(path: str) -> bool:
@@ -148,7 +155,7 @@ def _standard(value: str) -> str:
     return value
 
 
-def read_c_inventory(root: str, path: str) -> CInventory:
+def read_c_inventory(root: str, path: str, symbol_analysis: bool) -> CInventory:
     """Validate all units, include directories and header ownership before launch."""
     if not absolute_c_path(root) or not fs.exists(root + "/"):
         raise ValueError("C analysis requires an absolute project directory")
@@ -167,10 +174,11 @@ def read_c_inventory(root: str, path: str) -> CInventory:
     units: list[CUnit] = []
     seen: set[str] = set()
     owners: set[str] = set()
+    objects: set[str] = set()
     for token in _array(document.raw("units", "")).values:
         row: JsonObject = framed_object(token)
-        if not row.has("path") or len(row.values) != 1 + int(row.has("headers")) + int(row.has("defines")) + int(row.has("standard")):
-            raise ValueError("C units require path and optional headers, defines and standard")
+        if not row.has("path") or len(row.values) != 1 + int(row.has("headers")) + int(row.has("defines")) + int(row.has("standard")) + int(row.has("object")):
+            raise ValueError("C units require path and optional headers, defines, standard and object")
         source: str = _relative(json_text(row.raw("path", "")))
         absolute: str = project_c_path(root, source)
         key: str = c_path_key(absolute)
@@ -187,7 +195,20 @@ def read_c_inventory(root: str, path: str) -> CInventory:
         defines: list[str] = _strings(row.raw("defines", "[]"))
         _check_defines(defines)
         standard: str = _standard(json_text(row.raw("standard", '""')))
-        units.append(CUnit(source, _language(source), standard, headers, defines))
+        unit: CUnit = CUnit(source, _language(source), standard, headers, defines)
+        if row.has("object") != symbol_analysis:
+            raise ValueError("C object analysis requires --nm and one object path per unit")
+        if symbol_analysis:
+            object_path: str = _relative(json_text(row.raw("object", "")))
+            object_file: str = project_c_path(root, object_path)
+            object_key: str = c_path_key(object_file)
+            if not (object_path.lower().endswith(".o") or object_path.lower().endswith(".obj")):
+                raise ValueError("C object must use a .o or .obj extension: " + object_path)
+            if object_key in objects or not _file(object_file):
+                raise ValueError("duplicate or missing C object: " + object_path)
+            objects.add(object_key)
+            unit.object_path = object_path
+        units.append(unit)
     if len(units) == 0:
         raise ValueError("C inventory requires at least one translation unit")
-    return CInventory(root, directories, units)
+    return CInventory(root, directories, units, symbol_analysis)

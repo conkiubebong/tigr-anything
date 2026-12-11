@@ -1,0 +1,110 @@
+"""GNU nm symbol inventory and conservative object-level provider matching."""
+
+class CObjectSymbol:
+    """One exact linker symbol name and its GNU nm type."""
+    name: str
+    kind: str
+
+    def __init__(self, name: str, kind: str):
+        """Keep the original mangled name and symbol kind."""
+        self.name = name
+        self.kind = kind
+
+    def strong_definition(self) -> bool:
+        """Recognize ordinary strong code or data definitions."""
+        return self.kind in ["A", "B", "D", "G", "R", "S", "T"]
+
+
+class CSymbolFacts:
+    """Definitions and references from one object file."""
+    definitions: list[CObjectSymbol]
+    references: list[CObjectSymbol]
+
+    def __init__(self):
+        """Initialize an empty object symbol inventory."""
+        self.definitions = []
+        self.references = []
+
+
+class CSymbolLink:
+    """Candidate provider units and classification for one symbol reference."""
+    name: str
+    kind: str
+    state: str
+    provider: int
+    candidates: list[int]
+
+    def __init__(self, reference: CObjectSymbol, candidates: list[int]):
+        """Start with the exact reference name and candidate definitions."""
+        self.name = reference.name
+        self.kind = reference.kind
+        self.state = ""
+        self.provider = -1
+        self.candidates = candidates
+
+
+def _hex(value: str) -> bool:
+    if value == "":
+        return False
+    for char in value:
+        if char not in "0123456789abcdefABCDEF":
+            return False
+    return True
+
+
+def read_nm_symbols(source: str) -> list[CObjectSymbol]:
+    """Parse one GNU nm POSIX listing with hexadecimal values and sizes."""
+    symbols: list[CObjectSymbol] = []
+    seen: set[str] = set()
+    for line in source.split("\n"):
+        fields: list[str] = [part for part in line.replace("\t", " ").strip().split(" ") if part != ""]
+        if len(fields) == 0:
+            continue
+        if len(fields) < 2 or len(fields) > 4 or len(fields[1]) != 1 or fields[0].endswith(":"):
+            raise ValueError("expected GNU nm symbols from one object file")
+        for value in fields[2:]:
+            if not _hex(value):
+                raise ValueError("invalid GNU nm symbol value")
+        key: str = fields[0] + "\t" + fields[1]
+        if key not in seen:
+            symbols.append(CObjectSymbol(fields[0], fields[1]))
+            seen.add(key)
+    return symbols
+
+
+def object_symbol_links(objects: list[CSymbolFacts]) -> list[list[CSymbolLink]]:
+    """Resolve required references with a unique ordinary strong definition."""
+    possible: dict[str, list[int]] = {}
+    strong: dict[str, list[int]] = {}
+    for i in range(len(objects)):
+        for symbol in objects[i].definitions:
+            if symbol.name not in possible:
+                possible[symbol.name] = []
+            if i not in possible[symbol.name]:
+                possible[symbol.name].append(i)
+            if symbol.strong_definition():
+                if symbol.name not in strong:
+                    strong[symbol.name] = []
+                if i not in strong[symbol.name]:
+                    strong[symbol.name].append(i)
+    results: list[list[CSymbolLink]] = []
+    for facts in objects:
+        links: list[CSymbolLink] = []
+        for reference in facts.references:
+            candidates: list[int] = possible[reference.name] if reference.name in possible else []
+            link: CSymbolLink = CSymbolLink(reference, candidates)
+            providers: list[int] = strong[reference.name] if reference.name in strong else []
+            if reference.kind != "U":
+                link.state = "weak-reference" if reference.kind in ["w", "v"] else "unclassified-reference"
+            elif len(providers) > 1:
+                link.state = "ambiguous"
+            elif len(providers) == 1:
+                link.state = "resolved"
+                link.provider = providers[0]
+            elif len(candidates) > 0:
+                link.state = "non-strong-provider"
+            else:
+                link.state = "external"
+            links.append(link)
+        results.append(links)
+    return results

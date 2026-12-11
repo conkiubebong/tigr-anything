@@ -1,18 +1,36 @@
-"""Collect GCC dependency rules without compiling translation units."""
+"""Collect compiler dependencies and object symbols without building the project."""
 
 from anything.process_result import ProcessResult, check_process_input
 from c_inventory import CInventory, CUnit, absolute_c_path, project_c_path, read_c_inventory
+from c_symbols import read_nm_symbols
 from c_workspace import add_c_dependencies, c_workspace_json
 from json_wire import utf8_line
 from make_dependencies import read_make_dependencies
 from workflow_host import run_process
 
 
-def analyze_c_workspace(compiler: str, root: str, manifest: str, timeout_ms: int) -> int:
-    """Run one checked GCC preprocessing command per selected translation unit."""
+def _capture(executable: str, command: list[str], timeout_ms: int, phase: str) -> str:
+    invalid: str = check_process_input(executable, command, [], timeout_ms)
+    if invalid != "":
+        raise ValueError("invalid process for " + phase + ": " + invalid)
+    result: ProcessResult = run_process(executable, command, [], timeout_ms)
+    if result.kind != "exit":
+        raise OSError(phase + " " + result.kind + " " + result.operation + " " + str(result.code))
+    if result.capture.status != 0:
+        error: str = phase + " exited " + str(result.capture.status)
+        if len(result.capture.stderr) > 0:
+            error += "\n" + utf8_line(result.capture.stderr).strip()
+        raise OSError(error)
+    return utf8_line(result.capture.stdout)
+
+
+def analyze_c_workspace(compiler: str, root: str, manifest: str, timeout_ms: int, nm: str) -> int:
+    """Collect GCC includes and, when requested, GNU nm symbols for every unit."""
     if not absolute_c_path(compiler):
         raise ValueError("C analysis requires an absolute GCC executable")
-    inventory: CInventory = read_c_inventory(root, manifest)
+    if nm != "" and not absolute_c_path(nm):
+        raise ValueError("C object analysis requires an absolute GNU nm executable")
+    inventory: CInventory = read_c_inventory(root, manifest, nm != "")
     for unit in inventory.units:
         command: list[str] = ["-MM", "-MF", "-", "-MT", "tigr-unit", "-x", unit.language]
         if unit.standard != "":
@@ -22,18 +40,14 @@ def analyze_c_workspace(compiler: str, root: str, manifest: str, timeout_ms: int
         for define in unit.defines:
             command.append("-D" + define)
         command.append(project_c_path(inventory.root, unit.path))
-        invalid: str = check_process_input(compiler, command, [], timeout_ms)
-        if invalid != "":
-            raise ValueError("invalid GCC dependency scan: " + invalid)
-        result: ProcessResult = run_process(compiler, command, [], timeout_ms)
-        if result.kind != "exit":
-            print("gcc dependencies", unit.path, result.kind, result.operation, result.code)
-            return 2
-        if result.capture.status != 0:
-            print("gcc dependencies", unit.path, "exited", result.capture.status)
-            if len(result.capture.stderr) > 0:
-                print(utf8_line(result.capture.stderr))
-            return 2
-        add_c_dependencies(inventory, unit, read_make_dependencies(utf8_line(result.capture.stdout)))
+        deps: str = _capture(compiler, command, timeout_ms, "gcc dependencies " + unit.path)
+        add_c_dependencies(inventory, unit, read_make_dependencies(deps))
+        if nm != "":
+            object_file: str = project_c_path(inventory.root, unit.object_path)
+            flags: list[str] = ["--extern-only", "--format=posix", "--no-demangle"]
+            unit.symbols.definitions = read_nm_symbols(_capture(
+                nm, flags + ["--defined-only", object_file], timeout_ms, "nm definitions " + unit.path))
+            unit.symbols.references = read_nm_symbols(_capture(
+                nm, flags + ["--undefined-only", object_file], timeout_ms, "nm references " + unit.path))
     print(c_workspace_json(inventory))
     return 0

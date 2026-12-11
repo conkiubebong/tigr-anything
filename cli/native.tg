@@ -22,7 +22,7 @@ from http_worker import http_ready_worker, http_worker
 
 def _usage() -> None:
     portable_usage()
-    print("       tigr-anything analyze-c <gcc-exe> <project-root> <inventory.json> <timeout-ms>")
+    print("       tigr-anything analyze-c <gcc-exe> <project-root> <inventory.json> <timeout-ms> [--nm <nm-exe>]")
     print("       tigr-anything analyze-rust-workspace <cargo-exe> <Cargo.toml> <timeout-ms> [--target TRIPLE] [--features LIST] [--no-default-features | --all-features]")
     print("       tigr-anything record <original-exe> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay <candidate-exe> <reference.tac> <timeout-ms>")
@@ -174,8 +174,9 @@ def main(args: list[str]) -> int:
     try:
         if command in ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library"]:
             return portable_main(args)
-        if command == "analyze-c" and len(args) == 5:
-            return analyze_c_workspace(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"))
+        if command == "analyze-c" and (len(args) == 5 or (len(args) == 7 and args[5] == "--nm" and args[6] != "")):
+            symbol_reader: str = args[6] if len(args) == 7 else ""
+            return analyze_c_workspace(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"), symbol_reader)
         if command == "analyze-rust-workspace" and len(args) >= 4:
             return analyze_rust_workspace(args[1], args[2], _number(args[3], 1, 2147483647, "timeout"), args[4:])
         if command == "record" and len(args) == 5:

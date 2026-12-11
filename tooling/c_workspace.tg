@@ -3,8 +3,9 @@
 from anything.analysis_graph import CondensedGraph, condense_dependencies
 from anything.port_plan import PortGroup, rank_groups
 from c_inventory import CInventory, CUnit, c_path_key, normalized_dependency_path, project_c_path
+from c_symbols import CObjectSymbol, CSymbolLink, object_symbol_links
 from json_wire import json_string
-from port_plan_json import group_json, json_strings
+from port_plan_json import group_json, json_flag, json_strings
 
 
 def add_c_dependencies(inventory: CInventory, unit: CUnit, paths: list[str]) -> None:
@@ -29,7 +30,7 @@ def add_c_dependencies(inventory: CInventory, unit: CUnit, paths: list[str]) -> 
     unit.external.sort()
 
 
-def _owned_edges(inventory: CInventory) -> list[list[int]]:
+def _owned_edges(inventory: CInventory, symbol_links: list[list[CSymbolLink]]) -> list[list[int]]:
     owners: dict[str, int] = {}
     for index in range(len(inventory.units)):
         for header in inventory.units[index].headers:
@@ -54,14 +55,29 @@ def _owned_edges(inventory: CInventory) -> list[list[int]]:
                 break
         if len(unit.external) > 0:
             unit.risks.append("outside-project-include")
+        for link in symbol_links[index]:
+            if link.provider >= 0 and link.provider != index and link.provider not in required:
+                required.append(link.provider)
+                unit.dependencies.append(inventory.units[link.provider].path)
+            if link.state not in ["resolved", "weak-reference"]:
+                risk: str = "symbol-" + link.state
+                if risk not in unit.risks:
+                    unit.risks.append(risk)
         unit.risks.sort()
         unit.dependencies.sort()
         edges.append(required)
     return edges
 
 
-def _groups(inventory: CInventory) -> list[PortGroup]:
-    graph: CondensedGraph = condense_dependencies(_owned_edges(inventory))
+def _groups(inventory: CInventory, symbol_links: list[list[CSymbolLink]]) -> list[PortGroup]:
+    graph: CondensedGraph = condense_dependencies(_owned_edges(inventory, symbol_links))
+    used_symbols: list[set[str]] = []
+    for unit in inventory.units:
+        used_symbols.append(set())
+    for index in range(len(symbol_links)):
+        for link in symbol_links[index]:
+            if link.provider >= 0 and link.provider != index:
+                used_symbols[link.provider].add(link.name)
     groups: list[PortGroup] = []
     for i in range(len(graph.components)):
         members: list[str] = [inventory.units[index].path for index in graph.components[i]]
@@ -75,7 +91,7 @@ def _groups(inventory: CInventory) -> list[PortGroup]:
             unit: CUnit = inventory.units[index]
             unit.group = group.id
             files.add(unit.path)
-            group.exports += len(unit.headers)
+            group.exports += max(len(unit.headers), len(used_symbols[index]))
             for header in unit.headers:
                 files.add(header)
             for risk in unit.risks:
@@ -86,34 +102,59 @@ def _groups(inventory: CInventory) -> list[PortGroup]:
         group.risks.sort()
         group.readiness = max(0, 100 - 15 * len(group.risks))
         group.priority = group.readiness + min(20, 2 * group.exports)
-        if len(group.risks) > 0:
+        if "symbol-ambiguous" in group.risks:
+            group.status = "blocked"
+        elif len(group.risks) > 0:
             group.status = "caution"
         groups.append(group)
     for i in range(len(groups)):
         for other in graph.dependencies[i]:
             groups[i].dependencies.append(groups[other].id)
         groups[i].dependencies.sort()
-    return rank_groups(groups, True)
+    ordered: list[PortGroup] = rank_groups(groups, True)
+    by_id: dict[str, PortGroup] = {}
+    for group in ordered:
+        for id in group.dependencies:
+            if by_id[id].status == "blocked" or by_id[id].dependency_blocked:
+                group.dependency_blocked = True
+        by_id[group.id] = group
+    return rank_groups(ordered, True)
 
 
-def _unit_json(unit: CUnit) -> str:
+def _symbol_json(symbol: CObjectSymbol) -> str:
+    return '{"name":' + json_string(symbol.name) + ',"kind":' + json_string(symbol.kind) + '}'
+
+
+def _link_json(link: CSymbolLink, units: list[CUnit]) -> str:
+    provider: str = units[link.provider].path if link.provider >= 0 else ""
+    return ('{"name":' + json_string(link.name) + ',"kind":' + json_string(link.kind) +
+            ',"state":' + json_string(link.state) + ',"provider":' + json_string(provider) +
+            ',"candidates":' + json_strings([units[index].path for index in link.candidates]) + '}')
+
+
+def _unit_json(unit: CUnit, links: list[CSymbolLink], units: list[CUnit]) -> str:
     return ('{"path":' + json_string(unit.path) + ',"language":' + json_string(unit.language) +
             ',"standard":' + json_string(unit.standard) + ',"group":' + json_string(unit.group) +
             ',"headers":' + json_strings(unit.headers) + ',"defines":' + json_strings(unit.defines) +
             ',"includes":' + json_strings(unit.includes) + ',"externalIncludes":' + json_strings(unit.external) +
             ',"unownedIncludes":' + json_strings(unit.unowned) + ',"dependsOn":' + json_strings(unit.dependencies) +
-            ',"risks":' + json_strings(unit.risks) + '}')
+            ',"object":' + json_string(unit.object_path) +
+            ',"definitions":[' + ",".join([_symbol_json(symbol) for symbol in unit.symbols.definitions]) +
+            '],"symbolReferences":[' + ",".join([_link_json(link, units) for link in links]) +
+            '],"risks":' + json_strings(unit.risks) + '}')
 
 
 def c_workspace_json(inventory: CInventory) -> str:
     """Report selected source and include facts, groups and migration starters."""
-    groups: list[PortGroup] = _groups(inventory)
+    links: list[list[CSymbolLink]] = object_symbol_links([unit.symbols for unit in inventory.units])
+    groups: list[PortGroup] = _groups(inventory, links)
     starters: list[str] = []
     for group in groups:
         if group.wave == 0 and group.status == "ready" and group.exports > 0:
             starters.append(group.id)
     return ('{"schema":"tigr-anything/c-workspace@1","projectRoot":' + json_string(inventory.root) +
             ',"includeDirs":' + json_strings(inventory.include_dirs) +
-            ',"units":[' + ",".join([_unit_json(unit) for unit in inventory.units]) +
+            ',"symbolAnalysis":' + json_flag(inventory.symbol_analysis) +
+            ',"units":[' + ",".join([_unit_json(inventory.units[i], links[i], inventory.units) for i in range(len(inventory.units))]) +
             '],"groups":[' + ",".join([group_json(group) for group in groups]) +
             '],"startHere":' + json_strings(starters) + '}')
