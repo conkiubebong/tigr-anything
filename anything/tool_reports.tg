@@ -1,6 +1,8 @@
 """Shared actions for the command-line and MCP front ends."""
 
 import fs
+from .comparison import Difference
+from .http_response import HttpResponseCapture, compare_http_response, decode_http_response
 from .go_project import GoPortPlan
 from .library_recording import read_i64_recording
 from .library_verify import verify_i64_unit
@@ -147,3 +149,13 @@ def diff_report(failures: list[CaseMismatch]) -> str:
     for failure in failures:
         lines.append(failure.name + " " + failure.channel + " " + str(failure.offset))
     return "\n".join(lines)
+
+
+def diff_http_responses(reference: str, candidate: str, head_only: bool) -> list[Difference]:
+    """Read two complete saved HTTP responses and compare their semantic fields."""
+    for path in [reference, candidate]:
+        if path == "" or not fs.exists(path) or fs.exists(path + "/"):
+            raise ValueError("HTTP response file does not exist: " + path)
+    expected: HttpResponseCapture = decode_http_response(fs.read_bytes(reference), head_only)
+    actual: HttpResponseCapture = decode_http_response(fs.read_bytes(candidate), head_only)
+    return compare_http_response(expected, actual)

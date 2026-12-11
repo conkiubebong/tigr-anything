@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -153,6 +153,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
+| Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
@@ -178,6 +179,19 @@ print(result.offset)
 ```
 
 The example prints `stdout` and `0`. An empty channel means all three fields matched. The comparison preserves binary bytes, line endings and output order.
+
+## Compare saved HTTP responses
+
+Compare two complete HTTP/1.0 or HTTP/1.1 wire captures from the same request:
+
+```sh
+./tigr-anything diff-http reference.http candidate.http
+./tigr-anything diff-http reference-head.http candidate-head.http --head
+```
+
+Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . cli/main.tg -- diff-http …`.
+
+The comparison checks the final status, relevant headers and exact decoded body bytes. It treats header names case-insensitively, ignores framing and volatile fields such as Date, checks the presence of ETag and Last-Modified, and compares Content-Type parameters independently of their order. It reports status and header differences and the first differing body byte. Exit status is 0 for a match, 1 for differences and 2 for invalid input. A capture may use Content-Length, chunked transfer or connection-close framing. Use `--head` for HEAD responses. Capture one final response per file, with at most 4 MiB on the wire and 1 MiB of decoded body. Interim responses, content decompression and live request replay are outside this command.
 
 ## Analyze and rank a Python port
 
@@ -414,6 +428,8 @@ Import each symbol with `from anything import <name>`.
 | `first_difference(expected: list[int], actual: list[int]) -> int` | Return the first unequal byte index, the shorter length for a prefix mismatch, or `-1` for equality. |
 | `compare_result(expected_exit, actual_exit, expected_stdout, actual_stdout, expected_stderr, actual_stderr) -> Difference` | Check exit status, stdout and stderr in that order. |
 | `CliPlan(manifests, entry_point, steps)`, `plan_cli(root: str, entry_point: str) -> CliPlan` | Inventory recognized manifest filenames in the project root and plan a caller-selected CLI entry point. |
+| `decode_http_response(data, head_only=False) -> HttpResponseCapture` | Decode the status, headers and body of one complete HTTP wire capture. |
+| `compare_http_response(expected, actual) -> list[Difference]` | Compare the final status, relevant headers and decoded body bytes. |
 | `decode_go_cpu_profile(root, plan, raw) -> GoCpuReport` | Attribute saved Go CPU samples to an explicit port inventory. Function and caller weights are integer nanoseconds. |
 | `analyze_python_project(root, source_root, paths, entry_paths) -> PythonPortPlan` | Extract static Python facts from the supplied file inventory, resolve imports and assign dependency waves and starter rankings. |
 | `PythonPortPlan`, `PythonUnit`, `PortGroup` | Inspect entry paths, per-file dependencies and risks, groups, readiness, priority and starter recommendations. |

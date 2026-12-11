@@ -3,4 +3,4 @@
 import sys
 from portable_commands import cli_arguments, portable_main
 
-sys.exit(portable_main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-library"])))
+sys.exit(portable_main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library"])))

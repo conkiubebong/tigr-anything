@@ -1,7 +1,7 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
-from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project, analyze_go_target
-from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
+from anything import CaseMismatch, Difference, GoPortPlan, PythonPortPlan, analyze_go_project, analyze_go_target
+from anything.tool_reports import diff_http_responses, diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 
 
 def portable_usage() -> int:
@@ -10,6 +10,7 @@ def portable_usage() -> int:
     print("       tigr-anything analyze-python <project-root> [--source-root DIR] [--entry FILE]... <files...>")
     print("       tigr-anything analyze-go <project-root> [--target GOOS GOARCH] [--tag TAG]... <files...>")
     print("       tigr-anything diff <reference.tac> <candidate.tac>")
+    print("       tigr-anything diff-http <reference.http> <candidate.http> [--head]")
     print("       tigr-anything diff-library <reference.tal> <candidate.tal>")
     return 2
 
@@ -102,6 +103,14 @@ def portable_main(args: list[str]) -> int:
             entry: str = args[2] if count == 3 else ""
             print(rust_report(args[1], entry))
             return 0
+        if command == "diff-http" and (count == 3 or (count == 4 and args[3] == "--head")):
+            differences: list[Difference] = diff_http_responses(args[1], args[2], count == 4)
+            for mismatch in differences:
+                print(mismatch.channel + " " + str(mismatch.offset))
+            if len(differences) == 0:
+                print("HTTP responses match")
+                return 0
+            return 1
         if command == "diff-library" and count == 3:
             library_failures: list[CaseMismatch] = diff_library_recordings(args[1], args[2])
             print(library_diff_report(library_failures))

@@ -1,0 +1,216 @@
+"""Read and compare complete captured HTTP/1.x responses."""
+
+from .comparison import Difference, first_difference
+
+
+_MAX_HEADER_BYTES: int = 65536
+_MAX_BODY_BYTES: int = 1048576
+_MAX_WIRE_BYTES: int = 4194304
+_IGNORED: list[str] = ["date", "host", "server", "connection", "keep-alive", "transfer-encoding",
+                       "content-length", "x-powered-by", "age", "via", "server-timing"]
+_PRESENCE_ONLY: list[str] = ["etag", "last-modified"]
+_TOKEN: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~"
+
+
+class HttpResponseCapture:
+    """HTTP status, lowercase field names and exact decoded body bytes."""
+    status: int
+    headers: dict[str, str]
+    body: list[int]
+
+    def __init__(self, status: int, headers: dict[str, str], body: list[int]):
+        """Store the fields from a complete response; preserve the order of repeated values."""
+        self.status = status
+        self.headers = headers
+        self.body = body
+
+
+class _Wire:
+    data: list[int]
+    position: int
+
+    def __init__(self, data: list[int]):
+        self.data = data
+        self.position = 0
+
+    def line(self, limit: int) -> str:
+        start: int = self.position
+        end: int = min(len(self.data) - 1, limit - 1)
+        chars: list[str] = []
+        while self.position < end:
+            byte: int = self.data[self.position]
+            self.position += 1
+            if byte == 13 and self.data[self.position] == 10:
+                self.position += 1
+                return "".join(chars)
+            if byte < 32 and byte != 9 or byte == 127:
+                raise ValueError("invalid control byte in HTTP line")
+            chars.append(chr(byte))
+        raise ValueError("incomplete or oversized HTTP line at byte " + str(start))
+
+    def take(self, count: int) -> list[int]:
+        if count > len(self.data) - self.position:
+            raise ValueError("truncated HTTP response body")
+        start: int = self.position
+        self.position += count
+        return self.data[start:self.position]
+
+
+def _number(value: str, base: int, limit: int) -> int:
+    if len(value) == 0:
+        raise ValueError("empty HTTP length")
+    result: int = 0
+    for char in value:
+        digit: int = "0123456789abcdef".find(char.lower())
+        if digit < 0 or digit >= base or digit > limit or result > (limit - digit) // base:
+            raise ValueError("invalid or oversized HTTP length")
+        result = result * base + digit
+    return result
+
+
+def _trim_ows(value: str) -> str:
+    start: int = 0
+    end: int = len(value)
+    while start < end and value[start] in " \t":
+        start += 1
+    while end > start and value[end - 1] in " \t":
+        end -= 1
+    return value[start:end]
+
+
+def _field(line: str) -> str:
+    colon: int = line.find(":")
+    if colon < 1:
+        raise ValueError("invalid HTTP header field")
+    name: str = line[:colon]
+    for char in name:
+        if char not in _TOKEN:
+            raise ValueError("invalid HTTP header name")
+    return name.lower()
+
+
+def _chunked(wire: _Wire) -> list[int]:
+    body: list[int] = []
+    while True:
+        control: str = wire.line(wire.position + 8192)
+        count: int = _number(control.split(";")[0], 16, _MAX_BODY_BYTES - len(body))
+        if count == 0:
+            end: int = wire.position + _MAX_HEADER_BYTES
+            line: str = wire.line(end)
+            while line != "":
+                _field(line)
+                line = wire.line(end)
+            return body
+        body += wire.take(count)
+        ending: list[int] = wire.take(2)
+        if ending[0] != 13 or ending[1] != 10:
+            raise ValueError("invalid HTTP chunk delimiter")
+
+
+def decode_http_response(data: list[int], head_only: bool = False) -> HttpResponseCapture:
+    """Decode one complete HTTP/1.0 or HTTP/1.1 final response.
+
+    Read a body framed by Content-Length, chunked transfer, or a completed
+    connection-close capture. Pass head_only for a HEAD response. Reject
+    ambiguous framing and invalid bytes. The decoded body limit is 1 MiB.
+    """
+    if len(data) > _MAX_WIRE_BYTES:
+        raise ValueError("HTTP capture exceeds 4 MiB")
+    for byte in data:
+        if byte < 0 or byte > 255:
+            raise ValueError("HTTP capture contains a non-byte")
+    wire: _Wire = _Wire(data)
+    start: str = wire.line(_MAX_HEADER_BYTES)
+    if not (start.startswith("HTTP/1.0 ") or start.startswith("HTTP/1.1 ")) or len(start) < 12:
+        raise ValueError("invalid HTTP response status line")
+    if len(start) > 12 and start[12] != " ":
+        raise ValueError("invalid HTTP response status separator")
+    status: int = _number(start[9:12], 10, 599)
+    if status < 200:
+        raise ValueError("expected one final HTTP response with status 200 through 599")
+    headers: dict[str, str] = {}
+    line: str = wire.line(_MAX_HEADER_BYTES)
+    while line != "":
+        name: str = _field(line)
+        value: str = _trim_ows(line[line.find(":") + 1:])
+        headers[name] = headers[name] + ", " + value if name in headers else value
+        line = wire.line(_MAX_HEADER_BYTES)
+    length: int = -1
+    if "content-length" in headers:
+        for value in headers["content-length"].split(","):
+            declared: int = _number(_trim_ows(value), 10, 9223372036854775807)
+            if length != -1 and declared != length:
+                raise ValueError("conflicting HTTP Content-Length headers")
+            length = declared
+    has_transfer: bool = "transfer-encoding" in headers
+    if has_transfer and length != -1:
+        raise ValueError("ambiguous HTTP response framing")
+    if has_transfer and headers["transfer-encoding"].lower() != "chunked":
+        raise ValueError("unsupported HTTP transfer encoding")
+    body: list[int] = []
+    if not head_only and status != 204 and status != 304:
+        if has_transfer:
+            body = _chunked(wire)
+        else:
+            count: int = length if length != -1 else len(data) - wire.position
+            if count > _MAX_BODY_BYTES:
+                raise ValueError("HTTP body exceeds 1 MiB")
+            body = wire.take(count)
+    if wire.position != len(data):
+        raise ValueError("extra bytes after HTTP response")
+    return HttpResponseCapture(status, headers, body)
+
+
+def _media_type(value: str) -> list[str]:
+    parts: list[str] = value.split(";")
+    essence: str = parts[0].strip().lower()
+    params: dict[str, str] = {}
+    for part in parts[1:]:
+        equals: int = part.find("=")
+        if part.strip() == "":
+            continue
+        name: str = (part[:equals] if equals >= 0 else part).strip().lower()
+        field: str = part[equals + 1:].strip() if equals >= 0 else ""
+        if len(field) >= 2 and field.startswith('"') and field.endswith('"'):
+            field = field[1:len(field) - 1]
+        params[name] = field.lower() if name == "charset" else field
+    tokens: list[str] = []
+    for name in params.keys():
+        if name == "charset" and params[name] == "utf-8" and (essence == "application/json" or essence.endswith("+json")):
+            continue
+        tokens.append(name + "=" + params[name])
+    tokens.sort()
+    return [essence] + tokens
+
+
+def compare_http_response(expected: HttpResponseCapture, actual: HttpResponseCapture) -> list[Difference]:
+    """Return status, compared-header and binary body differences in stable order.
+
+    Ignore volatile and framing fields. ETag and Last-Modified use presence
+    checks. Content-Type compares media type and parameters. For body changes,
+    return the first differing decoded byte.
+    """
+    differences: list[Difference] = []
+    if expected.status != actual.status:
+        differences.append(Difference("status", -1))
+    keys: list[str] = list(expected.headers.keys())
+    for name in actual.headers.keys():
+        if name not in expected.headers:
+            keys.append(name)
+    keys.sort()
+    for name in keys:
+        if name in _IGNORED:
+            continue
+        changed: bool = name not in expected.headers or name not in actual.headers
+        if not changed and name not in _PRESENCE_ONLY:
+            left: str = expected.headers[name]
+            right: str = actual.headers[name]
+            changed = left != right
+            if changed and name == "content-type":
+                changed = _media_type(left) != _media_type(right)
+        if changed:
+            differences.append(Difference("header:" + name, -1))
+    offset: int = first_difference(expected.body, actual.body)
+    if offset >= 0:
+        differences.append(Difference("body", offset))
+    return differences
