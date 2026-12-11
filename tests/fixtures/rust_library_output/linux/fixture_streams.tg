@@ -1,0 +1,29 @@
+"""Write bytes to fixture stdout or stderr on Linux."""
+
+import mem
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def _free(address: int) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="write")
+def _write(fd: int, buffer: int, size: int) -> int:
+    pass
+
+
+def stream_bytes(channel: int, data: list[int]) -> None:
+    """Write exact bytes to the selected file descriptor."""
+    buffer: int = _calloc(len(data), 1)
+    for index in range(len(data)):
+        mem.write_u8(buffer + index, data[index])
+    size: int = _write(channel, buffer, len(data))
+    _free(buffer)
+    if size != len(data):
+        raise OSError("fixture stream write failed")

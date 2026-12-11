@@ -1,0 +1,32 @@
+"""Native driver that imports the candidate and reports its call outcome."""
+
+import sys
+from anything import I64UnitOutcome, encode_i64_call_footer
+from fixture_streams import stream_bytes
+from logged_ledger import apply_logged
+
+
+def invoke(values: list[int], regress: bool) -> I64UnitOutcome:
+    try:
+        return I64UnitOutcome(apply_logged(values, regress), "", "")
+    except ValueError as error:
+        return I64UnitOutcome(0, "invalid", str(error))
+
+
+def main(args: list[str]) -> int:
+    offset: int = 0 if args[0] == "observe" or args[0] == "regress" else 1
+    if len(args) <= offset:
+        return 2
+    numbers: list[int] = []
+    for index in range(offset + 1, len(args)):
+        if args[index] == "-9223372036854775808":
+            numbers.append(-9223372036854775807 - 1)
+        else:
+            numbers.append(int(args[index]))
+    outcome: I64UnitOutcome = invoke(numbers, args[offset] == "regress")
+    footer: list[int] = encode_i64_call_footer(numbers, outcome)
+    stream_bytes(1, footer)
+    return 0
+
+
+sys.exit(main(sys.argv))

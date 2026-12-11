@@ -1,0 +1,49 @@
+"""Compare native observations of two directly imported ledger libraries."""
+
+import sys
+from anything import CaseMismatch, I64UnitCase, verify_i64_unit
+from capture_host import capture_i64_unit
+
+
+def captured(exe: str, mode: str) -> list[I64UnitCase]:
+    rows: list[list[int]] = [
+        [5, 1, 10], [5, 1, -5], [5, 1, -6], [999, 1, 2], [0, 1000, 0],
+        [0, 0, 9223372036854775807], [0, 0, -9223372036854775807 - 1], [0, 0]
+    ]
+    result: list[I64UnitCase] = []
+    for index in range(len(rows)):
+        case: I64UnitCase = capture_i64_unit(exe, [mode], str(index), rows[index], 5000)
+        result.append(case)
+    return result
+
+
+def rejected(exe: str, mode: str, time_ms: int, expected: str) -> None:
+    try:
+        capture_i64_unit(exe, [mode], "bad-case", [], time_ms)
+        assert False
+    except ValueError as error:
+        assert expected in str(error)
+
+
+def main(original: str, candidate: str) -> None:
+    reference: list[I64UnitCase] = captured(original, "observe")
+    port: list[I64UnitCase] = captured(candidate, "observe")
+    assert len(verify_i64_unit(reference, port)) == 0
+    assert reference[0].stdout == [0, 255, 84, 65, 85, 49, 10]
+    assert reference[0].stderr == []
+    assert reference[2].stderr == [108, 101, 100, 103, 101, 114, 58, 0, 254]
+    assert reference[6].after[2] == -9223372036854775807 - 1
+    print("PASS 8 direct library calls with binary stdout, stderr, outcomes and mutations")
+    failures: list[CaseMismatch] = verify_i64_unit(reference, captured(candidate, "regress"))
+    assert len(failures) == 14
+    assert failures[0].name == "0" and failures[0].channel == "stdout" and failures[0].offset == 0
+    assert failures[3].name == "2" and failures[3].channel == "stderr" and failures[3].offset == 9
+    rejected(original, "no-footer", 5000, "missing unit footer")
+    rejected(original, "exit", 5000, "unit harness exited 9")
+    rejected(original, "wait", 100, "timeout")
+    rejected(original + ".missing", "observe", 5000, "launch")
+    print("PASS output-only regressions and incomplete harness runs rejected")
+
+
+count: int = len(sys.argv)
+main(sys.argv[count - 2], sys.argv[count - 1])

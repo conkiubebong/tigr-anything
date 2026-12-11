@@ -4,6 +4,13 @@ from .comparison import first_difference
 from .replay import CaseMismatch
 
 
+def _validate_outcome(value: int, error: str, message: str) -> None:
+    if error == "" and message != "":
+        raise ValueError("a successful unit call cannot have an error message")
+    if error != "" and value != 0:
+        raise ValueError("a failed unit call cannot have a return value")
+
+
 class I64UnitOutcome:
     """An integer return or a named error with an exact message."""
     value: int
@@ -12,10 +19,7 @@ class I64UnitOutcome:
 
     def __init__(self, value: int, error: str, message: str) -> None:
         """Use empty error/message for a return, or zero value for an error."""
-        if error == "" and message != "":
-            raise ValueError("a successful unit call cannot have an error message")
-        if error != "" and value != 0:
-            raise ValueError("a failed unit call cannot have a return value")
+        _validate_outcome(value, error, message)
         self.value = value
         self.error = error
         self.message = message
@@ -27,6 +31,8 @@ class I64UnitCase:
     arguments: list[int]
     after: list[int]
     outcome: I64UnitOutcome
+    stdout: list[int]
+    stderr: list[int]
 
     def __init__(self, name: str, arguments: list[int], after: list[int], outcome: I64UnitOutcome) -> None:
         """Copy the before/after argument lists and store the outcome."""
@@ -34,6 +40,19 @@ class I64UnitCase:
         self.arguments = arguments[:]
         self.after = after[:]
         self.outcome = outcome
+        self.stdout = []
+        self.stderr = []
+
+    def set_output(self, stdout: list[int], stderr: list[int]) -> None:
+        """Validate and copy separately captured byte streams."""
+        for byte in stdout:
+            if byte < 0 or byte > 255:
+                raise ValueError("unit stdout contains a non-byte")
+        for byte in stderr:
+            if byte < 0 or byte > 255:
+                raise ValueError("unit stderr contains a non-byte")
+        self.stdout = stdout[:]
+        self.stderr = stderr[:]
 
 
 def _index(cases: list[I64UnitCase]) -> dict[str, I64UnitCase]:
@@ -49,7 +68,7 @@ def verify_i64_unit(reference: list[I64UnitCase], candidate: list[I64UnitCase]) 
     """Compare complete suites by case ID across an original and a Tigr port.
 
     Return failures in reference order followed by unexpected candidate IDs.
-    Return independent diagnostics for result and mutation differences on the
+    Return independent diagnostics for result, mutation and output differences on the
     same inputs. An empty reference or invalid case ID raises ValueError.
     """
     if len(reference) == 0:
@@ -76,6 +95,12 @@ def verify_i64_unit(reference: list[I64UnitCase], candidate: list[I64UnitCase]) 
         offset = first_difference(expected.after, actual.after)
         if offset >= 0:
             failures.append(CaseMismatch(name, "mutation", offset))
+        offset = first_difference(expected.stdout, actual.stdout)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "stdout", offset))
+        offset = first_difference(expected.stderr, actual.stderr)
+        if offset >= 0:
+            failures.append(CaseMismatch(name, "stderr", offset))
     for actual in candidate:
         if actual.name not in expected_cases:
             failures.append(CaseMismatch(actual.name, "unexpected", -1))

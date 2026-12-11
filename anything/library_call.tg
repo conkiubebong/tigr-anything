@@ -1,0 +1,93 @@
+"""Separate unit-call metadata from the byte streams observed by a process runner."""
+
+from .library_verify import I64UnitCase, I64UnitOutcome, _validate_outcome
+from .process_result import MAX_STREAM_BYTES, ProcessResult
+from .recording import _put_int, _put_text, _Reader
+
+_MAGIC: int = 0x31554154
+
+
+def _put_i64(data: list[int], value: int) -> None:
+    _put_int(data, value)
+    _put_int(data, value >> 32)
+
+
+def _i64(reader: _Reader) -> int:
+    lo: int = reader.integer()
+    hi: int = reader.integer()
+    if hi >= 2147483648:
+        hi -= 4294967296
+    return hi * 4294967296 + lo
+
+
+def encode_i64_call_footer(after: list[int], outcome: I64UnitOutcome) -> list[int]:
+    """Return a TAU1 footer to write to stdout after completing a library call.
+
+    The harness must flush both observed streams and exit successfully after
+    writing the footer. This encodes the exact mutation vector and outcome.
+    """
+    _validate_outcome(outcome.value, outcome.error, outcome.message)
+    if len(after) > (MAX_STREAM_BYTES - 28) // 8 or len(outcome.error) + len(outcome.message) > (MAX_STREAM_BYTES - 28 - len(after) * 8) // 4:
+        raise ValueError("unit footer exceeds capture limit")
+    payload: list[int] = []
+    _put_i64(payload, outcome.value)
+    _put_text(payload, outcome.error)
+    _put_text(payload, outcome.message)
+    _put_int(payload, len(after))
+    for value in after:
+        _put_i64(payload, value)
+    size: int = len(payload)
+    _put_int(payload, size)
+    _put_int(payload, _MAGIC)
+    return payload
+
+
+def _decode(name: str, arguments: list[int], stdout: list[int], stderr: list[int]) -> I64UnitCase:
+    if len(stdout) < 28:
+        raise ValueError("missing unit footer: " + name)
+    trailer: _Reader = _Reader(stdout)
+    trailer.cursor = len(stdout) - 8
+    for index in range(trailer.cursor, len(stdout)):
+        if stdout[index] < 0 or stdout[index] > 255:
+            raise ValueError("unit footer contains a non-byte")
+    size: int = trailer.integer()
+    if trailer.integer() != _MAGIC or size < 20 or size > len(stdout) - 8:
+        raise ValueError("invalid unit footer: " + name)
+    start: int = len(stdout) - 8 - size
+    payload: list[int] = stdout[start:start + size]
+    for byte in payload:
+        if byte < 0 or byte > 255:
+            raise ValueError("unit footer contains a non-byte")
+    reader: _Reader = _Reader(payload)
+    value: int = _i64(reader)
+    error: str = reader.text()
+    message: str = reader.text()
+    count: int = reader.count(8)
+    after: list[int] = []
+    for index in range(count):
+        after.append(_i64(reader))
+    if reader.cursor != len(payload):
+        raise ValueError("trailing bytes in unit footer: " + name)
+    observation: I64UnitCase = I64UnitCase(name, arguments, after, I64UnitOutcome(value, error, message))
+    observation.set_output(stdout[:start], stderr)
+    return observation
+
+
+def observe_i64_process(name: str, arguments: list[int], process: ProcessResult) -> I64UnitCase:
+    """Return a complete observation or raise ValueError for a failed harness run."""
+    if name == "":
+        raise ValueError("unit case name must be nonempty")
+    if process.kind != "exit":
+        raise ValueError("unit harness " + process.kind + " during " + process.operation + ": " + name)
+    if process.capture.status != 0:
+        raise ValueError("unit harness exited " + str(process.capture.status) + ": " + name)
+    if len(process.capture.stdout) > MAX_STREAM_BYTES or len(process.capture.stderr) > MAX_STREAM_BYTES:
+        raise ValueError("unit harness streams exceed capture limit: " + name)
+    return _decode(name, arguments, process.capture.stdout, process.capture.stderr)
+
+
+def _unit_argv(prefix: list[str], arguments: list[int]) -> list[str]:
+    argv: list[str] = prefix[:]
+    for argument in arguments:
+        argv.append(str(argument))
+    return argv

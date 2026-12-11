@@ -1,0 +1,18 @@
+"""Capture one native Linux library harness invocation."""
+
+from .library_call import _unit_argv, observe_i64_process
+from .library_verify import I64UnitCase
+from .process_linux import run_process
+from .process_result import ProcessResult
+
+
+def capture_i64_unit(executable: str, prefix: list[str], name: str, arguments: list[int], timeout_ms: int) -> I64UnitCase:
+    """Run the harness with decimal arguments and observe its output and TAU1 footer.
+
+    A nonzero exit, missing footer, launch failure or timeout raises ValueError.
+    """
+    if name == "":
+        raise ValueError("unit case name must be nonempty")
+    argv: list[str] = _unit_argv(prefix, arguments)
+    process: ProcessResult = run_process(executable, argv, [], timeout_ms)
+    return observe_i64_process(name, arguments, process)

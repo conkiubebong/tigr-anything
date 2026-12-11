@@ -1,0 +1,17 @@
+"""Ledger import with binary stdout and stderr side effects."""
+
+from ledger import apply_delta
+from fixture_streams import stream_bytes
+
+
+def apply_logged(values: list[int], regress: bool) -> int:
+    """Apply the change and write the fixture's observed output."""
+    first: int = 1 if regress else 0
+    stream_bytes(1, [first, 255, 84, 65, 85, 49, 10])
+    try:
+        return apply_delta(values)
+    except ValueError as error:
+        stream_bytes(2, [108, 101, 100, 103, 101, 114, 58, 0, 254])
+        if regress:
+            stream_bytes(2, [9])
+        raise ValueError(str(error))

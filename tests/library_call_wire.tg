@@ -1,0 +1,49 @@
+"""Verify TAU1 framing independently of process adapters."""
+
+from anything import Capture, I64UnitCase, I64UnitOutcome, ProcessResult, encode_i64_call_footer, observe_i64_process
+
+
+def _observe(stdout: list[int], stderr: list[int]) -> I64UnitCase:
+    return observe_i64_process("unit", [10], ProcessResult("exit", 0, "", Capture(0, stdout, stderr)))
+
+
+def _reject(stdout: list[int]) -> None:
+    try:
+        _observe(stdout, [])
+        assert False
+    except ValueError:
+        pass
+
+
+minimum: int = -9223372036854775807 - 1
+maximum: int = 9223372036854775807
+before: list[int] = [0, 255, 84, 65, 85, 49]
+failure: I64UnitOutcome = I64UnitOutcome(0, "domain", "Đầu vào 🐯")
+footer: list[int] = encode_i64_call_footer([minimum, maximum], failure)
+result: I64UnitCase = _observe(before + footer, [255, 0])
+assert result.stdout == before and result.stderr == [255, 0]
+assert result.after == [minimum, maximum]
+assert result.outcome.error == "domain" and result.outcome.message == "Đầu vào 🐯"
+
+for extreme in [minimum, maximum]:
+    success: I64UnitOutcome = I64UnitOutcome(extreme, "", "")
+    result = _observe(encode_i64_call_footer([], success), [])
+    assert result.outcome.value == extreme and result.after == []
+
+bad: list[int] = footer[:]
+bad[len(bad) - 1] = 23
+_reject(bad)
+_reject(footer[:len(footer) - 3])
+bad = footer[:]
+bad[len(bad) - 8] = 0
+_reject(bad)
+bad = footer[:]
+bad[0] = 256
+_reject(bad)
+bad = footer[:]
+bad[len(bad) - 8] = 256
+_reject(bad)
+bad = footer[:]
+bad[0] = 1
+_reject(bad)
+print("PASS signed limits, Unicode, binary output, footer bounds and malformed outcome")

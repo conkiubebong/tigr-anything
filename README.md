@@ -112,7 +112,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
-| Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, and post-call argument vectors. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
+| Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, post-call argument vectors, and exact stdout and stderr. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
@@ -281,7 +281,13 @@ port: I64UnitCase = I64UnitCase("credit", original.arguments, arguments, I64Unit
 assert len(verify_i64_unit([original], [port])) == 0
 ```
 
-Use stable case IDs and start each call with a fresh argument vector. Capture supported errors as a name and exact message. The caller supplies original observations and invokes the candidate. The verifier checks full case coverage and changed inputs. Richer types, printed output, and external effects are outside this verifier's scope.
+Use stable case IDs and start each call with a fresh argument vector. Capture supported errors as a name and exact message. The verifier checks full case coverage and changed inputs. For already collected observations, attach both byte streams using `case.set_output(stdout, stderr)`. Richer types and effects outside those observations are outside this verifier's scope.
+
+### Capture library calls in a native harness
+
+Import `capture_i64_unit(executable, prefix, name, arguments, timeout_ms)` from `anything.library_windows` or `anything.library_linux`. The runner launches the executable with the prefix followed by decimal signed integer arguments. It captures the library's actual stdout and stderr, including NUL bytes. The harness calls the library directly, reports the mapped outcome and post-call arguments, and exits zero. A launch failure, timeout, unexpected exit or malformed result raises `ValueError`.
+
+A Tigr harness uses `encode_i64_call_footer(after, outcome)` and writes the returned bytes to stdout after flushing the library output. The footer has a signed little-endian 64-bit return, the error name and message, a little-endian 32-bit count and the signed 64-bit post-call arguments. Each text field is a little-endian 32-bit count followed by that many 32-bit Unicode scalar values. End with the little-endian 32-bit payload length and the four bytes `TAU1`. A harness for another source language can emit that same footer. The collector removes it before comparing stdout. See the [Rust and standalone Tigr fixture](tests/fixtures/rust_library_output).
 
 ## Verify and benchmark a Rust-to-Tigr port
 

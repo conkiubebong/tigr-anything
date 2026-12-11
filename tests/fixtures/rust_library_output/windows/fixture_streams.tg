@@ -1,0 +1,28 @@
+"""Write bytes to fixture stdout or stderr on Windows."""
+
+import mem
+
+
+@extern("C", dll="kernel32.dll", name="GetStdHandle")
+def _handle(channel: i32) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="WriteFile")
+def _write(handle: int, buffer: int, size: int, wrote: int, overlapped: int) -> i32:
+    pass
+
+
+def stream_bytes(channel: int, data: list[int]) -> None:
+    """Write exact bytes to the selected standard handle."""
+    code: i32 = i32(-11) if channel == 1 else i32(-12)
+    buffer: int = mem.alloc(len(data))
+    wrote: int = mem.alloc(4)
+    for index in range(len(data)):
+        mem.write_u8(buffer + index, data[index])
+    success: i32 = _write(_handle(code), buffer, len(data), wrote, 0)
+    size: int = int(mem.read_u32(wrote)) if success != i32(0) else -1
+    mem.free(wrote)
+    mem.free(buffer)
+    if size != len(data):
+        raise OSError("fixture stream write failed")
