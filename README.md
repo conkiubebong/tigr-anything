@@ -1,18 +1,18 @@
 # tigr-anything
 
-`tigr-anything` is a toolkit for agents that plan, verify, and benchmark migrations to standalone Tigr. The toolkit records original CLI behavior and checks the port's exit status, stdout, and stderr byte for byte.
+`tigr-anything` is an AI agent toolkit for porting libraries and applications from other languages to standalone Tigr. It brings together an agent Skill, a native CLI, a native MCP server, and a Codex plugin. The CLI and MCP server share a core written in Tigr.
 
 `tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. Python adapters inspect Python originals and can help collect migration evidence. A completed port is a Tigr library or application that runs independently of the original. For closed-source originals, evaluate an open-source implementation of the same feature, check its license and behavior, and use it as a source for the Tigr port.
 
 ## Toolkit components
 
-| Component | Status |
+| Component | What it provides in this checkout |
 | --- | --- |
-| Tigr core | The installable distribution exposes `import anything`. |
-| CLI | Build from this checkout. `analyze-rust`, `analyze-go`, `analyze-python`, and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, `gate`, `record-library` and `verify-library`. |
-| Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
-| MCP server | Native stdio server with `analyze_rust`, `analyze_go`, `analyze_python`, `diff_recordings` and `diff_library_recordings`. |
-| Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. Portable toolkit ZIPs include both executables. |
+| Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
+| Native CLI | Source analysis for Rust, Go and Python, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native MCP server | Stdio tools for Rust, Go and Python source analysis and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
+| Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
+| Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
 
 ### Portable toolkit ZIP
 
@@ -255,7 +255,7 @@ assert identity(7) == 7
 
 The wrapper starts disabled, checks the native contract at enable, and preserves the original function's signature and default arguments. Choose top-level Python functions with up to four signed 64-bit parameters and signed 64-bit results. Arguments outside this boundary go to Python before dispatch. The port must preserve arithmetic within that value domain. Common built-in errors cross with their UTF-8 messages up to 4096 bytes. Native errors do not trigger a second invocation in Python.
 
-Binding is explicit. Existing code that already saved the original function keeps that reference. Classes, variable arguments, mutable object and print capture, and in-place source rewriting are outside this bridge slice. Use only trusted local shared libraries. The wrapper holds the CPython GIL while calling the Tigr export.
+Use this optional adapter to compare calls during migration. Verify the completed port through its direct Tigr API with the original implementation and its runtime absent. Binding is explicit. Existing code that already saved the original function keeps that reference. Classes, variable arguments, mutable object and print capture, and in-place source rewriting are outside this bridge slice. Use only trusted local shared libraries. The wrapper holds the CPython GIL while calling the Tigr export.
 
 ## Record and replay a complete CLI suite
 
