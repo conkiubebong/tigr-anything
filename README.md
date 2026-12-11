@@ -419,7 +419,7 @@ Known differences the gate cannot see: a nil slice or map returns as empty; wrap
 
 ## Port one Python function at a time
 
-Source preview, checked on Windows x64 with CPython 3.11 and DaoMai 0.2.2. The adapter runs on the original's Python, builds with DaoMai and needs a [tigr-json](https://github.com/conkiubebong/tigr-json) source folder.
+Source preview, checked on Windows x64 with CPython 3.11 and DaoMai 0.2.4. The adapter runs on the original's Python, builds with DaoMai and needs a [tigr-json](https://github.com/conkiubebong/tigr-json) source folder.
 
 ```sh
 export DAOMAI=/path/to/daomai TIGR_JSON=/path/to/tigr-json
