@@ -2,6 +2,8 @@
 
 Record CLI captures and check whether a candidate matches the original's exit status, stdout and stderr byte for byte. The Tigr package exposes `anything` and uses the built-in `fs` module for recordings and manifest discovery.
 
+`tigr-anything` supports porting a program **to Tigr**. The original can be a Rust, Python, C, Go, JavaScript, or other executable. CLI verification uses an executable path and exact inputs and outputs, regardless of its implementation language. Source analyzers, profilers, and in-process bridges use language-specific adapters. The Python adapters inspect or call the Python original while the port is written in Tigr and built by DaoMai.
+
 ## Install and use
 
 ```sh
@@ -16,6 +18,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | --- | --- |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
+| Generate an in-process bridge from selected Python functions to native Tigr functions | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
@@ -97,6 +100,50 @@ Supply an unused profile path in a private scratch directory. Script and `-m` mo
 
 The portable reader decodes cProfile recordings up to 8 MiB and reports calls, recursive call counts, self and cumulative nanoseconds and incoming caller edges. It was checked with CPython 3.11 on Windows x64 and 3.13 on Debian WSL x64. Use an absolute project root for absolute paths in the report. Ranking uses measured self time for files in the static plan. The candidate list filters by source scope, public callables and blocked dependencies. cProfile traces calls and adds overhead. These measurements help locate work to investigate and cannot establish a performance gain by themselves. Thread profiling, subprocess attribution, I/O-wait subtraction, batching advice and other language adapters remain outside this preview.
 
+## Bridge Python calls to native Tigr
+
+In a fresh bridge project, save this as `generate.tg` and run `daomai run --path SOURCE generate.tg`, where `SOURCE` is the tigr-anything checkout.
+
+```tigr
+import fs
+from anything import PythonI64BridgeSources, PythonI64Function, generate_python_i64_bridge
+
+generated: PythonI64BridgeSources = generate_python_i64_bridge(
+    [PythonI64Function("identity", ["value"])]
+)
+fs.write_text("tigr.toml", generated.manifest)
+fs.write_text("bridge.tg", generated.exports)
+fs.write_text("port.tg", generated.port)
+fs.write_text("python_bridge.py", generated.wrapper)
+```
+
+Replace the fail-closed starter in `port.tg` with the Tigr implementation.
+
+```tigr
+def identity(value: int) -> int:
+    return value
+```
+
+Build with `daomai build --lib=python_i64_bridge --path SOURCE --release`. Save this as `consumer.py`, then run `python3 consumer.py`. On Windows use the generated `python_i64_bridge.windows-x64.dll` filename and a 64-bit CPython with `ctypes`.
+
+```python
+from python_bridge import Bridge
+
+def identity(value: int) -> int:
+    return value
+
+bridge = Bridge("./python_i64_bridge.linux-x64.so")
+identity = bridge.bind(identity)
+bridge.enable()
+assert identity(7) == 7
+bridge.disable()
+assert identity(7) == 7
+```
+
+The wrapper starts disabled, checks the native contract at enable, and preserves the original function's signature and default arguments. Choose top-level Python functions with up to four signed 64-bit parameters and signed 64-bit results. Arguments outside this boundary go to Python before dispatch. The port must preserve arithmetic within that value domain. Common built-in errors cross with their UTF-8 messages up to 4096 bytes. Native errors do not trigger a second invocation in Python.
+
+Binding is explicit. Existing code that already saved the original function keeps that reference. Classes, variable arguments, mutable object and print capture, and in-place source rewriting are outside this bridge slice. Use only trusted local shared libraries. The wrapper holds the CPython GIL while calling the Tigr export.
+
 ## Record and replay a complete CLI suite
 
 Version v0.1.3 can drive recording and replay from a native Tigr caller. Import the two functions from `anything.cli_windows` on Windows x64 or `anything.cli_linux` on glibc Linux x64.
@@ -155,6 +202,7 @@ Import each symbol with `from anything import <name>`.
 | `profile_python(python, workload, stdin, timeout_ms, profile_path) -> PythonProfileRun` | Run CPython cProfile via the native platform module. Requires a new output path. |
 | `read_python_pstats(path)`, `decode_python_pstats(data) -> list[PythonFunctionProfile]` | Read measured function and caller metrics from CPython profile data. |
 | `rank_python_profile(root, plan, functions, limit) -> PythonHotspotReport` | Attribute measurements to project files, rank by self time and report likely candidates for investigation. |
+| `PythonI64Function(name, parameters)`, `generate_python_i64_bridge(functions) -> PythonI64BridgeSources` | Generate a Tigr shared-library project, fail-closed starter port, and opt-in Python wrapper for an explicit signed integer contract. |
 | `Capture(status: int, stdout: list[int], stderr: list[int])`, `CliCase(name: str, args: list[str], stdin: list[int], result: Capture)` | Associate a completed capture with a case ID and inputs. `args` excludes the executable. Treat the supplied lists as read-only. |
 | `write_recording(path: str, cases: list[CliCase])`, `read_recording(path: str) -> list[CliCase]` | Persist or load a complete suite. The format preserves Unicode arguments, empty arguments and arbitrary byte streams. Exit status must fit in a signed 32-bit integer. Invalid format or duplicate IDs raise `ValueError`. Use the native workflow API for atomic publication. |
 | `CaseMismatch(name: str, channel: str, offset: int)`, `compare_suite(reference, candidate) -> list[CaseMismatch]` | Compare complete suites by ID. Reports missing or unexpected IDs, changed argv or stdin, and the first difference in each result. Empty reference suites or invalid IDs raise `ValueError`. |
@@ -188,5 +236,7 @@ For native acceptance, build `SOURCE/tests/process_runner.tg` and `SOURCE/tests/
 For analyzer acceptance, run `daomai run --path SOURCE SOURCE/tests/python_analysis.tg -- SOURCE/tests/fixtures/python_port`. Build the same source with `daomai build` and pass the same fixture path to the native executable. The fixture covers lexical imports, package layout, entry discovery, cycles, dependency waves, and ranking.
 
 For profiler acceptance, build `SOURCE/tests/python_profile.tg` with `--path SOURCE` and the selected platform adapter path `SOURCE/tests/profile/linux` or `SOURCE/tests/profile/windows`. Copy the files in `SOURCE/tests/fixtures/python_profile` into a fresh scratch working directory. Run the test executable there with the Python 3 executable path and the absolute fixture directory as arguments. The test exercises both script and module workloads, writes `fixture.pstats`, and prints function and caller rows for `tests/check_python_pstats.py`.
+
+For bridge acceptance, create `verified`, `stub`, and `wrong` under a scratch directory. Run `tests/python_i64_bridge_generator.tg` with that directory as its argument. Copy `tests/fixtures/python_bridge/port.tg` into `verified` and build each generated project with `--lib=python_i64_bridge`. Run `tests/fixtures/python_bridge/check_bridge.py` with the scratch directory as its argument.
 
 See the [module map](MODULE_MAP.md) for source ownership and imports. Available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

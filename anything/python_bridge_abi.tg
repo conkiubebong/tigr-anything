@@ -1,0 +1,37 @@
+"""Internal buffer writer for generated, native Python bridge exports."""
+
+import mem
+
+
+def write_i64_bridge_error(output: int, capacity: int, status: int, message: str) -> int:
+    """Write a bounded UTF-8 exception message and return its ABI status.
+
+    The generated callback supplies a caller-owned frame with a 16-byte header
+    and capacity more bytes. Status 255 signals a frame or size failure.
+    """
+    if output == 0 or capacity < 0 or capacity > 65536:
+        return 255
+    offset: int = 0
+    for character in message:
+        code: int = ord(character)
+        width: int = 1
+        head: int = 0
+        if code >= 65536:
+            width = 4
+            head = 240
+        elif code >= 2048:
+            width = 3
+            head = 224
+        elif code >= 128:
+            width = 2
+            head = 192
+        if width > capacity - offset:
+            return 255
+        tail: int = width - 1
+        mem.write_u8(output + 16 + offset, head | (code >> (tail * 6)))
+        for index in range(tail):
+            shift: int = (tail - index - 1) * 6
+            mem.write_u8(output + 17 + offset + index, 128 | ((code >> shift) & 63))
+        offset += width
+    mem.write_i64(output + 8, offset)
+    return status

@@ -1,0 +1,13 @@
+{"fn":"scaled","args":[7]}
+{"fn":"scaled","args":[-9,4],"kwargs":{"bias":-11}}
+{"fn":"scaled","args":[14],"kwargs":{"factor":2,"bias":9}}
+{"fn":"scaled","args":[1000001]}
+{"fn":"checked_divide","args":[-7,2]}
+{"fn":"checked_divide","args":[7],"kwargs":{"divisor":-2}}
+{"fn":"checked_divide","args":[5,0]}
+{"fn":"checked_divide","args":[-9223372036854775808,-1]}
+{"fn":"identity","args":[-9223372036854775808]}
+{"fn":"identity","args":[9223372036854775807]}
+{"fn":"combine","args":[1,2,-3,4]}
+{"fn":"combine","args":[1,2,3,1000001]}
+{"fn":"zero","args":[]}

@@ -1,0 +1,51 @@
+"""Generate verified, starter, and deliberately mismatched i64 bridge projects."""
+
+import fs
+import sys
+from anything import PythonI64BridgeSources, PythonI64Function, generate_python_i64_bridge
+
+
+def write_sources(directory: str, sources: PythonI64BridgeSources) -> None:
+    fs.write_text(directory + "/tigr.toml", sources.manifest)
+    fs.write_text(directory + "/bridge.tg", sources.exports)
+    fs.write_text(directory + "/port.tg", sources.port)
+    fs.write_text(directory + "/python_bridge.py", sources.wrapper)
+
+
+def main(root: str) -> int:
+    functions: list[PythonI64Function] = [
+        PythonI64Function("scaled", ["value", "factor", "bias"]),
+        PythonI64Function("checked_divide", ["value", "divisor"]),
+        PythonI64Function("identity", ["value"]),
+        PythonI64Function("combine", ["a", "b", "c", "d"]),
+        PythonI64Function("zero", [])
+    ]
+    correct: PythonI64BridgeSources = generate_python_i64_bridge(functions)
+    assert correct.exports == generate_python_i64_bridge(functions).exports
+    write_sources(root + "/verified", correct)
+    write_sources(root + "/stub", correct)
+    wrong: PythonI64BridgeSources = generate_python_i64_bridge(
+        [PythonI64Function("identity", ["argument"])]
+    )
+    write_sources(root + "/wrong", wrong)
+    try:
+        generate_python_i64_bridge([PythonI64Function("invalid'code", [])])
+        assert False
+    except ValueError:
+        pass
+    try:
+        generate_python_i64_bridge([PythonI64Function("identity", ["value", "value"])])
+        assert False
+    except ValueError:
+        pass
+    try:
+        generate_python_i64_bridge([PythonI64Function("combine", ["a", "b", "c", "d", "e"])])
+        assert False
+    except ValueError:
+        pass
+    print("PASS deterministic bridge sources and invalid ABI specifications")
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 1]))

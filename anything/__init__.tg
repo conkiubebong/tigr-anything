@@ -9,5 +9,6 @@ from .port_plan import PortGroup, PythonPortPlan, PythonUnit
 from .python_project import analyze_python_project
 from .python_pstats import PythonProfileLocation, PythonCallMetrics, PythonCallerProfile, PythonFunctionProfile, decode_python_pstats, read_python_pstats
 from .python_profile import PythonProfileRun, PythonHotspot, PythonHotspotReport, rank_python_profile
+from .python_bridge import PythonI64Function, PythonI64BridgeSources, generate_python_i64_bridge
 from .recording import read_recording, write_recording
 from .replay import CaseMismatch, compare_suite

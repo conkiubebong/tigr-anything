@@ -1,0 +1,264 @@
+"""Generate Python bindings and native Tigr scaffolding for explicit i64 signatures."""
+
+class PythonI64Function:
+    """A Python function name and its ordered parameter names for the native contract."""
+    name: str
+    parameters: list[str]
+
+    def __init__(self, name: str, parameters: list[str]) -> None:
+        """Store the selected top-level function and declaration order."""
+        self.name = name
+        self.parameters = parameters
+
+
+class PythonI64BridgeSources:
+    """Project manifest, ABI exports, starter port, and Python wrapper source."""
+    manifest: str
+    exports: str
+    port: str
+    wrapper: str
+
+    def __init__(self, manifest: str, exports: str, port: str, wrapper: str) -> None:
+        """Keep generated sources separate so callers control filesystem writes."""
+        self.manifest = manifest
+        self.exports = exports
+        self.port = port
+        self.wrapper = wrapper
+
+
+_RESERVED: set[str] = {
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "case",
+    "class", "const", "continue", "def", "del", "elif", "else", "enum", "except",
+    "extern", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
+    "match", "nonlocal", "not", "or", "pass", "raise", "return", "struct", "try",
+    "while", "with", "yield"
+}
+
+
+def _validate_identifier(name: str) -> None:
+    if name == "" or len(name) > 128 or name in _RESERVED:
+        raise ValueError("expected an ASCII Python and Tigr identifier")
+    for index in range(len(name)):
+        character: str = name[index]
+        letter: bool = (character >= "A" and character <= "Z") or (character >= "a" and character <= "z")
+        digit: bool = character >= "0" and character <= "9"
+        if character != "_" and not letter and (index == 0 or not digit):
+            raise ValueError("expected an ASCII Python and Tigr identifier")
+
+
+def _validate(functions: list[PythonI64Function]) -> None:
+    if len(functions) == 0 or len(functions) > 1024:
+        raise ValueError("expected between 1 and 1024 bridge functions")
+    names: set[str] = set()
+    for function in functions:
+        _validate_identifier(function.name)
+        if function.name in names:
+            raise ValueError("duplicate bridge function: " + function.name)
+        names.add(function.name)
+        if len(function.parameters) > 4:
+            raise ValueError("an i64 bridge function supports at most four parameters")
+        parameters: set[str] = set()
+        for parameter in function.parameters:
+            _validate_identifier(parameter)
+            if parameter in parameters:
+                raise ValueError("duplicate bridge parameter: " + parameter)
+            parameters.add(parameter)
+
+
+_MANIFEST: str = """
+[package]
+name = "python_i64_bridge"
+version = "0.1.0"
+
+[[lib]]
+name = "python_i64_bridge"
+path = "bridge.tg"
+"""
+
+
+_PYTHON_WRAPPER: str = """
+import ctypes
+import functools
+import inspect
+import sys
+import threading
+from pathlib import Path
+
+
+class BridgeError(RuntimeError):
+    '''A bridge contract, loading, or transport failure.'''
+
+
+_I64 = ctypes.c_int64
+_FRAME = ctypes.c_int64 * 514
+_ERRORS = {
+    1: ValueError, 2: TypeError, 3: OverflowError,
+    4: ZeroDivisionError, 5: NotImplementedError, 6: RuntimeError,
+}
+
+
+class Bridge:
+    '''Bind Python functions to native exports and enable them as a group.'''
+
+    def __init__(self, library_path):
+        self._path = Path(library_path).absolute()
+        self._calls = {}
+        self._library = None
+        self._frames = threading.local()
+
+    @property
+    def enabled(self):
+        return bool(self._calls)
+
+    def enable(self):
+        if self.enabled:
+            return
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            raise BridgeError("bridge requires a 64-bit Python process")
+        if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
+            raise BridgeError("bridge requires CPython with the GIL enabled")
+        try:
+            library = ctypes.PyDLL(str(self._path))
+            contract = library.tigr_i64_contract
+            contract.argtypes = (ctypes.c_void_p, _I64)
+            contract.restype = _I64
+            buffer = ctypes.create_string_buffer(len(_CONTRACT))
+            if contract(buffer, len(_CONTRACT)) != len(_CONTRACT) or buffer.raw != _CONTRACT:
+                raise BridgeError("native bridge contract does not match generated wrapper")
+            calls = {}
+            for index, (name, parameters) in enumerate(_FUNCTIONS.items()):
+                function = getattr(library, f"tigr_i64_call_{index}")
+                function.argtypes = (_I64,) * len(parameters) + (ctypes.c_void_p, _I64)
+                function.restype = _I64
+                calls[name] = function
+        except (AttributeError, OSError) as error:
+            raise BridgeError("unable to load native bridge") from error
+        self._library = library
+        self._calls = calls
+
+    def disable(self):
+        self._calls = {}
+
+    def bind(self, original):
+        '''Return a wrapper with the original signature and explicit fallback.'''
+        if not inspect.isfunction(original) or original.__name__ not in _FUNCTIONS:
+            raise BridgeError("function is outside this bridge contract")
+        name = original.__name__
+        expected = _FUNCTIONS[name]
+        signature = inspect.signature(original, follow_wrapped=False)
+        if tuple(signature.parameters) != expected or any(
+            p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in signature.parameters.values()
+        ):
+            raise BridgeError("original function signature has different parameters")
+        full_positional = all(
+            p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+            for p in signature.parameters.values()
+        )
+
+        @functools.wraps(original)
+        def wrapped(*args, **kwargs):
+            native = self._calls.get(name)
+            if native is None:
+                return original(*args, **kwargs)
+            if full_positional and len(args) == len(expected) and not kwargs:
+                values = args
+            else:
+                try:
+                    bound = signature.bind(*args, **kwargs)
+                except TypeError:
+                    return original(*args, **kwargs)
+                bound.apply_defaults()
+                values = tuple(bound.arguments[key] for key in expected)
+            if any(type(value) is not int or not -(1 << 63) <= value < (1 << 63) for value in values):
+                return original(*args, **kwargs)
+            return self._invoke(native, values)
+
+        return wrapped
+
+    def _invoke(self, native, values):
+        frames = getattr(self._frames, "available", None)
+        if frames is None:
+            frames = self._frames.available = []
+        frame = frames.pop() if frames else _FRAME()
+        try:
+            status = native(*values, frame, 4096)
+            if status == 0:
+                return frame[0]
+            size = frame[1]
+            if status == 255 or not 0 <= size <= 4096:
+                raise BridgeError("native bridge exception did not fit its frame")
+            try:
+                message = ctypes.string_at(ctypes.addressof(frame) + 16, size).decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise BridgeError("invalid UTF-8 in native exception frame") from error
+            raise _ERRORS.get(status, BridgeError)(message)
+        finally:
+            frames.append(frame)
+"""
+
+
+def generate_python_i64_bridge(functions: list[PythonI64Function]) -> PythonI64BridgeSources:
+    """Generate a buildable, opt-in CPython bridge for declared signed 64-bit functions.
+
+    Write the returned strings as tigr.toml, bridge.tg, port.tg and python_bridge.py.
+    Replace port stubs with a verified port before enabling the Python wrapper.
+    """
+    _validate(functions)
+    contract: list[str] = ["tigr-i64/1"]
+    specs: list[str] = []
+    imports: list[str] = ["import mem", "from anything.python_bridge_abi import write_i64_bridge_error"]
+    native: list[str] = []
+    port: list[str] = []
+    error_types: list[str] = ["ValueError", "TypeError", "OverflowError", "ZeroDivisionError", "NotImplementedError", "RuntimeError", "Exception"]
+    for index in range(len(functions)):
+        function: PythonI64Function = functions[index]
+        index_text: str = str(index)
+        alias: str = "_tigr_port_" + index_text
+        imports.append("from port import " + function.name + " as " + alias)
+        contract.append(function.name + ":" + ",".join(function.parameters))
+        quoted: list[str] = []
+        args: list[str] = []
+        annotations: list[str] = []
+        stub_args: list[str] = []
+        for argument in range(len(function.parameters)):
+            parameter: str = function.parameters[argument]
+            quoted.append("\"" + parameter + "\"")
+            local_name: str = "arg" + str(argument)
+            args.append(local_name)
+            annotations.append(local_name + ": int")
+            stub_args.append(parameter + ": int")
+        tuple_items: str = ", ".join(quoted)
+        if len(quoted) == 1:
+            tuple_items += ","
+        specs.append("    \"" + function.name + "\": (" + tuple_items + "),")
+        annotations.append("output: int")
+        annotations.append("capacity: int")
+        native.append("@callback(\"C\")")
+        native.append("def tigr_i64_call_" + index_text + "(" + ", ".join(annotations) + ") -> int:")
+        native.append("    if output == 0 or capacity < 0 or capacity > 65536:")
+        native.append("        return 255")
+        native.append("    try:")
+        native.append("        value: int = " + alias + "(" + ", ".join(args) + ")")
+        native.append("        mem.write_i64(output, value)")
+        native.append("        return 0")
+        for kind in range(len(error_types)):
+            native.append("    except " + error_types[kind] + " as error:")
+            native.append("        return write_i64_bridge_error(output, capacity, " + str(kind + 1) + ", str(error))")
+        native.append("")
+        port.append("def " + function.name + "(" + ", ".join(stub_args) + ") -> int:")
+        port.append("    \"\"\"Implement the selected signed 64-bit port.\"\"\"")
+        port.append("    raise NotImplementedError(\"port implementation required: " + function.name + "\")")
+        port.append("")
+    identity: str = "\\n".join(contract) + "\\n"
+    abi: str = """
+@callback("C")
+def tigr_i64_contract(output: int, capacity: int) -> int:
+    if output == 0 or capacity < len(_CONTRACT):
+        return -len(_CONTRACT)
+    for index in range(len(_CONTRACT)):
+        mem.write_u8(output + index, ord(_CONTRACT[index]))
+    return len(_CONTRACT)
+"""
+    exports: str = "\n".join(imports) + "\n\n_CONTRACT: str = \"" + identity + "\"\n" + abi + "\n" + "\n".join(native)
+    wrapper: str = _PYTHON_WRAPPER + "\n_CONTRACT = b\"" + identity + "\"\n_FUNCTIONS = {\n" + "\n".join(specs) + "\n}\n"
+    return PythonI64BridgeSources(_MANIFEST.strip() + "\n", exports + "\n", "\n".join(port) + "\n", wrapper)

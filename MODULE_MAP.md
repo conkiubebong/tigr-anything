@@ -1,6 +1,7 @@
 # Module map
 
 Distribution `tigr-anything`, public import `anything`.
+Tigr is the port target. CLI verification accepts any executable original. The Python-specific modules are adapters for inspecting or invoking a Python source program.
 
 ## Capabilities
 
@@ -10,6 +11,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | --- | --- | --- |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
 | Python workload profiling, function and caller timing, and measured hotspot ranking | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
+| Generate an opt-in Python-to-native-Tigr bridge for signed integer functions | Source preview. `anything.generate_python_i64_bridge`, `PythonI64Function`, `PythonI64BridgeSources`. The generated Python wrapper requires CPython `ctypes`. | `python_bridge.tg`, `python_bridge_abi.tg` |
 | Manifest inventory and basic CLI planning | `anything.plan_cli` | `project.tg` |
 | Compare binary process results and save or load recorded cases | `anything.compare_result`, `compare_suite`, `read_recording`, `write_recording` | `comparison.tg`, `replay.tg`, `recording.tg` |
 | Run native executables and terminate descendant processes on timeout | `anything.process_windows.run_process` or `anything.process_linux.run_process` | Platform process and tree modules below |
@@ -19,7 +21,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 
 | Owner | Public API | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, Python analysis and profiling, CLI workflow and process result | `.cases`, `.cli_workflow`, `.comparison`, `.process_result`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.project`, `.recording`, `.replay` |
+| `anything/__init__.tg` | Compatibility exports, Python analysis, profiling and bridges, CLI workflow and process result | `.cases`, `.cli_workflow`, `.comparison`, `.process_result`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay` |
 | `anything/cases.tg` | `Capture`, `CliCase` | None |
 | `anything/comparison.tg` | `Difference`, `first_difference`, `compare_result` | None |
 | `anything/project.tg` | `CliPlan`, `plan_cli` | Built-in `fs` |
@@ -32,6 +34,8 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/python_profile.tg` | `PythonProfileRun`, `PythonHotspot`, `PythonHotspotReport`, `rank_python_profile` | Built-in `fs`, `.port_plan`, `.process_result`, `.python_pstats` |
 | `anything/profile_linux.tg` | Native Linux `profile_python` | `.process_linux`, `.process_result`, `.python_profile`, CPython cProfile at runtime |
 | `anything/profile_windows.tg` | Native Windows `profile_python` | `.process_windows`, `.process_result`, `.python_profile`, CPython cProfile at runtime |
+| `anything/python_bridge.tg` | Bridge specification and Tigr/Python source generator | No generator dependencies. Its output imports the port and `python_bridge_abi`, and uses Python's standard library wrapper. |
+| `anything/python_bridge_abi.tg` | Internal fixed-frame UTF-8 error writer for generated exports | Built-in `mem` |
 | `anything/recording.tg` | `read_recording`, `write_recording` | Built-in `fs`, `.cases` |
 | `anything/replay.tg` | `CaseMismatch`, `compare_suite` | `.cases`, `.comparison` |
 | `anything/process_result.tg` | `ProcessResult`; shared input validation | `.cases` |

@@ -1,0 +1,35 @@
+"""Owned Tigr implementation of the signed-integer fixture."""
+
+LIMIT: int = 1000000
+
+
+def _outside(value: int) -> bool:
+    return value < -LIMIT or value > LIMIT
+
+
+def scaled(value: int, factor: int, bias: int) -> int:
+    if _outside(value) or _outside(factor) or _outside(bias):
+        raise OverflowError("limit exceeded")
+    return value * factor + bias
+
+
+def checked_divide(value: int, divisor: int) -> int:
+    if divisor == 0:
+        raise ZeroDivisionError("chia cho 0 🐯\0")
+    if value == -9223372036854775807 - 1 and divisor == -1:
+        raise OverflowError("division does not fit")
+    return value // divisor
+
+
+def identity(value: int) -> int:
+    return value
+
+
+def combine(a: int, b: int, c: int, d: int) -> int:
+    if _outside(a) or _outside(b) or _outside(c) or _outside(d):
+        raise ValueError("outside supported interval")
+    return a + 2 * b + 3 * c + 4 * d
+
+
+def zero() -> int:
+    return 0
