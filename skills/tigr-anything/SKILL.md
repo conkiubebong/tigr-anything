@@ -23,34 +23,98 @@ Read `README.md` in the toolkit root (the source repository's README is the full
 
 ## UI application porting
 
-Porting a UI screen or panel is **not done** until it is reachable and visible in the running application — passing unit tests alone is not sufficient.
+The original **running** application is the reference — not its source code, not unit tests.
+**A component that exists but is never rendered is not ported.**
 
-### After porting each screen / panel / component
+### Completion status
 
-1. **Wire it into the main window.** The main entry file (e.g. `window_windows.tg`) must import the new component and call it from the render/event loop. A file that is only imported in tests is not wired.
-2. **Build and launch the app** (`b.ps1 app_main -Run` or equivalent). Do not rely on `daomai run` for GUI apps that use platform FFI — build the native executable.
-3. **Take a screenshot** and compare it side-by-side with a screenshot of the original app at the same state. Check:
-   - All panels are present (left device list, center view, right control panel).
-   - All buttons, labels, and controls in the new component are visible and correctly placed.
-   - Clicking / interacting with the new component produces the expected response.
-4. **If anything is missing or misplaced**, fix the layout or wiring before marking the wave done. A component whose tests pass but whose UI is absent or wrong is a bug, not a success.
+Use these states in order. Do not skip or conflate them:
 
-### Layout map — check before closing a wave
+| Status | Meaning |
+|---|---|
+| PORTED | Tigr source file exists |
+| TESTED | Isolated unit tests pass |
+| WIRED | Imported and called from production main window |
+| BUILT | Native executable builds successfully |
+| VERIFIED | Visible and correct in the running app, screenshot matches original |
+| DONE | All applicable gates above pass |
 
-Before marking a wave complete, read the main window file and confirm that every newly ported component appears in its import list AND is called from the draw/iterate function. Use this checklist:
+### Execution chain — trace every component
 
-- [ ] Component imported at top of main window file.
-- [ ] Component called from the main render loop or event handler.
-- [ ] Component state initialized in the app setup function.
-- [ ] Screenshot matches original at the equivalent state.
+Each component must be reachable through:
 
-### Screenshot comparison rule
+`Entry point → Main window → Initialization → Render loop → Event handling → State update`
 
-Keep one reference screenshot of the **original app** (Rust/Go/Python) per major view. After each wave, take a new screenshot of the Tigr port at the same state and diff the layouts manually. Gaps (missing panels, wrong button order, absent controls) must be noted as open items and resolved before the next wave starts. Document gaps in a `work/port-gaps.md` file (gitignored).
+Verify with grep, then confirm at runtime:
 
-### Common mistake: "ported but not wired"
+```powershell
+# Is it imported in the main window?
+rg -n "fnpanel|component_name" -g "window_windows.tg" -g "app_main.tg" .
 
-The most frequent error when porting UI in waves is writing and unit-testing a component in isolation, then forgetting to connect it to the window that actually displays it. Always verify end-to-end: component exists in source → imported in main window → visible in running app → matches original screenshot.
+# Is it called from the render loop?
+rg -n "app_iterate|app_draw|fn_panel_frame" -g "*.tg" .
+```
+
+An import alone is not WIRED. A call in unreachable code is not WIRED.
+
+### Native build rule
+
+GUI apps using `@extern("C", dll="...")` **must** be verified with a native build — the interpreter (`daomai run`) does not support Win32/platform FFI:
+
+```powershell
+# Build native
+daomai build app_main.tg --target=windows @paths -o out/app_main.exe
+
+# Or use the repo's helper script
+.\b.ps1 app_main -Run
+```
+
+Interpreter tests remain valid for pure logic only:
+```powershell
+daomai run --strict tests/test_fnpanel.tg
+```
+
+A passing interpreter test does not verify window creation, rendering, or input handling.
+
+### Screenshot comparison
+
+Keep one reference screenshot of the original app per major view. After each wave:
+1. Build and launch the native exe.
+2. Reproduce the same app state as the reference screenshot.
+3. Capture the Tigr screenshot (`System.Drawing.Graphics.CopyFromScreen` on Windows).
+4. Compare side-by-side: check all panels present, button positions, sliders, tabs, context menus.
+5. Record gaps in `work/port-gaps.md` (gitignored). Resolve all gaps before closing the wave.
+
+### Wave completion checklist
+
+- [ ] Original Rust/egui components inspected.
+- [ ] All components in scope are PORTED + TESTED.
+- [ ] Main window (`window_windows.tg` or equivalent) imports each new component.
+- [ ] Each component initialized in app setup, called from render loop.
+- [ ] No simulator-only or test-only integration.
+- [ ] Native build succeeds; exact build command recorded.
+- [ ] Native exe launched; components visibly rendered.
+- [ ] Screenshot vs original: all panels, controls, and interactions match.
+- [ ] Previously completed features regression-tested.
+- [ ] `work/port-gaps.md` has zero OPEN items.
+- [ ] No temp files, notes, or diagnostics committed to git.
+
+### Common mistakes
+
+| Mistake | Root cause | Prevention |
+|---|---|---|
+| Component ported but invisible | Only tested in isolation, never called from render loop | Trace the execution chain; require WIRED + VERIFIED before DONE |
+| Unit tests pass → declared done | Tests validate logic, not production integration | Build native + screenshot comparison required |
+| Wiring deferred to next wave | Integration treated as optional | Implementation and integration must be in the same wave |
+| Simulator passes, real device skipped | Mock data easier than real device | Verify both; note real-device gaps explicitly |
+| Import present but component not rendered | Static reference ≠ runtime execution | Inspect render loop body, not just imports |
+| Previous features broken | Each wave tested in isolation | Run production smoke test after every wave |
+
+**Example — DaoMaiViewPhone FnPanel (Wave G failure):**
+`fnpanel.tg` ported, 69/69 unit tests passed, wave marked DONE.
+Result: right-side control panel completely absent in running app.
+Cause: `window_windows.tg` never imported or called `fnpanel.tg`.
+Fix required: add import + render call + layout region + state init + re-verify screenshot.
 
 ## Project layout
 
