@@ -1,13 +1,16 @@
 """JSON-RPC lifecycle and read-only MCP tool dispatch."""
 
+import fs
 from tigr_json import JsonObject
-from anything import CaseMismatch, GoPortPlan, PythonPortPlan, analyze_go_project, analyze_go_target
+from anything import CaseMismatch, GoPortPlan, PythonHotspotReport, PythonPortPlan, analyze_go_project, analyze_go_target
+from anything import rank_python_profile, read_python_pstats
 from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 from json_wire import framed_object, json_string, json_text
 from toolkit_version import TOOLKIT_VERSION
 from go_tool import go_plan_fields
 from plan_json import path_array
 from python_tool import python_plan_fields
+from python_profile_json import python_profile_fields
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (
@@ -23,6 +26,11 @@ _TOOL_CATALOG: str = '{"tools":[' + (
     '"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
     '"entries":{"type":"array","items":{"type":"string"},"maxItems":256}},"required":["root","files"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
+    '{"name":"rank_python_profile","description":"Rank project functions using an existing CPython cProfile recording and a source inventory.",' +
+    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"profile":{"type":"string"},"sourceRoot":{"type":"string"},' +
+    '"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":256},' +
+    '"entries":{"type":"array","items":{"type":"string"},"maxItems":256}},' +
+    '"required":["root","files","profile"],"additionalProperties":false},"annotations":{"readOnlyHint":true}},' +
     '{"name":"diff_recordings","description":"Compare two existing CLI recordings from a port.",' +
     '"inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"candidate":{"type":"string"}},"required":["reference","candidate"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
@@ -68,6 +76,8 @@ def _tool(name: str, args: JsonObject) -> str:
             return _analyze_go(args)
         if name == "analyze_python":
             return _analyze_python(args)
+        if name == "rank_python_profile":
+            return _rank_python_profile(args)
         if len(args.values) != 2:
             raise ValueError("expected reference and candidate")
         reference: str = _argument(args, "reference")
@@ -108,16 +118,37 @@ def _go_result(plan: GoPortPlan) -> str:
     return _tool_result(report, '"report":' + json_string(report) + "," + go_plan_fields(plan), False)
 
 
-def _analyze_python(args: JsonObject) -> str:
-    if not args.has("root") or not args.has("files") or len(args.values) != 2 + int(args.has("sourceRoot")) + int(args.has("entries")):
-        raise ValueError("expected root, files and optional sourceRoot and entries")
-    root: str = _argument(args, "root")
+def _python_plan(root: str, args: JsonObject) -> PythonPortPlan:
     prefix: str = _argument(args, "sourceRoot") if args.has("sourceRoot") else ""
     files: list[str] = path_array(args.raw("files", ""))
     entries: list[str] = path_array(args.raw("entries", "[]"))
-    plan: PythonPortPlan = python_tool_plan(root, prefix, files, entries)
+    return python_tool_plan(root, prefix, files, entries)
+
+
+def _analyze_python(args: JsonObject) -> str:
+    if not args.has("root") or not args.has("files") or len(args.values) != 2 + int(args.has("sourceRoot")) + int(args.has("entries")):
+        raise ValueError("expected root, files and optional sourceRoot and entries")
+    plan: PythonPortPlan = _python_plan(_argument(args, "root"), args)
     report: str = python_report(plan)
     return _tool_result(report, '"report":' + json_string(report) + "," + python_plan_fields(plan), False)
+
+
+def _rank_python_profile(args: JsonObject) -> str:
+    if not args.has("root") or not args.has("files") or not args.has("profile") or len(args.values) != 3 + int(args.has("sourceRoot")) + int(args.has("entries")):
+        raise ValueError("expected root, files, profile and optional sourceRoot and entries")
+    root: str = _argument(args, "root")
+    profile: str = _argument(args, "profile")
+    if profile == "" or not fs.exists(profile) or fs.exists(profile + "/"):
+        raise ValueError("expected an existing cProfile file")
+    plan: PythonPortPlan = _python_plan(root, args)
+    report: PythonHotspotReport = rank_python_profile(root, plan, read_python_pstats(profile))
+    if report.matched_functions == 0:
+        raise ValueError("cProfile file has no functions from the supplied inventory")
+    summary: str = "Measured " + str(report.matched_functions) + " project functions"
+    if len(report.candidates) > 0:
+        best = report.candidates[0]
+        summary += ". First port candidate: " + best.path + ":" + best.function.location.name
+    return _tool_result(summary, python_profile_fields(report), False)
 
 
 def _valid_id(token: str) -> bool:
@@ -174,7 +205,7 @@ class McpSession:
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_go", "analyze_python", "diff_recordings", "diff_library_recordings"]:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings"]:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

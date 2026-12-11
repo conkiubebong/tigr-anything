@@ -1,0 +1,30 @@
+"""Shared JSON encoding for CLI and MCP Python profile reports."""
+
+from anything import PythonCallMetrics, PythonHotspot, PythonHotspotReport
+from json_wire import json_string
+
+
+def _metrics_json(metrics: PythonCallMetrics) -> str:
+    return ('{"calls":' + str(metrics.calls) + ',"primitiveCalls":' + str(metrics.primitive_calls) +
+            ',"selfNs":' + str(metrics.self_ns) + ',"cumulativeNs":' + str(metrics.cumulative_ns) + '}')
+
+
+def _hotspots_json(rows: list[PythonHotspot]) -> str:
+    items: list[str] = []
+    for row in rows:
+        callers: list[str] = []
+        for caller in row.function.callers:
+            callers.append('{"file":' + json_string(caller.location.file) + ',"line":' + str(caller.location.line) +
+                           ',"name":' + json_string(caller.location.name) + ',"metrics":' + _metrics_json(caller.metrics) + '}')
+        items.append('{"file":' + json_string(row.path) + ',"line":' + str(row.function.location.line) +
+                     ',"name":' + json_string(row.function.location.name) + ',"group":' + json_string(row.group_id) +
+                     ',"sharePermille":' + str(row.share_permille) + ',"restriction":' + json_string(row.restriction) +
+                     ',"metrics":' + _metrics_json(row.function.metrics) + ',"callers":[' + ",".join(callers) + ']}')
+    return "[" + ",".join(items) + "]"
+
+
+def python_profile_fields(report: PythonHotspotReport) -> str:
+    """Encode the profiling schema and measurements as JSON object fields."""
+    return ('"schema":"tigr-anything/python-profile@1","projectSelfNs":' + str(report.project_self_ns) +
+            ',"matchedFunctions":' + str(report.matched_functions) + ',"hotspots":' + _hotspots_json(report.hotspots) +
+            ',"candidates":' + _hotspots_json(report.candidates))

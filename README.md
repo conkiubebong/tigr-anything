@@ -10,7 +10,7 @@
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
 | Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
-| Native MCP server | Stdio tools for Rust, Go and Python source analysis and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
+| Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
 
@@ -107,6 +107,7 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | `analyze_rust` | `root`, optional `entry` | The same dependency-first report as CLI `analyze-rust`. |
 | `analyze_go` | `root`, `files`, optional `target` object with `goos`, `goarch` and optional `tags` | CLI-equivalent report plus structured module, packages, command entries, waves and starts. With a target it includes `excludedFiles`. |
 | `analyze_python` | `root`, `files`, optional `sourceRoot` and `entries` | CLI-equivalent report plus structured `entryPaths`, `startHere`, `groups` and `units`, including import, risk and wave data. |
+| `rank_python_profile` | `root`, `files`, `profile`, optional `sourceRoot` and `entries` | Reads an existing CPython `.pstats` file and returns the same structured hotspot and candidate report as CLI `profile-python`. |
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
 | `diff_library_recordings` | `reference`, `candidate` | Match boolean and the same library-call mismatch report as CLI `diff-library`. |
 
@@ -201,6 +202,8 @@ project="$PWD/tests/fixtures/python_profile"
 On Windows use `tigr-anything.exe` and pass the path to a native CPython executable. Supply an absolute project root for attribution, a new `.pstats` file in scratch, and the same inventory and optional `--source-root` and `--entry` flags as `analyze-python`. After `--`, pass a Python script path or `-m module` followed by literal workload arguments. The workload inherits the current working directory and runs with empty stdin.
 
 The CLI prints one `tigr-anything/python-profile@1` JSON report on success. It lists the top 20 measured hotspots and top 20 eligible candidates with call counts, self and cumulative nanoseconds, caller records, and the share of project self time. It returns status 2 when the workload fails, times out, or has no functions in the inventory. Child output is captured by the runner. The profile file may be empty or incomplete after a failed run. Use a fresh path for each attempt.
+
+To rank an existing `.pstats` file through MCP, call `rank_python_profile` with the profile path and the same project root and file inventory. Read `structuredContent.candidates` for port candidates and `structuredContent.hotspots` for measured functions. The tool reads the profile and sources under the server's OS permissions. It reports a tool error for missing or malformed stats or when none of the functions appear in the inventory.
 
 ### Profile through the Tigr API
 

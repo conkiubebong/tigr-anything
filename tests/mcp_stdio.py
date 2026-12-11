@@ -68,10 +68,12 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "diff_recordings", "diff_library_recordings"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings"]
         assert tools[1]["inputSchema"]["required"] == ["root", "files"]
         assert tools[1]["annotations"]["readOnlyHint"] is True
         assert tools[2]["inputSchema"]["required"] == ["root", "files"]
+        assert tools[3]["inputSchema"]["required"] == ["root", "files", "profile"]
+        assert tools[3]["annotations"]["readOnlyHint"] is True
         if go_oracle is not None:
             verify_go_tools(cli, fixture.parent / "go_project", scratch, go_oracle, result, env)
 
@@ -134,6 +136,37 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
             invalid = subprocess.run([cli, "analyze-python", str(python_root), *args], cwd=scratch, env=env, capture_output=True)
             assert invalid.returncode == 2, invalid
         print("PASS Python CLI and MCP dependency graphs, source root, explicit entry and invalid paths")
+
+        profiled = scratch / "profile sources"
+        shutil.copytree(fixture.parent / "python_profile", profiled, dirs_exist_ok=True)
+        stats = scratch / "profile.pstats"
+        inventory = ["bench.py", "payload.py"]
+        measured = subprocess.check_output([
+            cli, "profile-python", sys.executable, profiled, stats, "10000",
+            "--entry", "bench.py", *inventory, "--", profiled / "bench.py", "250000",
+        ], cwd=scratch, env=env, timeout=20)
+        expected_profile = json.loads(measured)
+        original_stats = stats.read_bytes()
+        profile_args = {"root": str(profiled), "files": inventory, "entries": ["bench.py"], "profile": str(stats)}
+        profile_result = result(45, "rank_python_profile", profile_args)
+        assert not profile_result.get("isError"), profile_result
+        assert profile_result["structuredContent"] == expected_profile
+        assert profile_result["structuredContent"]["candidates"][0]["name"] == "hot_loop"
+        assert "payload.py:hot_loop" in profile_result["content"][0]["text"]
+        assert stats.read_bytes() == original_stats
+
+        malformed = scratch / "malformed.pstats"
+        malformed.write_bytes(b"invalid pstats")
+        (profiled / "another.py").write_text("def another():\n    return 1\n", encoding="utf-8")
+        for index, overrides in enumerate((
+            {"profile": ""}, {"profile": 7}, {"profile": "\u0000"}, {"profile": str(scratch / "missing.pstats")},
+            {"profile": str(scratch)}, {"profile": str(malformed)}, {"files": []},
+            {"files": ["another.py"], "entries": []}, {"extra": True},
+        ), 46):
+            response = result(index, "rank_python_profile", {**profile_args, **overrides})
+            assert response["isError"] and "structuredContent" not in response, response
+        assert result(55, "rank_python_profile", profile_args)["structuredContent"] == expected_profile
+        print("PASS MCP profile report matches CLI, preserves saved stats and rejects invalid profile inputs")
 
         for candidate, expected in (("matching.tac", 0), ("regressed.tac", 1)):
             native = subprocess.run([cli, "diff", "reference.tac", candidate], cwd=scratch, env=env, capture_output=True)
