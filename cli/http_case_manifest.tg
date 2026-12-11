@@ -75,3 +75,10 @@ def read_http_manifest(path: str) -> list[CliInvocation]:
         cases.append(CliInvocation(name, ["HTTP1", method], wire))
     validate_invocations(cases)
     return cases
+
+
+def readiness_request(path: str) -> list[int]:
+    """Build an exact GET for an optional application-readiness endpoint."""
+    if path == "":
+        return []
+    return _request("GET", path, JsonObject(), [])

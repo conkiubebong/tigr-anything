@@ -12,6 +12,8 @@ from toolkit_version import TOOLKIT_VERSION
 from profile_commands import profile_command
 from go_profile_command import rank_go_profile
 from go_profile_capture import profile_go
+from http_case_manifest import readiness_request
+from http_seed import read_http_seed
 from http_commands import HttpServiceLaunch, record_http, replay_http
 from http_worker import http_ready_worker, http_worker
 
@@ -28,8 +30,8 @@ def _usage() -> None:
     print("       tigr-anything rank-go-profile <project-root> <pprof.raw> [--target GOOS GOARCH] [--tag TAG]... <files...>")
     print("       tigr-anything record-http <port> <cases.json> <reference.tac> <timeout-ms>")
     print("       tigr-anything replay-http <port> <reference.tac> <timeout-ms>")
-    print("       tigr-anything record-http-app <port> <cases.json> <reference.tac> <request-ms> <startup-ms> <original-cwd> <repeat-cwd> <service-exe> [args...]")
-    print("       tigr-anything replay-http-app <port> <reference.tac> <request-ms> <startup-ms> <candidate-cwd> <service-exe> [args...]")
+    print("       tigr-anything record-http-app <port> <cases.json> <reference.tac> <request-ms> <startup-ms> <original-cwd> <repeat-cwd> [--seed FILE] [--ready-path PATH] <service-exe> [args...]")
+    print("       tigr-anything replay-http-app <port> <reference.tac> <request-ms> <startup-ms> <candidate-cwd> [--seed FILE] [--ready-path PATH] <service-exe> [args...]")
     print("       tigr-anything --help | --version")
 
 
@@ -45,13 +47,27 @@ def _number(token: str, minimum: int, maximum: int, name: str) -> int:
     return number
 
 
-def _workspace_key(path: str) -> str:
-    value: str = path.replace("\\", "/")
-    while len(value) > 1 and value.endswith("/"):
-        value = value[:len(value) - 1]
-    if (len(value) > 1 and value[1] == ":") or value.startswith("//"):
-        return value.lower()
-    return value
+def _http_launch(cwd: str, startup_ms: int, args: list[str]) -> HttpServiceLaunch:
+    seed: str = ""
+    ready: str = ""
+    i: int = 0
+    while i < len(args) and args[i].startswith("--"):
+        if i + 1 >= len(args) or args[i + 1] == "":
+            raise ValueError("missing managed HTTP option value: " + args[i])
+        if args[i] == "--seed" and seed == "":
+            seed = args[i + 1]
+        elif args[i] == "--ready-path" and ready == "":
+            ready = args[i + 1]
+        else:
+            raise ValueError("unsupported or repeated managed HTTP option: " + args[i])
+        i += 2
+    if i >= len(args) or args[i] == "":
+        raise ValueError("managed HTTP requires a service executable")
+    launch: HttpServiceLaunch = HttpServiceLaunch(args[i], args[i + 1:], cwd, startup_ms)
+    launch.ready = readiness_request(ready)
+    if seed != "":
+        launch.seeds = read_http_seed(seed)
+    return launch
 
 
 def _snapshot(path: str) -> list[CliCase]:
@@ -178,17 +194,15 @@ def main(args: list[str]) -> int:
             return replay_http(_number(args[1], 1, 65535, "port"), args[2], _number(args[3], 1, 2147483647, "timeout"),
                                HttpServiceLaunch("", [], "", 0))
         if command == "record-http-app" and len(args) >= 9:
-            if args[8] == "" or _workspace_key(args[6]) == _workspace_key(args[7]):
-                raise ValueError("managed record requires a service executable and two distinct workspaces")
             startup_ms: int = _number(args[5], 1, 2147483647, "startup timeout")
-            original = HttpServiceLaunch(args[8], args[9:], args[6], startup_ms)
-            repeat = HttpServiceLaunch(args[8], args[9:], args[7], startup_ms)
+            original = _http_launch(args[6], startup_ms, args[8:])
+            repeat = HttpServiceLaunch(original.executable, original.args, args[7], startup_ms)
+            repeat.ready = original.ready
+            repeat.seeds = original.seeds
             return record_http(_number(args[1], 1, 65535, "port"), args[2], args[3],
                                _number(args[4], 1, 2147483647, "request timeout"), original, repeat)
         if command == "replay-http-app" and len(args) >= 7:
-            if args[6] == "":
-                raise ValueError("managed replay requires a service executable")
-            service = HttpServiceLaunch(args[6], args[7:], args[5], _number(args[4], 1, 2147483647, "startup timeout"))
+            service = _http_launch(args[5], _number(args[4], 1, 2147483647, "startup timeout"), args[6:])
             return replay_http(_number(args[1], 1, 65535, "port"), args[2],
                                _number(args[3], 1, 2147483647, "request timeout"), service)
         if command == "--http-ready-worker" and len(args) == 2:

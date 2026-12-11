@@ -83,6 +83,74 @@ def main():
     assert (candidate_dir / "counter.txt").read_text() == "2"
     print("PASS startup timeout, missing executable, occupied port and unchanged recording")
 
+    seeded_original, seeded_repeat, seeded_candidate, blocked, unready = (
+        root / name for name in ("seeded original", "seeded repeat", "seeded candidate", "blocked", "unready")
+    )
+    for directory in (seeded_original, seeded_repeat, seeded_candidate, blocked, unready):
+        directory.mkdir()
+    seed_root = root / "snapshot nguồn"
+    (seed_root / "state").mkdir(parents=True)
+    (seed_root / "state/start.txt").write_text("7")
+    payload = bytes(range(256)) * 17
+    (seed_root / "bytes.bin").write_bytes(payload)
+    seed = root / "seed.json"
+
+    def write_seed(*files):
+        seed.write_text(json.dumps({"root": str(seed_root), "files": files}), encoding="utf-8")
+
+    write_seed("state/start.txt", "bytes.bin")
+    seeded = root / "seeded.tac"
+    opts = ("--seed", seed, "--ready-path", "/ready")
+    assert run("record-http-app", str(free_port()), manifest, seeded, "3000", "5000",
+               seeded_original, seeded_repeat, *opts, python, service, "{port}") == "record-http passed 2 cases\n"
+    assert run("replay-http-app", str(free_port()), seeded, "3000", "5000",
+               seeded_candidate, *opts, candidate, "{port}") == "replay-http passed 2 cases\n"
+    for directory in (seeded_original, seeded_repeat, seeded_candidate):
+        assert (directory / "readiness.probes").read_text() == "3"
+        assert (directory / "counter.txt").read_text() == "9"
+        assert (directory / "bytes.bin").read_bytes() == payload
+    assert (seed_root / "state/start.txt").read_text() == "7"
+    print("PASS shared UTF-8 snapshot path, nested and binary seed files, and 503/503/200 readiness")
+
+    assert "already exists" in run("record-http-app", str(free_port()), manifest, seeded, "500", "500",
+                                   blocked, seeded_repeat, *opts, python, service, "{port}", code=2)
+    assert not list(blocked.iterdir())
+    before = seeded.read_bytes()
+    assert "readiness timed out" in run("replay-http-app", str(free_port()), seeded, "3000", "1000",
+                                        unready, "--seed", seed, "--ready-path", "/unready",
+                                        python, service, "{port}", code=2)
+    assert (unready / "descendant.started").exists()
+    assert not (unready / "counter.txt").exists()
+    assert seeded.read_bytes() == before
+
+    write_seed("../cases.json")
+    assert "invalid HTTP seed path" in run("replay-http-app", str(free_port()), seeded, "500", "500",
+                                           blocked, "--seed", seed, candidate, "{port}", code=2)
+    write_seed("state/start.txt", "state/start.txt")
+    assert "duplicate HTTP seed path" in run("replay-http-app", str(free_port()), seeded, "500", "500",
+                                             blocked, "--seed", seed, candidate, "{port}", code=2)
+    assert not list(blocked.iterdir())
+    print("PASS preflight before either sweep, readiness timeout, traversal and duplicate rejection")
+
+    try:
+        (seed_root / "outside").symlink_to(manifest)
+    except OSError as error:
+        if sys.platform != "win32" or getattr(error, "winerror", None) != 1314:
+            raise
+        print("SKIP symlink cases: Windows process lacks symlink creation privilege")
+    else:
+        write_seed("outside")
+        assert "outside the root" in run("replay-http-app", str(free_port()), seeded, "500", "500",
+                                         blocked, "--seed", seed, candidate, "{port}", code=2)
+        (blocked / "state").symlink_to(seed_root / "state", target_is_directory=True)
+        write_seed("state/start.txt")
+        assert "outside the workspace" in run("replay-http-app", str(free_port()), seeded, "500", "500",
+                                              blocked, "--seed", seed, candidate, "{port}", code=2)
+        assert "distinct workspaces" in run("record-http-app", str(free_port()), manifest, seeded, "500", "500",
+                                            seed_root / "state", blocked / "state",
+                                            python, service, "{port}", code=2)
+        print("PASS source and destination symlink escapes and workspace alias rejected")
+
 
 if __name__ == "__main__":
     main()

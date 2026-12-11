@@ -20,12 +20,29 @@ class Original(BaseHTTPRequestHandler):
             time.sleep(6)
             Path("request.finished").write_text("1")
             return
+        if self.path in ("/ready", "/unready"):
+            probes = Path("readiness.probes")
+            count = int(probes.read_text()) + 1 if probes.exists() else 1
+            probes.write_text(str(count))
+            if self.path == "/ready" and count >= 3:
+                Path("ready.flag").write_text("1")
+                self.reply(200, b"ready")
+            else:
+                self.reply(503, b"starting")
+            return
         assert self.path == "/count"
         counter = Path("counter.txt")
-        value = 1 + (int(counter.read_text()) if counter.exists() else 0)
+        seed = Path("state/start.txt")
+        if seed.exists() and not Path("ready.flag").exists():
+            self.reply(503, b"premature")
+            return
+        initial = int(seed.read_text()) if seed.exists() else 0
+        value = 1 + (int(counter.read_text()) if counter.exists() else initial)
         counter.write_text(str(value))
-        body = str(value).encode()
-        self.send_response(200)
+        self.reply(200, str(value).encode())
+
+    def reply(self, status, body):
+        self.send_response(status)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")

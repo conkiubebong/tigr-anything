@@ -40,18 +40,7 @@ def executable_path() -> str:
         count: int = int(_module_name(0, buffer, u32(32768)))
         if count == 0 or count == 32768:
             raise OSError("cannot resolve toolkit executable")
-        pieces: list[str] = []
-        i: int = 0
-        while i < count:
-            code: int = int(mem.read_u16(buffer + 2 * i))
-            i += 1
-            if code >= 55296 and code <= 56319 and i < count:
-                second: int = int(mem.read_u16(buffer + 2 * i))
-                if second >= 56320 and second <= 57343:
-                    code = 65536 + (code - 55296) * 1024 + second - 56320
-                    i += 1
-            pieces.append(chr(code))
-        return "".join(pieces)
+        return wide_path_text(buffer, count)
     finally:
         mem.free(buffer)
 
@@ -147,3 +136,19 @@ def allocate_buffer(size: int) -> int:
 def free_buffer(ptr: int) -> None:
     """Release the native buffer."""
     mem.free(ptr)
+
+
+def wide_path_text(buffer: int, count: int) -> str:
+    """Decode native UTF-16 path units from the caller-owned buffer."""
+    pieces: list[str] = []
+    i: int = 0
+    while i < count:
+        code: int = int(mem.read_u16(buffer + 2 * i))
+        i += 1
+        if code >= 55296 and code <= 56319 and i < count:
+            second: int = int(mem.read_u16(buffer + 2 * i))
+            if second >= 56320 and second <= 57343:
+                code = 65536 + (code - 55296) * 1024 + second - 56320
+                i += 1
+        pieces.append(chr(code))
+    return "".join(pieces)

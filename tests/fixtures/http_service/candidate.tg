@@ -12,13 +12,33 @@ def reply(client: int) -> None:
         if incoming == "":
             return
         request += incoming
+    if request.startswith("GET /ready HTTP/1.1\r\n"):
+        probes: int = int(fs.read_text("readiness.probes")) if fs.exists("readiness.probes") else 0
+        probes += 1
+        fs.write_text("readiness.probes", str(probes))
+        if probes < 3:
+            send_response(client, "503 Service Unavailable", "starting")
+        else:
+            fs.write_text("ready.flag", "1")
+            send_response(client, "200 OK", "ready")
+        return
     if not request.startswith("GET /count HTTP/1.1\r\n"):
         return
-    count: int = int(fs.read_text("counter.txt")) if fs.exists("counter.txt") else 0
+    initial: int = 0
+    if fs.exists("state/start.txt"):
+        if not fs.exists("ready.flag"):
+            send_response(client, "503 Service Unavailable", "premature")
+            return
+        initial = int(fs.read_text("state/start.txt"))
+    count: int = int(fs.read_text("counter.txt")) if fs.exists("counter.txt") else initial
     count += 1
     body: str = str(count)
     fs.write_text("counter.txt", body)
-    response: str = ("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
+    send_response(client, "200 OK", body)
+
+
+def send_response(client: int, status: str, body: str) -> None:
+    response: str = ("HTTP/1.1 " + status + "\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
                      str(len(body)) + "\r\n\r\n" + body)
     offset: int = 0
     while offset < len(response):

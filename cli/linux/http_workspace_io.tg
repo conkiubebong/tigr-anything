@@ -1,0 +1,82 @@
+"""Linux path resolution and exclusive seed-file transfer."""
+
+import mem
+from anything.process_linux import _allocate, _c_string, _close, _create_file, _free, _read_stream, _write_input
+from json_wire import utf8_line
+
+
+@extern("C", dll="libc.so.6", name="realpath")
+def _realpath(path: int, resolved: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="fstat")
+def _stat(fd: i32, info: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="mkdir")
+def _mkdir(path: int, mode: i32) -> i32:
+    pass
+
+
+def workspace_path(path: str) -> str:
+    """Resolve a workspace path through the local filesystem."""
+    source: int = _c_string(path)
+    # Linux PATH_MAX includes the terminating zero.
+    resolved: int = _allocate(4096)
+    try:
+        if _realpath(source, resolved) == 0:
+            raise OSError("cannot resolve HTTP workspace path: " + path)
+        data: list[int] = []
+        i: int = 0
+        while mem.read_u8(resolved + i) != 0:
+            data.append(mem.read_u8(resolved + i))
+            i += 1
+        return utf8_line(data)
+    finally:
+        _free(resolved)
+        _free(source)
+
+
+def load_seed_file(path: str) -> list[int]:
+    """Read a bounded, regular file without blocking on a pipe or device."""
+    source: int = _c_string(path)
+    fd: int = int(_create_file(source, 526336, 0))  # O_CLOEXEC | O_NONBLOCK | O_RDONLY
+    _free(source)
+    if fd < 0:
+        raise OSError("cannot open HTTP seed file: " + path)
+    info: int = _allocate(144)
+    try:
+        data: list[int] = []
+        # The st_mode field is at offset 24 on the supported glibc x64 ABI.
+        if _stat(i32(fd), info) != i32(0) or (mem.read_u32(info + 24) & 61440) != 32768 or _read_stream(fd, data) != 0:
+            raise OSError("invalid or unreadable HTTP seed file: " + path)
+        return data
+    finally:
+        _free(info)
+        _close(fd)
+
+
+def create_seed_directory(path: str) -> None:
+    """Create one missing private subdirectory."""
+    name: int = _c_string(path)
+    try:
+        if _mkdir(name, i32(448)) != i32(0):
+            raise OSError("cannot create HTTP seed directory: " + path)
+    finally:
+        _free(name)
+
+
+def write_new_seed_file(path: str, data: list[int]) -> None:
+    """Create a previously absent local file without following an existing link."""
+    name: int = _c_string(path)
+    fd: int = int(_create_file(name, 524481, 384))  # O_CLOEXEC | O_EXCL | O_CREAT | O_WRONLY
+    _free(name)
+    if fd < 0:
+        raise OSError("cannot create new HTTP seed file: " + path)
+    try:
+        if _write_input(fd, data) != 0:
+            raise OSError("cannot write HTTP seed file: " + path)
+    finally:
+        _close(fd)

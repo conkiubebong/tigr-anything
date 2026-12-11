@@ -1,0 +1,84 @@
+"""Windows path resolution and exclusive seed-file transfer."""
+
+import mem
+from anything.process_windows import _capture_stream, _close, _open, _wide, _write_input
+from http_io import wide_path_text
+
+
+@extern("C", dll="kernel32.dll", name="GetFinalPathNameByHandleW")
+def _final_name(handle: int, buffer: int, size: u32, flags: u32) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetFileType")
+def _file_type(handle: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="CreateDirectoryW")
+def _mkdir(path: int, attributes: int) -> i32:
+    pass
+
+
+def _open_path(path: str, access: int, create: int, flags: int) -> int:
+    wide: int = _wide(path)
+    try:
+        return _open(wide, access, 7, 0, create, flags, 0)
+    finally:
+        mem.free(wide)
+
+
+def workspace_path(path: str) -> str:
+    """Resolve a workspace path using the filesystem and Windows case rules."""
+    handle: int = _open_path(path, 0, 3, 33554432)
+    if handle == -1:
+        raise OSError("cannot resolve HTTP workspace path: " + path)
+    buffer: int = mem.alloc(65536)
+    try:
+        size: int = int(_final_name(handle, buffer, u32(32768), u32(0)))
+        if size == 0 or size >= 32768:
+            raise OSError("cannot resolve HTTP workspace path: " + path)
+        return wide_path_text(buffer, size).replace("\\", "/").lower()
+    finally:
+        mem.free(buffer)
+        _close(handle)
+
+
+def load_seed_file(path: str) -> list[int]:
+    """Read an ordinary local file using the bounded process stream reader."""
+    handle: int = _open_path(path, 2147483648, 3, 128)
+    if handle == -1:
+        raise OSError("cannot open HTTP seed file: " + path)
+    info: int = mem.alloc(8)
+    try:
+        data: list[int] = []
+        if _file_type(handle) != u32(1) or _capture_stream(handle, info, data) != 0:
+            raise OSError("invalid or unreadable HTTP seed file: " + path)
+        return data
+    finally:
+        mem.free(info)
+        _close(handle)
+
+
+def create_seed_directory(path: str) -> None:
+    """Create one missing subdirectory."""
+    wide: int = _wide(path)
+    try:
+        if _mkdir(wide, 0) == i32(0):
+            raise OSError("cannot create HTTP seed directory: " + path)
+    finally:
+        mem.free(wide)
+
+
+def write_new_seed_file(path: str, data: list[int]) -> None:
+    """Create a previously absent local file without following an existing link."""
+    handle: int = _open_path(path, 1073741824, 1, 128)
+    if handle == -1:
+        raise OSError("cannot create new HTTP seed file: " + path)
+    info: int = mem.alloc(4)
+    try:
+        if _write_input(handle, data, info) != 0:
+            raise OSError("cannot write HTTP seed file: " + path)
+    finally:
+        mem.free(info)
+        _close(handle)

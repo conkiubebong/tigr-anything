@@ -1,0 +1,115 @@
+"""Snapshot named seed files before running any managed HTTP service."""
+
+import fs
+from http_workspace_io import create_seed_directory, load_seed_file, workspace_path, write_new_seed_file
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+class HttpSeedFile:
+    """A workspace-relative path and immutable bytes read before launching a service."""
+    relative: str
+    data: list[int]
+
+    def __init__(self, relative: str, data: list[int]):
+        """Store a portable path and source file snapshot."""
+        self.relative = relative
+        self.data = data
+
+
+def _relative(value: str) -> str:
+    parts: list[str] = value.split("/")
+    for part in parts:
+        if part in ["", ".", ".."] or part.endswith(" ") or part.endswith("."):
+            raise ValueError("invalid HTTP seed path: " + value)
+        for char in part:
+            if ord(char) < 32 or char in '\\:<>*?"|':
+                raise ValueError("invalid HTTP seed path: " + value)
+        stem: str = part.split(".")[0].upper()
+        if stem in ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"] or (len(stem) == 4 and
+                (stem.startswith("COM") or stem.startswith("LPT")) and stem[3] in "0123456789"):
+            raise ValueError("invalid HTTP seed path: " + value)
+    return value
+
+
+def absolute_workspace_path(path: str) -> bool:
+    """Check that a path is absolute on the supported hosts and has no NUL."""
+    value: str = path.replace("\\", "/")
+    return "\0" not in value and (value.startswith("/") or (len(value) >= 3 and value[1:3] == ":/"))
+
+
+def _within(root: str, path: str) -> bool:
+    prefix: str = root if root.endswith("/") else root + "/"
+    return path.startswith(prefix) and path != root
+
+
+def read_http_seed(path: str) -> list[HttpSeedFile]:
+    """Read a bounded inventory of regular files inside a resolved seed directory."""
+    if path == "" or "\0" in path or not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("HTTP seed manifest is not a file")
+    doc: JsonObject = framed_object(fs.read_text(path))
+    if len(doc.values) != 2 or not doc.has("root") or not doc.has("files"):
+        raise ValueError("HTTP seed requires root and files")
+    root: str = json_text(doc.raw("root", ""))
+    if not absolute_workspace_path(root):
+        raise ValueError("HTTP seed requires an absolute root")
+    if not fs.exists(root + "/"):
+        raise ValueError("HTTP seed root is not a directory")
+    canonical: str = workspace_path(root)
+    files: JsonArray = parse_array(doc.raw("files", ""))
+    if files.error_code != 0 or len(files.values) == 0 or len(files.values) > 256:
+        raise ValueError("HTTP seed requires 1 to 256 files")
+    snapshots: list[HttpSeedFile] = []
+    seen: set[str] = set()
+    total: int = 0
+    for token in files.values:
+        name: str = _relative(json_text(token))
+        key: str = name.lower() if canonical.startswith("//?/") else name
+        if key in seen:
+            raise ValueError("duplicate HTTP seed path: " + name)
+        seen.add(key)
+        source: str = root + "/" + name
+        if not _within(canonical, workspace_path(source)) or fs.exists(source + "/"):
+            raise ValueError("HTTP seed file is outside the root or is a directory: " + name)
+        data: list[int] = load_seed_file(source)
+        total += len(data)
+        if total > 33554432:
+            raise ValueError("HTTP seed exceeds 32 MiB")
+        snapshots.append(HttpSeedFile(name, data))
+    return snapshots
+
+
+def _target(cwd: str, anchor: str, relative: str, create: bool) -> str:
+    parts: list[str] = relative.split("/")
+    parent: str = cwd
+    for i in range(len(parts) - 1):
+        parent += "/" + parts[i]
+        if not fs.exists(parent):
+            if not create:
+                continue
+            create_seed_directory(parent)
+        if not fs.exists(parent + "/") or not _within(anchor, workspace_path(parent)):
+            raise ValueError("HTTP seed parent is outside the workspace or is a file: " + relative)
+    destination: str = cwd + "/" + relative
+    if fs.exists(destination):
+        raise ValueError("HTTP seed destination already exists: " + relative)
+    return destination
+
+
+def check_http_seed(cwd: str, files: list[HttpSeedFile]) -> str:
+    """Check every destination before starting a service and return its canonical workspace."""
+    if not absolute_workspace_path(cwd) or not fs.exists(cwd + "/"):
+        raise ValueError("managed HTTP service requires an absolute workspace directory")
+    anchor: str = workspace_path(cwd)
+    for file in files:
+        _target(cwd, anchor, file.relative, False)
+    return anchor
+
+
+def apply_http_seed(cwd: str, files: list[HttpSeedFile]) -> None:
+    """Write fresh files into the caller's workspace without overwriting existing files."""
+    if len(files) == 0:
+        return
+    anchor: str = workspace_path(cwd)
+    for file in files:
+        write_new_seed_file(_target(cwd, anchor, file.relative, True), file.data)

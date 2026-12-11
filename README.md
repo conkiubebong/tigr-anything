@@ -214,9 +214,26 @@ Use the managed commands when the toolkit should start the services itself:
   /scratch/candidate /absolute/tigr-server '{port}'
 ```
 
-Provide absolute executable and working-directory paths. Prepare each working directory with the same initial state before the run. Recording starts a new service for each sweep in the respective directory. Replay starts a single candidate service. The toolkit substitutes a standalone `{port}` argument with the specified port. Pick idle ports and use a service that can immediately rebind its recording port between sweeps. The candidate can use a different port.
+Provide absolute executable paths and create separate workspace directories before running the commands. Recording starts a fresh service for each sweep and replay starts one candidate. The toolkit substitutes a standalone `{port}` argument with the specified port. Pick idle ports and use a service that can immediately rebind the recording port between sweeps. The candidate can use a different port.
 
-The startup timeout waits for a loopback TCP connection. Each request has its own timeout. The toolkit stops the service and its descendants after a completed or failed sweep. Service stdout and stderr go to a sink. Clearing or seeding workspaces, application-specific readiness checks and environment overrides remain caller tasks.
+To initialize named files and wait for an application health check, add `--seed FILE` and `--ready-path PATH` before the executable:
+
+```sh
+./tigr-anything record-http-app 8081 cases.json reference.tac 5000 10000 \
+  /scratch/original-a /scratch/original-b --seed seed.json --ready-path /ready \
+  /absolute/original-server '{port}'
+./tigr-anything replay-http-app 8082 reference.tac 5000 10000 \
+  /scratch/candidate --seed seed.json --ready-path /ready \
+  /absolute/tigr-server '{port}'
+```
+
+```json
+{"root":"/absolute/snapshot","files":["state/start.txt","config.bin"]}
+```
+
+The seed manifest lists up to 256 regular files, with up to 16 MiB per file and 32 MiB total. The toolkit reads their exact bytes once per command. It checks both recording destinations before starting either sweep, creates missing parent directories and creates only new files. Use a fresh workspace for each sweep. Use the same seed manifest for replay, since the recording stores HTTP cases and observations. A failed transfer or launch may leave newly created files in the caller's workspace. Use directories under your control without concurrent edits.
+
+By default the startup timeout waits for a TCP listener. With `--ready-path`, the service must return a complete 2xx response to GET and close the connection. The health exchanges are separate from the recorded suite. Each recorded request has its own timeout. The toolkit stops the service and its descendants after a completed or failed sweep. Service stdout and stderr go to a sink. Environment overrides and external effects remain caller tasks.
 
 ## Compare saved HTTP responses
 

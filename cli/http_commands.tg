@@ -1,12 +1,13 @@
 """Record stable HTTP cases and replay their saved wire requests."""
 
 import fs
-from anything import CliCase, Difference, compare_http_response, decode_http_response, read_recording
+from anything import CliCase, Difference, HttpResponseCapture, compare_http_response, decode_http_response, read_recording
 from anything.cli_workflow import CliInvocation, recorded_inputs
 from anything.process_result import ProcessResult, check_process_input
 from anything.recording import encode_recording
 from http_case_manifest import read_http_manifest
 from http_io import executable_path
+from http_seed import HttpSeedFile, absolute_workspace_path, apply_http_seed, check_http_seed
 from workflow_host import publish_recording_bytes, run_process
 from http_service import ServiceProcess, service_clock, service_pause, service_running, start_service, stop_service
 
@@ -17,6 +18,8 @@ class HttpServiceLaunch:
     args: list[str]
     cwd: str
     startup_ms: int
+    ready: list[int]
+    seeds: list[HttpSeedFile]
 
     def __init__(self, executable: str, args: list[str], cwd: str, startup_ms: int):
         """Store a direct launch, or use an empty executable for a caller-managed service."""
@@ -24,6 +27,8 @@ class HttpServiceLaunch:
         self.args = args
         self.cwd = cwd
         self.startup_ms = startup_ms
+        self.ready = []
+        self.seeds = []
 
 
 def _capture(executable: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
@@ -45,17 +50,25 @@ def _capture(executable: str, port: int, inputs: list[CliInvocation], timeout_ms
     return result
 
 
-def _absolute(path: str) -> bool:
-    value: str = path.replace("\\", "/")
-    return value.startswith("/") or (len(value) >= 3 and value[1:3] == ":/")
-
-
 def _probe(worker: str, port: int, timeout_ms: int) -> bool:
     observed: ProcessResult = run_process(worker, ["--http-ready-worker", str(port)], [], timeout_ms)
     return observed.kind == "exit" and observed.capture.status == 0
 
 
-def _wait_ready(service: ServiceProcess, worker: str, port: int, timeout_ms: int) -> None:
+def _application_ready(worker: str, port: int, timeout_ms: int, request: list[int]) -> bool:
+    if len(request) == 0:
+        return _probe(worker, port, timeout_ms)
+    observed: ProcessResult = run_process(worker, ["--http-worker", str(port)], request, timeout_ms)
+    if observed.kind != "exit" or observed.capture.status != 0:
+        return False
+    try:
+        response: HttpResponseCapture = decode_http_response(observed.capture.stdout)
+        return 200 <= response.status < 300
+    except ValueError:
+        return False
+
+
+def _wait_ready(service: ServiceProcess, worker: str, port: int, timeout_ms: int, request: list[int]) -> None:
     started: int = service_clock(service)
     if started < 0:
         raise OSError("cannot read HTTP startup clock")
@@ -68,7 +81,7 @@ def _wait_ready(service: ServiceProcess, worker: str, port: int, timeout_ms: int
         remaining: int = timeout_ms - (now - started)
         if remaining <= 0:
             raise OSError("HTTP service readiness timed out")
-        if _probe(worker, port, min(250, remaining)) and service_running(service):
+        if _application_ready(worker, port, min(250, remaining), request) and service_running(service):
             return
         service_pause(min(25, remaining))
 
@@ -78,15 +91,16 @@ def _sweep(worker: str, port: int, inputs: list[CliInvocation], timeout_ms: int,
     if launch.executable == "":
         return _capture(worker, port, inputs, timeout_ms, phase)
     args: list[str] = [str(port) if arg == "{port}" else arg for arg in launch.args]
-    if not _absolute(launch.executable) or not _absolute(launch.cwd) or "\0" in launch.cwd or not fs.exists(launch.cwd + "/"):
+    if not absolute_workspace_path(launch.executable):
         raise ValueError("managed HTTP service requires an absolute executable and workspace")
     if check_process_input(launch.executable, args, [], launch.startup_ms) != "":
         raise ValueError("invalid managed HTTP service command")
     if _probe(worker, port, 1000):
         raise ValueError("HTTP service port is already listening")
+    apply_http_seed(launch.cwd, launch.seeds)
     service: ServiceProcess = start_service(launch.executable, args, launch.cwd)
     try:
-        _wait_ready(service, worker, port, launch.startup_ms)
+        _wait_ready(service, worker, port, launch.startup_ms, launch.ready)
         return _capture(worker, port, inputs, timeout_ms, phase)
     finally:
         stop_service(service)
@@ -112,6 +126,9 @@ def record_http(port: int, manifest: str, destination: str, timeout_ms: int,
                 original: HttpServiceLaunch, repeat: HttpServiceLaunch) -> int:
     """Record two stable semantic captures before publishing an HTTP suite."""
     inputs: list[CliInvocation] = read_http_manifest(manifest)
+    if original.executable != "":
+        if check_http_seed(original.cwd, original.seeds) == check_http_seed(repeat.cwd, repeat.seeds):
+            raise ValueError("managed record requires two distinct workspaces")
     executable: str = executable_path()
     baseline: list[CliCase] = _sweep(executable, port, inputs, timeout_ms, "original", original)
     if len(baseline) != len(inputs):
@@ -139,6 +156,8 @@ def replay_http(port: int, path: str, timeout_ms: int, candidate: HttpServiceLau
             raise ValueError("expected an HTTP suite recording")
         decode_http_response(case.result.stdout, case.args[1] == "HEAD")
     inputs: list[CliInvocation] = recorded_inputs(reference)
+    if candidate.executable != "":
+        check_http_seed(candidate.cwd, candidate.seeds)
     actual: list[CliCase] = _sweep(executable_path(), port, inputs, timeout_ms, "candidate", candidate)
     matched: bool = _matches(reference, actual)
     if len(actual) != len(inputs):
