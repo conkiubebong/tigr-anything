@@ -1,12 +1,13 @@
 """Record stable HTTP cases and replay their saved wire requests."""
 
 import fs
-from anything import CliCase, Difference, HttpResponseCapture, compare_http_response, decode_http_response, read_recording
+from anything import CliCase, Difference, HttpResponseCapture, decode_http_response, read_recording
 from anything.cli_workflow import CliInvocation, recorded_inputs
 from anything.process_result import ProcessResult, check_process_input
 from anything.recording import encode_recording
 from http_case_manifest import read_http_manifest
 from http_io import executable_path
+from http_normalization import compare_http_case
 from http_seed import HttpSeedFile, absolute_workspace_path, apply_http_seed, check_http_seed
 from workflow_host import publish_recording_bytes, run_process
 from http_service import ServiceProcess, service_clock, service_pause, service_running, start_service, stop_service
@@ -113,9 +114,9 @@ def _matches(reference: list[CliCase], comparison: list[CliCase]) -> bool:
     matched: bool = True
     for case in comparison:
         head: bool = case.args[1] == "HEAD"
-        differences: list[Difference] = compare_http_response(
+        differences: list[Difference] = compare_http_case(
             decode_http_response(expected[case.name].result.stdout, head),
-            decode_http_response(case.result.stdout, head))
+            decode_http_response(case.result.stdout, head), case.args)
         for item in differences:
             print(case.name, item.channel, item.offset)
             matched = False
@@ -152,7 +153,8 @@ def replay_http(port: int, path: str, timeout_ms: int, candidate: HttpServiceLau
         raise ValueError("HTTP recording file does not exist")
     reference: list[CliCase] = read_recording(path)
     for case in reference:
-        if len(case.args) != 2 or case.args[0] != "HTTP1" or case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
+        tagged: bool = len(case.args) == 2 or (len(case.args) == 3 and case.args[2] == "uuids")
+        if not tagged or case.args[0] != "HTTP1" or case.result.status != 0 or len(case.result.stderr) != 0 or len(case.stdin) == 0:
             raise ValueError("expected an HTTP suite recording")
         decode_http_response(case.result.stdout, case.args[1] == "HEAD")
     inputs: list[CliInvocation] = recorded_inputs(reference)

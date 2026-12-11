@@ -1,0 +1,71 @@
+"""Apply a saved HTTP comparison policy to decoded response fields."""
+
+from anything import Difference, HttpResponseCapture, compare_http_response
+from json_wire import utf8_line
+
+
+def _hex(byte: int) -> bool:
+    return 48 <= byte <= 57 or 65 <= byte <= 70 or 97 <= byte <= 102
+
+
+def _word(byte: int) -> bool:
+    # Preserve UUID-like values embedded in ASCII identifiers or adjacent to non-ASCII.
+    return 48 <= byte <= 57 or 65 <= byte <= 90 or 97 <= byte <= 122 or byte == 95 or byte >= 128
+
+
+def _uuid_at(data: list[int], start: int) -> bool:
+    end: int = start + 36
+    if end > len(data) or (start > 0 and _word(data[start - 1])) or (end < len(data) and _word(data[end])):
+        return False
+    for offset in range(36):
+        byte: int = data[start + offset]
+        if offset == 8 or offset == 13 or offset == 18 or offset == 23:
+            if byte != 45:
+                return False
+        elif not _hex(byte):
+            return False
+    return True
+
+
+def _canonical_uuids(data: list[int]) -> list[int]:
+    # Keep byte offsets stable and prevent literal "[..]" from matching a UUID.
+    result: list[int] = []
+    i: int = 0
+    while i < len(data):
+        if _hex(data[i]) and _uuid_at(data, i):
+            result.extend([ord(char) for char in "00000000-0000-0000-0000-000000000000"])
+            i += 36
+        else:
+            result.append(data[i])
+            i += 1
+    return result
+
+
+def _headers(source: dict[str, str]) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for name in source.keys():
+        normalized[name] = "".join([chr(byte) for byte in _canonical_uuids([ord(ch) for ch in source[name]])])
+    return normalized
+
+
+def _text_pair(left: list[int], right: list[int]) -> bool:
+    try:
+        utf8_line(left)
+        utf8_line(right)
+        return True
+    except ValueError:
+        return False
+
+
+def compare_http_case(expected: HttpResponseCapture, actual: HttpResponseCapture, args: list[str]) -> list[Difference]:
+    """Compare one case, applying its saved UUID policy to header values and UTF-8 bodies."""
+    if len(args) == 2:
+        return compare_http_response(expected, actual)
+    left: list[int] = expected.body
+    right: list[int] = actual.body
+    if left != right and _text_pair(left, right):
+        left = _canonical_uuids(left)
+        right = _canonical_uuids(right)
+    return compare_http_response(
+        HttpResponseCapture(expected.status, _headers(expected.headers), left),
+        HttpResponseCapture(actual.status, _headers(actual.headers), right))

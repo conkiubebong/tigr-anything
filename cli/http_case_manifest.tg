@@ -63,8 +63,8 @@ def read_http_manifest(path: str) -> list[CliInvocation]:
     cases: list[CliInvocation] = []
     for value in array.values:
         case: JsonObject = framed_object(value)
-        if not case.has("id") or not case.has("method") or not case.has("path") or len(case.values) != 3 + int(case.has("headers")) + int(case.has("body")):
-            raise ValueError("HTTP case requires id, method, path and optional headers and body")
+        if not case.has("id") or not case.has("method") or not case.has("path") or len(case.values) != 3 + int(case.has("headers")) + int(case.has("body")) + int(case.has("normalize")):
+            raise ValueError("HTTP case requires id, method, path and optional headers, body and normalize")
         name: str = json_text(case.raw("id", ""))
         if "\0" in name or "\r" in name or "\n" in name:
             raise ValueError("HTTP case id must be a single line")
@@ -72,7 +72,13 @@ def read_http_manifest(path: str) -> list[CliInvocation]:
         target: str = json_text(case.raw("path", ""))
         wire: list[int] = _request(method, target, framed_object(case.raw("headers", "{}")),
                                    parse_case_bytes(case.raw("body", "[]"), "HTTP body", name))
-        cases.append(CliInvocation(name, ["HTTP1", method], wire))
+        args: list[str] = ["HTTP1", method]
+        if case.has("normalize"):
+            normalization: str = json_text(case.raw("normalize", ""))
+            if normalization != "uuids":
+                raise ValueError("unknown HTTP case normalizer: " + normalization)
+            args.append(normalization)
+        cases.append(CliInvocation(name, args, wire))
     validate_invocations(cases)
     return cases
 
