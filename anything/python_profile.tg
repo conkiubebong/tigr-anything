@@ -1,0 +1,206 @@
+"""Join measured Python functions to a static migration plan."""
+
+from .port_plan import PortGroup, PythonPortPlan, PythonUnit
+from .process_result import ProcessResult
+from .python_pstats import PythonFunctionProfile, read_python_pstats
+import fs
+
+
+# The cProfile CLI catches SystemExit. Run the standard-library profiler from
+# the interpreter instead so the process runner sees the workload's real exit.
+_CPROFILE_BOOTSTRAP: str = """
+import cProfile
+import os
+import runpy
+import sys
+
+profile_path = sys.argv[1]
+command = sys.argv[2:]
+profile = cProfile.Profile()
+try:
+    if command[0] == "-m":
+        sys.argv = command[1:]
+        sys.path.insert(0, os.getcwd())
+        profile.runcall(runpy.run_module, command[1], run_name="__main__", alter_sys=True)
+    else:
+        script = command[0]
+        sys.argv = command
+        sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
+        profile.runcall(runpy.run_path, script, run_name="__main__")
+finally:
+    profile.dump_stats(profile_path)
+"""
+
+
+class PythonProfileRun:
+    """The native profiled workload outcome and its decoded measurements on success."""
+    process: ProcessResult
+    functions: list[PythonFunctionProfile]
+
+    def __init__(self, process: ProcessResult, functions: list[PythonFunctionProfile]) -> None:
+        """Keep captured process streams and the decoded profile together."""
+        self.process = process
+        self.functions = functions
+
+
+class PythonHotspot:
+    """A measured project function, its migration group and share of project self time."""
+    path: str
+    group_id: str
+    function: PythonFunctionProfile
+    share_permille: int
+    restriction: str
+
+    def __init__(self, path: str, group_id: str, function: PythonFunctionProfile,
+                 share_permille: int, restriction: str) -> None:
+        """Associate a measurement with the static plan and any recommendation restriction."""
+        self.path = path
+        self.group_id = group_id
+        self.function = function
+        self.share_permille = share_permille
+        self.restriction = restriction
+
+
+class PythonHotspotReport:
+    """Measured project self time, ranked functions, and eligible investigation candidates."""
+    project_self_ns: int
+    matched_functions: int
+    hotspots: list[PythonHotspot]
+    candidates: list[PythonHotspot]
+
+    def __init__(self, project_self_ns: int, matched_functions: int,
+                 hotspots: list[PythonHotspot], candidates: list[PythonHotspot]) -> None:
+        """Store top lists without discarding the totals from lower-ranked rows."""
+        self.project_self_ns = project_self_ns
+        self.matched_functions = matched_functions
+        self.hotspots = hotspots
+        self.candidates = candidates
+
+
+def cprofile_command(workload: list[str], profile_path: str) -> list[str]:
+    """Build interpreter arguments for a script or a -m workload with literal arguments."""
+    if len(workload) == 0 or workload[0] == "" or profile_path == "":
+        raise ValueError("expected a Python workload and profile path")
+    if workload[0] == "-m":
+        if len(workload) < 2 or workload[1] == "" or workload[1].startswith("-"):
+            raise ValueError("expected a module after -m")
+    elif workload[0].startswith("-"):
+        raise ValueError("expected a script path or -m module")
+    return ["-c", _CPROFILE_BOOTSTRAP, profile_path] + workload
+
+
+def finish_profile_run(process: ProcessResult, path: str) -> PythonProfileRun:
+    """Read the profile only after a successful and completed workload."""
+    if process.kind != "exit" or process.capture.status != 0:
+        return PythonProfileRun(process, [])
+    if not fs.exists(path):
+        raise ValueError("workload exited without a cProfile file")
+    return PythonProfileRun(process, read_python_pstats(path))
+
+
+def _path_file(path: str, insensitive: bool) -> str:
+    value: str = path.replace("\\", "/")
+    while value.startswith("./"):
+        value = value[2:]
+    if insensitive:
+        return value.lower()
+    return value
+
+
+def _restriction(unit: PythonUnit, group: PortGroup, name: str, time_ns: int) -> str:
+    if group.status == "blocked" or group.dependency_blocked:
+        return "blocked-plan"
+    if not unit.reachable:
+        return "outside-entry-scope"
+    if name not in unit.exports:
+        return "no-public-callable"
+    if time_ns == 0:
+        return "no-self-time"
+    return ""
+
+
+def _precedes(left: PythonHotspot, right: PythonHotspot) -> bool:
+    if left.function.metrics.self_ns != right.function.metrics.self_ns:
+        return left.function.metrics.self_ns > right.function.metrics.self_ns
+    if left.path != right.path:
+        return left.path < right.path
+    if left.function.location.line != right.function.location.line:
+        return left.function.location.line < right.function.location.line
+    return left.function.location.name < right.function.location.name
+
+
+def _put_top(items: list[PythonHotspot], row: PythonHotspot, limit: int) -> None:
+    if len(items) == limit and not _precedes(row, items[limit - 1]):
+        return
+    index: int = len(items)
+    while index > 0 and _precedes(row, items[index - 1]):
+        index -= 1
+    items.insert(index, row)
+    if len(items) > limit:
+        items.pop()
+
+
+def _share(time_ns: int, total_ns: int) -> int:
+    if time_ns <= 9223372036854775:
+        return time_ns * 1000 // total_ns
+    # Compare the scaled fraction without multiplying large times by 1000.
+    low: int = 0
+    high: int = 1000
+    units: int = total_ns // 1000
+    remainder: int = total_ns % 1000
+    while low < high:
+        candidate: int = (low + high + 1) // 2
+        threshold: int = units * candidate + (remainder * candidate + 999) // 1000
+        if time_ns >= threshold:
+            low = candidate
+        else:
+            high = candidate - 1
+    return low
+
+
+def rank_python_profile(root: str, plan: PythonPortPlan, functions: list[PythonFunctionProfile],
+                        limit: int = 20) -> PythonHotspotReport:
+    """Rank measured project functions by self time; suggest eligible public callables.
+
+    Use the project root from the workload's path namespace. Only exact inventoried paths
+    are attributed. Results use exclusive time, not cumulative time or static score.
+    """
+    if root == "" or limit < 1 or limit > 1000:
+        raise ValueError("expected a project root and a profile limit from 1 to 1000")
+    base: str = root.replace("\\", "/")
+    insensitive: bool = (len(base) > 1 and base[1] == ":") or base.startswith("//")
+    base = _path_file(base, insensitive)
+    if not base.endswith("/"):
+        base += "/"
+    units: dict[str, PythonUnit] = {}
+    groups: dict[str, PortGroup] = {}
+    for unit in plan.units:
+        units[_path_file(unit.path, insensitive)] = unit
+    for group in plan.groups:
+        for path in group.files:
+            groups[_path_file(path, insensitive)] = group
+    project_self_ns: int = 0
+    matched: list[PythonHotspot] = []
+    for function in functions:
+        path: str = _path_file(function.location.file, insensitive)
+        if path.startswith(base):
+            path = path[len(base):]
+        if path not in units or path not in groups:
+            continue
+        unit: PythonUnit = units[path]
+        group: PortGroup = groups[path]
+        time_ns: int = function.metrics.self_ns
+        if time_ns < 0 or time_ns > 9223372036854775807 - project_self_ns:
+            raise ValueError("cProfile project time is outside the supported range")
+        project_self_ns += time_ns
+        restricted: str = _restriction(unit, group, function.location.name, time_ns)
+        matched.append(PythonHotspot(unit.path, group.id, function, 0, restricted))
+    hotspots: list[PythonHotspot] = []
+    candidates: list[PythonHotspot] = []
+    for row in matched:
+        if project_self_ns > 0:
+            row.share_permille = _share(row.function.metrics.self_ns, project_self_ns)
+        _put_top(hotspots, row, limit)
+        if row.restriction == "":
+            _put_top(candidates, row, limit)
+    return PythonHotspotReport(project_self_ns, len(matched), hotspots, candidates)

@@ -1,0 +1,133 @@
+"""Portable readers for CPython cProfile recordings."""
+
+import fs
+from .pstats_marshal import MarshalValue, ProfileMarshal
+
+
+class PythonProfileLocation:
+    """A location as written by cProfile. Built-in functions use special filenames."""
+    file: str
+    line: int
+    name: str
+
+    def __init__(self, file: str, line: int, name: str) -> None:
+        """Store the filename, source line, and profiled function name."""
+        self.file = file
+        self.line = line
+        self.name = name
+
+
+class PythonCallMetrics:
+    """Total calls, nonrecursive calls, and exclusive and inclusive time in nanoseconds."""
+    calls: int
+    primitive_calls: int
+    self_ns: int
+    cumulative_ns: int
+
+    def __init__(self, calls: int, primitive_calls: int, self_ns: int, cumulative_ns: int) -> None:
+        """Store one function or call edge measurement."""
+        self.calls = calls
+        self.primitive_calls = primitive_calls
+        self.self_ns = self_ns
+        self.cumulative_ns = cumulative_ns
+
+
+class PythonCallerProfile:
+    """Measurements attributable to a specific caller of the profiled function."""
+    location: PythonProfileLocation
+    metrics: PythonCallMetrics
+
+    def __init__(self, location: PythonProfileLocation, metrics: PythonCallMetrics) -> None:
+        """Associate metrics with the caller's location."""
+        self.location = location
+        self.metrics = metrics
+
+
+class PythonFunctionProfile:
+    """Measurements for one function, with incoming call edges."""
+    location: PythonProfileLocation
+    metrics: PythonCallMetrics
+    callers: list[PythonCallerProfile]
+
+    def __init__(self, location: PythonProfileLocation, metrics: PythonCallMetrics,
+                 callers: list[PythonCallerProfile]) -> None:
+        """Store the profiled function and its caller measurements."""
+        self.location = location
+        self.metrics = metrics
+        self.callers = callers
+
+
+def _require(nodes: list[MarshalValue], index: int, kind: str) -> MarshalValue:
+    node: MarshalValue = nodes[index]
+    if node.kind != kind:
+        raise ValueError("expected a cProfile " + kind)
+    return node
+
+
+def _tuple(nodes: list[MarshalValue], index: int, size: int) -> list[int]:
+    node: MarshalValue = _require(nodes, index, "tuple")
+    if len(node.items) != size:
+        raise ValueError("invalid cProfile tuple size")
+    return node.items
+
+
+def _location(nodes: list[MarshalValue], index: int) -> PythonProfileLocation:
+    fields: list[int] = _tuple(nodes, index, 3)
+    file: str = _require(nodes, fields[0], "text").text
+    line: int = _require(nodes, fields[1], "integer").integer
+    name: str = _require(nodes, fields[2], "text").text
+    if line < 0 or line > 2147483647 or "\0" in file or "\0" in name:
+        raise ValueError("invalid cProfile function location")
+    return PythonProfileLocation(file, line, name)
+
+
+def _metrics(nodes: list[MarshalValue], fields: list[int], total_first: bool) -> PythonCallMetrics:
+    primitive: int = _require(nodes, fields[0], "integer").integer
+    calls: int = _require(nodes, fields[1], "integer").integer
+    # cProfile stores total-first in callers and primitive-first at the top level.
+    if total_first:
+        saved: int = calls
+        calls = primitive
+        primitive = saved
+    if primitive < 0 or calls < primitive:
+        raise ValueError("invalid cProfile call counts")
+    self_ns: int = _require(nodes, fields[2], "timing").integer
+    cumulative_ns: int = _require(nodes, fields[3], "timing").integer
+    return PythonCallMetrics(calls, primitive, self_ns, cumulative_ns)
+
+
+def decode_python_pstats(data: list[int]) -> list[PythonFunctionProfile]:
+    """Decode CPython cProfile bytes without loading or executing Python objects.
+
+    Raise ValueError for unsupported, truncated, cyclic, or invalid profile data.
+    The decoder accepts files up to 8 MiB and rounds timings to nanoseconds.
+    """
+    reader: ProfileMarshal = ProfileMarshal(data)
+    root: int = reader.read(0)
+    if reader.cursor != len(data):
+        raise ValueError("trailing cProfile data")
+    nodes: list[MarshalValue] = reader.values
+    functions: list[int] = _require(nodes, root, "dict").items
+    seen: set[str] = set()
+    result: list[PythonFunctionProfile] = []
+    for i in range(0, len(functions), 2):
+        location: PythonProfileLocation = _location(nodes, functions[i])
+        identifier: str = location.file + "\0" + str(location.line) + "\0" + location.name
+        if identifier in seen:
+            raise ValueError("duplicate cProfile function location")
+        seen.add(identifier)
+        values: list[int] = _tuple(nodes, functions[i + 1], 5)
+        metrics: PythonCallMetrics = _metrics(nodes, values, False)
+        sources: list[int] = _require(nodes, values[4], "dict").items
+        callers: list[PythonCallerProfile] = []
+        for j in range(0, len(sources), 2):
+            caller: PythonProfileLocation = _location(nodes, sources[j])
+            edge: PythonCallMetrics = _metrics(nodes, _tuple(nodes, sources[j + 1], 4), True)
+            callers.append(PythonCallerProfile(caller, edge))
+        result.append(PythonFunctionProfile(location, metrics, callers))
+    return result
+
+
+def read_python_pstats(path: str) -> list[PythonFunctionProfile]:
+    """Read a CPython cProfile output file and preserve locations, times, calls and caller edges."""
+    return decode_python_pstats(fs.read_bytes(path))

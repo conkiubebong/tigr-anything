@@ -15,6 +15,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Task | Public import and runtime |
 | --- | --- |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
+| Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux` uses native process capture. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
 | Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
@@ -69,7 +70,32 @@ print(plan.start_here)
 
 Pass a project-relative source root such as `"src"` and list its project-relative Python paths. Include test paths if their imports should count as test references. Explicit entry paths override detection. Automatic detection recognizes simple `[project.scripts]` entries, `__main__.py` and main guards. If no entry is found, the full inventory is in scope.
 
-The starter list favors reachable groups with visible callables and no blocked prerequisites. It uses readiness and static value from approximate size, loops, incoming edges, test references and risk flags. It is a migration heuristic. The scanner does not execute Python code and does not measure runtime. It expects an explicit UTF-8 Python inventory and supports static imports and simple literal `__all__`. Full Python AST and type analysis, arbitrary `sys.path` changes, dynamic imports, dependency-to-native-library mapping and other languages are outside this release's analysis scope.
+The starter list favors reachable groups with visible callables and no blocked prerequisites. It uses readiness and static value from approximate size, loops, incoming edges, test references and risk flags. It is a migration heuristic. The scanner expects an explicit UTF-8 Python inventory and supports static imports and simple literal `__all__`. Full Python AST and type analysis, arbitrary `sys.path` changes, dynamic imports, dependency-to-native-library mapping and other languages are outside the analysis scope.
+
+## Profile a Python workload
+
+This feature is available from the source checkout. Use the `main.py` and `math_ops.py` example above. Save this as `profile.tg`. Build with `daomai build profile.tg --path SOURCE -o profile`, then run `./profile /usr/bin/python3 /absolute/project` from a scratch directory. On Windows import `anything.profile_windows`, use `profile.exe`, and pass the Windows Python executable and project paths.
+
+```tigr
+import sys
+from anything import PythonHotspotReport, PythonPortPlan, PythonProfileRun
+from anything import analyze_python_project, rank_python_profile
+from anything.profile_linux import profile_python
+
+count: int = len(sys.argv)
+python: str = sys.argv[count - 2]
+root: str = sys.argv[count - 1]
+plan: PythonPortPlan = analyze_python_project(root, "", ["main.py", "math_ops.py"], [])
+run: PythonProfileRun = profile_python(python, [root + "/main.py"], [], 10000, "workload.pstats")
+assert run.process.kind == "exit" and run.process.capture.status == 0
+report: PythonHotspotReport = rank_python_profile(root, plan, run.functions)
+for candidate in report.candidates:
+    print(candidate.path, candidate.function.location.name, candidate.function.metrics.self_ns)
+```
+
+Supply an unused profile path in a private scratch directory. Script and `-m` module workloads use CPython's standard-library profiler. Stdout, stderr, exit status and tree timeout are handled by the native runner. The caller owns the `.pstats` file. When the workload fails or times out, the result retains the process outcome and provides no decoded functions.
+
+The portable reader decodes cProfile recordings up to 8 MiB and reports calls, recursive call counts, self and cumulative nanoseconds and incoming caller edges. It was checked with CPython 3.11 on Windows x64 and 3.13 on Debian WSL x64. Use an absolute project root for absolute paths in the report. Ranking uses measured self time for files in the static plan. The candidate list filters by source scope, public callables and blocked dependencies. cProfile traces calls and adds overhead. These measurements help locate work to investigate and cannot establish a performance gain by themselves. Thread profiling, subprocess attribution, I/O-wait subtraction, batching advice and other language adapters remain outside this preview.
 
 ## Record and replay a complete CLI suite
 
@@ -126,6 +152,9 @@ Import each symbol with `from anything import <name>`.
 | `CliPlan(manifests, entry_point, steps)`, `plan_cli(root: str, entry_point: str) -> CliPlan` | Inventory recognized manifest filenames in the project root and plan a caller-selected CLI entry point. |
 | `analyze_python_project(root, source_root, paths, entry_paths) -> PythonPortPlan` | Extract static Python facts from the supplied file inventory, resolve imports and assign dependency waves and starter rankings. |
 | `PythonPortPlan`, `PythonUnit`, `PortGroup` | Inspect entry paths, per-file dependencies and risks, groups, readiness, priority and starter recommendations. |
+| `profile_python(python, workload, stdin, timeout_ms, profile_path) -> PythonProfileRun` | Run CPython cProfile via the native platform module. Requires a new output path. |
+| `read_python_pstats(path)`, `decode_python_pstats(data) -> list[PythonFunctionProfile]` | Read measured function and caller metrics from CPython profile data. |
+| `rank_python_profile(root, plan, functions, limit) -> PythonHotspotReport` | Attribute measurements to project files, rank by self time and report likely candidates for investigation. |
 | `Capture(status: int, stdout: list[int], stderr: list[int])`, `CliCase(name: str, args: list[str], stdin: list[int], result: Capture)` | Associate a completed capture with a case ID and inputs. `args` excludes the executable. Treat the supplied lists as read-only. |
 | `write_recording(path: str, cases: list[CliCase])`, `read_recording(path: str) -> list[CliCase]` | Persist or load a complete suite. The format preserves Unicode arguments, empty arguments and arbitrary byte streams. Exit status must fit in a signed 32-bit integer. Invalid format or duplicate IDs raise `ValueError`. Use the native workflow API for atomic publication. |
 | `CaseMismatch(name: str, channel: str, offset: int)`, `compare_suite(reference, candidate) -> list[CaseMismatch]` | Compare complete suites by ID. Reports missing or unexpected IDs, changed argv or stdin, and the first difference in each result. Empty reference suites or invalid IDs raise `ValueError`. |
@@ -157,5 +186,7 @@ On Windows use `python` and give native outputs the `.exe` extension. With a sta
 For native acceptance, build `SOURCE/tests/process_runner.tg` and `SOURCE/tests/native_workflow.tg` with `--path SOURCE` and the selected platform path `SOURCE/tests/process/linux` or `SOURCE/tests/process/windows`. Run each executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as arguments. Use an empty scratch directory for the native workflow test.
 
 For analyzer acceptance, run `daomai run --path SOURCE SOURCE/tests/python_analysis.tg -- SOURCE/tests/fixtures/python_port`. Build the same source with `daomai build` and pass the same fixture path to the native executable. The fixture covers lexical imports, package layout, entry discovery, cycles, dependency waves, and ranking.
+
+For profiler acceptance, build `SOURCE/tests/python_profile.tg` with `--path SOURCE` and the selected platform adapter path `SOURCE/tests/profile/linux` or `SOURCE/tests/profile/windows`. Copy the files in `SOURCE/tests/fixtures/python_profile` into a fresh scratch working directory. Run the test executable there with the Python 3 executable path and the absolute fixture directory as arguments. The test exercises both script and module workloads, writes `fixture.pstats`, and prints function and caller rows for `tests/check_python_pstats.py`.
 
 See the [module map](MODULE_MAP.md) for source ownership and imports. Available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

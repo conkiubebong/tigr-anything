@@ -328,6 +328,22 @@ def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: 
         mem.free(scratch)
 
 
+def reserve_new_file(path: str) -> int:
+    """Exclusively create an empty scratch file, returning zero or a positive Win32 error."""
+    address: int = _wide(path)
+    handle: int = _open(address, 1073741824, 0, 0, 1, 128, 0)  # GENERIC_WRITE, CREATE_NEW
+    if handle == -1:
+        error: int = int(_last_error())
+        mem.free(address)
+        return error
+    if _close(handle) == i32(0):
+        error: int = int(_last_error())
+        mem.free(address)
+        return error
+    mem.free(address)
+    return 0
+
+
 def publish_recording_bytes(path: str, data: list[int]) -> int:
     """Publish encoded data by renaming an exclusively created sibling on Windows."""
     if path == "" or "\0" in path:

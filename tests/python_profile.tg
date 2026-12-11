@@ -1,0 +1,77 @@
+"""Native CPython profiling and portable pstats decoding acceptance."""
+
+import fs
+import sys
+from anything import PythonFunctionProfile, PythonHotspotReport, PythonPortPlan, PythonProfileRun
+from anything import analyze_python_project, decode_python_pstats, first_difference, rank_python_profile, read_python_pstats
+from profile_test_host import profile_python
+
+
+def test_bad_stats() -> None:
+    try:
+        decode_python_pstats([123, 114, 0, 0, 0, 0])
+        assert False
+    except ValueError:
+        pass
+    try:
+        decode_python_pstats([251, 114, 0, 0, 0, 0, 48])
+        assert False
+    except ValueError:
+        pass
+    try:
+        decode_python_pstats([123, 48, 1])
+        assert False
+    except ValueError:
+        pass
+    print("PASS malformed, cyclic and trailing profile data rejected")
+
+
+def main(python: str, root: str) -> int:
+    script: str = root + "/bench.py"
+    path: str = "fixture.pstats"
+    measured: PythonProfileRun = profile_python(python, [script, "250000"], [], 10000, path)
+    if measured.process.kind != "exit" or measured.process.capture.status != 0:
+        print(measured.process.kind, measured.process.operation, measured.process.code,
+              measured.process.capture.status, measured.process.capture.stderr)
+        return 10
+    assert len(measured.process.capture.stdout) > 0 and len(measured.process.capture.stderr) == 0
+    plan: PythonPortPlan = analyze_python_project(root, "", ["bench.py", "payload.py"], [])
+    report: PythonHotspotReport = rank_python_profile(root, plan, measured.functions)
+    assert report.matched_functions >= 5
+    assert len(report.candidates) >= 3
+    assert report.candidates[0].function.location.name == "hot_loop"
+    assert report.candidates[0].path == "payload.py" and report.candidates[0].group_id == "payload.py"
+    assert report.candidates[0].share_permille > 700
+    assert report.candidates[0].function.metrics.calls == 2
+    print("PASS measured candidate hot_loop ranks first")
+    for row in report.hotspots:
+        function: PythonFunctionProfile = row.function
+        name: str = function.location.name
+        if name in ["hot_loop", "cold_loop", "recursive"]:
+            print("function", name, function.metrics.calls, function.metrics.primitive_calls,
+                  function.metrics.self_ns, function.metrics.cumulative_ns)
+            for caller in function.callers:
+                if caller.location.name == "workload" or caller.location.name == "recursive":
+                    print("edge", name, caller.location.name, caller.metrics.calls, caller.metrics.primitive_calls,
+                          caller.metrics.self_ns, caller.metrics.cumulative_ns)
+    again: list[PythonFunctionProfile] = read_python_pstats(path)
+    assert len(again) == len(measured.functions)
+    original: list[int] = fs.read_bytes(path)
+    repeated: PythonProfileRun = profile_python(python, [script, "5"], [], 1000, path)
+    assert repeated.process.kind == "io" and repeated.process.operation == "profile_create"
+    assert first_difference(original, fs.read_bytes(path)) == -1
+    failed: PythonProfileRun = profile_python(python, [script, "--fail"], [], 5000, "failed.pstats")
+    assert failed.process.kind == "exit" and failed.process.capture.status == 7 and len(failed.functions) == 0
+    elapsed: PythonProfileRun = profile_python(python, [script, "--hang"], [], 200, "timeout.pstats")
+    assert elapsed.process.kind == "timeout" and len(elapsed.functions) == 0
+    print("PASS no overwrite, command failure and timeout")
+    module_run: PythonProfileRun = profile_python(python, ["-m", "bench", "500"], [], 5000, "module.pstats")
+    assert module_run.process.kind == "exit" and module_run.process.capture.status == 0
+    assert len(module_run.functions) > 0
+    print("PASS Python module workload")
+    test_bad_stats()
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 2], sys.argv[argc - 1]))

@@ -417,6 +417,22 @@ def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: 
         _free(name)
 
 
+def reserve_new_file(path: str) -> int:
+    """Exclusively create an empty scratch file, returning zero or a positive errno."""
+    address: int = _c_string(path)
+    fd: int = int(_create_file(address, 524481, 384))
+    if fd < 0:
+        error: int = _errno()
+        _free(address)
+        return error
+    if _close(fd) < i32(0):
+        error: int = _errno()
+        _free(address)
+        return error
+    _free(address)
+    return 0
+
+
 def publish_recording_bytes(path: str, data: list[int]) -> int:
     """Publish encoded data by renaming an exclusively created sibling on glibc Linux."""
     if path == "" or "\0" in path:

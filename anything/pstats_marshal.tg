@@ -1,0 +1,184 @@
+"""Read the bounded subset of CPython marshal used by cProfile stats."""
+
+class MarshalValue:
+    """Internal node for an integer, timing, string, tuple, or dictionary."""
+    kind: str
+    integer: int
+    text: str
+    items: list[int]
+    complete: bool
+
+    def __init__(self) -> None:
+        """Initialize an incomplete node for the reference table."""
+        self.kind = ""
+        self.integer = 0
+        self.text = ""
+        self.items = []
+        self.complete = False
+
+
+class ProfileMarshal:
+    """Decode only the scalar and container types needed by cProfile."""
+    data: list[int]
+    cursor: int
+    values: list[MarshalValue]
+    references: list[int]
+
+    def __init__(self, data: list[int]) -> None:
+        """Keep the original bytes and initialize the decode state."""
+        if len(data) > 8388608:
+            raise ValueError("cProfile data exceeds 8 MiB")
+        self.data = data
+        self.cursor = 0
+        self.values = []
+        self.references = []
+
+    def _byte(self) -> int:
+        if self.cursor >= len(self.data):
+            raise ValueError("truncated cProfile data")
+        value: int = self.data[self.cursor]
+        self.cursor += 1
+        if value < 0 or value > 255:
+            raise ValueError("invalid cProfile byte")
+        return value
+
+    def _uint(self, width: int) -> int:
+        result: int = 0
+        for i in range(width):
+            result |= self._byte() << (8 * i)
+        return result
+
+    def _int(self) -> int:
+        result: int = self._uint(4)
+        if result >= 2147483648:
+            return result - 4294967296
+        return result
+
+    def _count(self, width: int) -> int:
+        count: int = self._uint(width)
+        if count > len(self.data) - self.cursor:
+            raise ValueError("invalid cProfile length")
+        return count
+
+    def _long(self) -> int:
+        count: int = self._int()
+        if count < -4 or count > 4:
+            raise ValueError("cProfile integer is outside the supported range")
+        result: int = 0
+        for i in range(abs(count)):
+            digit: int = self._uint(2)
+            if digit >= 32768:
+                raise ValueError("invalid cProfile integer digit")
+            result |= digit << (15 * i)
+        if count < 0:
+            return -result
+        return result
+
+    def _timing_ns(self) -> int:
+        low: int = self._uint(4)
+        high: int = self._uint(4)
+        exponent: int = (high >> 20) & 2047
+        if high >= 2147483648 or exponent > 1054:
+            raise ValueError("invalid cProfile timing")
+        # Any positive value below 2^-32 seconds rounds to zero nanoseconds.
+        if exponent < 991:
+            return 0
+        # Multiply the IEEE 754 significand by 10^9 in two limbs. Divide by
+        # the binary exponent and round using the highest discarded bit.
+        product: int = low * 1000000000
+        lower: int = product & 4294967295
+        upper: int = ((high & 1048575) + 1048576) * 1000000000 + (product >> 32)
+        shift: int = 1075 - exponent
+        if shift > 32:
+            return (upper >> (shift - 32)) + ((upper >> (shift - 33)) & 1)
+        return (upper << (32 - shift)) + (lower >> shift) + ((lower >> (shift - 1)) & 1)
+
+    def _text(self, length: int, ascii_only: bool) -> str:
+        chars: list[str] = []
+        end: int = self.cursor + length
+        while self.cursor < end:
+            first: int = self._byte()
+            if first < 128:
+                chars.append(chr(first))
+                continue
+            extra: int = 0
+            code: int = 0
+            minimum: int = 0
+            if not ascii_only and first >= 194 and first <= 223:
+                extra = 1
+                code = first & 31
+                minimum = 128
+            elif not ascii_only and first >= 224 and first <= 239:
+                extra = 2
+                code = first & 15
+                minimum = 2048
+            elif not ascii_only and first >= 240 and first <= 244:
+                extra = 3
+                code = first & 7
+                minimum = 65536
+            else:
+                raise ValueError("invalid cProfile text encoding")
+            if end - self.cursor < extra:
+                raise ValueError("truncated cProfile text")
+            for i in range(extra):
+                byte: int = self._byte()
+                if byte < 128 or byte > 191:
+                    raise ValueError("invalid cProfile UTF-8 continuation")
+                code = (code << 6) | (byte & 63)
+            if code < minimum or code > 1114111 or (code >= 55296 and code <= 57343):
+                raise ValueError("invalid cProfile Unicode scalar")
+            chars.append(chr(code))
+        return "".join(chars)
+
+    def read(self, depth: int) -> int:
+        """Decode a value and return its node index, checking reference order and size."""
+        if depth > 16 or len(self.values) >= 500000:
+            raise ValueError("cProfile structure exceeds decoder limits")
+        header: int = self._byte()
+        type_code: str = chr(header & 127)
+        if type_code == "r":
+            reference: int = self._int()
+            if header >= 128 or reference < 0 or reference >= len(self.references):
+                raise ValueError("invalid cProfile object reference")
+            result: int = self.references[reference]
+            if not self.values[result].complete:
+                raise ValueError("cyclic cProfile object reference")
+            return result
+        index: int = len(self.values)
+        node: MarshalValue = MarshalValue()
+        self.values.append(node)
+        if header >= 128:
+            self.references.append(index)
+        if type_code == "i":
+            node.kind = "integer"
+            node.integer = self._int()
+        elif type_code == "l":
+            node.kind = "integer"
+            node.integer = self._long()
+        elif type_code == "g":
+            node.kind = "timing"
+            node.integer = self._timing_ns()
+        elif type_code in ["z", "Z", "a", "A", "u", "t"]:
+            node.kind = "text"
+            width: int = 4
+            if type_code == "z" or type_code == "Z":
+                width = 1
+            node.text = self._text(self._count(width), type_code not in ["u", "t"])
+        elif type_code == ")" or type_code == "(":
+            node.kind = "tuple"
+            width: int = 4
+            if type_code == ")":
+                width = 1
+            for index_in_tuple in range(self._count(width)):
+                node.items.append(self.read(depth + 1))
+        elif type_code == "{":
+            node.kind = "dict"
+            while self.cursor < len(self.data) and self.data[self.cursor] != 48:
+                node.items.append(self.read(depth + 1))
+                node.items.append(self.read(depth + 1))
+            if self._byte() != 48:
+                raise ValueError("unterminated cProfile dictionary")
+        else:
+            raise ValueError("unsupported cProfile marshal tag: " + type_code)
+        node.complete = True
+        return index

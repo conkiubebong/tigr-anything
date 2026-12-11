@@ -1,0 +1,19 @@
+"""Verify that the pstats reader works without the native process adapters."""
+
+import sys
+from anything import PythonFunctionProfile, read_python_pstats
+
+
+def main(path: str) -> int:
+    functions: list[PythonFunctionProfile] = read_python_pstats(path)
+    for function in functions:
+        if function.location.name == "recursive":
+            assert function.metrics.calls == 25 and function.metrics.primitive_calls == 1
+            assert len(function.callers) == 2 and function.metrics.self_ns > 0
+            print("PASS interpreter pstats decoding and recursive callers")
+            return 0
+    return 1
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 1]))

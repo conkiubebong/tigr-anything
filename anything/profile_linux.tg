@@ -1,0 +1,24 @@
+"""Run a CPython workload under cProfile on native glibc Linux x64."""
+
+from .process_linux import reserve_new_file, run_process
+from .process_result import ProcessResult, check_process_input, process_failure
+from .python_profile import PythonProfileRun, cprofile_command, finish_profile_run
+
+
+def profile_python(python: str, workload: list[str], stdin: list[int], timeout_ms: int,
+                   profile_path: str) -> PythonProfileRun:
+    """Profile a script or -m module and preserve the child outcome and generated stats.
+
+    Give a new path in a trusted scratch directory, relative to the current working
+    directory or absolute. Existing files are preserved. The caller owns the output.
+    Decode stats only after a clean process exit.
+    """
+    args: list[str] = cprofile_command(workload, profile_path)
+    invalid: str = check_process_input(python, args, stdin, timeout_ms)
+    if invalid != "":
+        return PythonProfileRun(process_failure("invalid", invalid, 0), [])
+    error: int = reserve_new_file(profile_path)
+    if error != 0:
+        return PythonProfileRun(process_failure("io", "profile_create", error), [])
+    process: ProcessResult = run_process(python, args, stdin, timeout_ms)
+    return finish_profile_run(process, profile_path)
