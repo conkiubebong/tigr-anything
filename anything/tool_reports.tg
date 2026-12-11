@@ -1,0 +1,48 @@
+"""Shared actions for the command-line and MCP front ends."""
+
+import fs
+from .recording import read_recording
+from .replay import CaseMismatch, compare_suite
+from .rust_project import RustPortPlan, analyze_rust_project
+
+
+def rust_report(root: str, entry: str) -> str:
+    """Build the text report for one Rust crate. Analysis errors propagate."""
+    plan: RustPortPlan = analyze_rust_project(root, entry)
+    lines: list[str] = ["entry " + plan.entry]
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.units:
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
+        if len(unit.unresolved) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def diff_recordings(reference: str, candidate: str) -> list[CaseMismatch]:
+    """Read and compare existing CLI recordings. Format and input errors propagate."""
+    for path in [reference, candidate]:
+        if not fs.exists(path) or fs.exists(path + "/"):
+            raise ValueError("recording file does not exist: " + path)
+    return compare_suite(read_recording(reference), read_recording(candidate))
+
+
+def diff_report(failures: list[CaseMismatch]) -> str:
+    """Render mismatches in order or report an exact match."""
+    if len(failures) == 0:
+        return "All recorded CLI cases matched"
+    lines: list[str] = []
+    for failure in failures:
+        lines.append(failure.name + " " + failure.channel + " " + str(failure.offset))
+    return "\n".join(lines)

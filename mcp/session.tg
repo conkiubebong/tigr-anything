@@ -1,0 +1,135 @@
+"""JSON-RPC lifecycle and read-only MCP tool dispatch."""
+
+from tigr_json import JsonObject
+from anything import CaseMismatch
+from anything.tool_reports import diff_recordings, diff_report, rust_report
+from wire import framed_object, json_string, json_text
+
+
+_TOOL_CATALOG: str = '{"tools":[' + (
+    '{"name":"analyze_rust","description":"Plan a Tigr port of a Rust crate without running its code.",' +
+    '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"entry":{"type":"string"}},"required":["root"],"additionalProperties":false},' +
+    '"annotations":{"readOnlyHint":true}},' +
+    '{"name":"diff_recordings","description":"Compare two existing CLI recordings from a port.",' +
+    '"inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"candidate":{"type":"string"}},"required":["reference","candidate"],"additionalProperties":false},' +
+    '"annotations":{"readOnlyHint":true}}]}'
+)
+
+
+def rpc_error(identifier: str, code: int, message: str) -> str:
+    """Encode one JSON-RPC error using a previously validated raw ID token."""
+    return '{"jsonrpc":"2.0","id":' + identifier + ',"error":{"code":' + str(code) + ',"message":' + json_string(message) + '}}'
+
+
+def _rpc_result(identifier: str, body: str) -> str:
+    return '{"jsonrpc":"2.0","id":' + identifier + ',"result":' + body + '}'
+
+
+def _argument(args: JsonObject, key: str) -> str:
+    value: str = json_text(args.raw(key, ""))
+    if "\0" in value:
+        raise ValueError("unexpected NUL in " + key)
+    return value
+
+
+def _tool_result(text: str, fields: str, failed: bool) -> str:
+    content: str = '{"content":[{"type":"text","text":' + json_string(text) + '}]'
+    if failed:
+        return content + ',"isError":true}'
+    return content + ',"structuredContent":{' + fields + '}}'
+
+
+def _tool(name: str, args: JsonObject) -> str:
+    try:
+        if name == "analyze_rust":
+            if len(args.values) != 1 + int(args.has("entry")):
+                raise ValueError("expected root and optional entry")
+            root: str = _argument(args, "root")
+            entry: str = _argument(args, "entry") if args.has("entry") else ""
+            report: str = rust_report(root, entry)
+            return _tool_result(report, '"report":' + json_string(report), False)
+        if len(args.values) != 2:
+            raise ValueError("expected reference and candidate")
+        failures: list[CaseMismatch] = diff_recordings(_argument(args, "reference"), _argument(args, "candidate"))
+        detail: str = diff_report(failures)
+        matched: str = "true" if len(failures) == 0 else "false"
+        return _tool_result(detail, '"matched":' + matched + ',"report":' + json_string(detail), False)
+    except ValueError as error:
+        return _tool_result(str(error), "", True)
+    except OSError as error:
+        return _tool_result(str(error), "", True)
+
+
+def _valid_id(token: str) -> bool:
+    if token == "":
+        return False
+    if token[0] == '"':
+        return True
+    offset: int = 1 if token[0] == "-" else 0
+    if offset == len(token):
+        return False
+    for index in range(offset, len(token)):
+        if token[index] < "0" or token[index] > "9":
+            return False
+    return True
+
+
+class McpSession:
+    """Track initialization for one stdio JSON-RPC connection."""
+    initialized: bool
+    ready: bool
+
+    def __init__(self) -> None:
+        """Start before the client handshake."""
+        self.initialized = False
+        self.ready = False
+
+    def handle(self, source: str) -> str:
+        """Handle one request or notification. An empty return means no reply."""
+        envelope: JsonObject = JsonObject()
+        try:
+            envelope = framed_object(source)
+        except ValueError:
+            return rpc_error("null", -32700, "Parse error")
+        identifier: str = envelope.raw("id", "")
+        method: str = envelope.text("method", "")
+        if envelope.text("jsonrpc", "") != "2.0" or method == "":
+            return rpc_error("null", -32600, "Invalid Request")
+        if identifier == "":
+            if method == "notifications/initialized" and self.initialized:
+                self.ready = True
+            return ""
+        if not _valid_id(identifier):
+            return rpc_error("null", -32600, "Invalid request ID")
+        if method == "ping":
+            return _rpc_result(identifier, "{}")
+        try:
+            if method == "initialize":
+                return self._initialize(identifier, framed_object(envelope.raw("params", "")))
+            if not self.ready:
+                return rpc_error(identifier, -32002, "Server not initialized")
+            if method == "tools/list":
+                framed_object(envelope.raw("params", "{}"))
+                return _rpc_result(identifier, _TOOL_CATALOG)
+            if method == "tools/call":
+                params: JsonObject = framed_object(envelope.raw("params", ""))
+                name: str = params.text("name", "")
+                if name not in ["analyze_rust", "diff_recordings"]:
+                    return rpc_error(identifier, -32602, "Unknown tool")
+                args: JsonObject = framed_object(params.raw("arguments", "{}"))
+                return _rpc_result(identifier, _tool(name, args))
+            return rpc_error(identifier, -32601, "Method not found")
+        except ValueError as error:
+            return rpc_error(identifier, -32602, str(error))
+
+    def _initialize(self, identifier: str, params: JsonObject) -> str:
+        if self.initialized:
+            return rpc_error(identifier, -32600, "Duplicate initialization")
+        if params.text("protocolVersion", "") == "":
+            return rpc_error(identifier, -32602, "Missing protocol version")
+        framed_object(params.raw("capabilities", ""))
+        client: JsonObject = framed_object(params.raw("clientInfo", ""))
+        if client.text("name", "") == "" or client.text("version", "") == "":
+            return rpc_error(identifier, -32602, "Missing client name or version")
+        self.initialized = True
+        return _rpc_result(identifier, '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tigr-anything","version":"0.1.0"}}')

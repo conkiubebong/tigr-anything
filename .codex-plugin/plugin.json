@@ -1,0 +1,8 @@
+{
+  "name": "tigr-anything",
+  "version": "0.1.0",
+  "description": "Plan migrations to standalone Tigr and check a port against recorded original behavior.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true
+}

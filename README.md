@@ -11,7 +11,8 @@
 | Tigr core | The installable distribution exposes `import anything`. |
 | CLI | Build from this checkout. `analyze-rust` prints dependency-first port candidates. `diff` compares two saved CLI recordings. |
 | Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
-| MCP server and agent plugin | Planned integration surfaces. |
+| MCP server | Native stdio server with `analyze_rust` and `diff_recordings`. |
+| Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. |
 
 Build the CLI from the repository root with DaoMai. On Windows choose `-o tigr-anything.exe`.
 
@@ -24,6 +25,24 @@ daomai build cli/main.tg --path . --release -o tigr-anything
 The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
 
 The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. Both CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+
+## Run the MCP server and local plugin
+
+MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The MCP build uses [tigr-json](https://github.com/conkiubebong/tigr-json) v0.1.1. The core and CLI do not require that package.
+
+```sh
+daomai install tigr-json-0.1.1
+daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
+```
+
+On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.exe`. The [.mcp.json](.mcp.json) points to `tigr-anything-mcp` on the agent process's PATH. The [local Codex plugin manifest](.codex-plugin/plugin.json) points to that configuration and the bundled Skill. A generic stdio client can instead use the executable's absolute path as its command.
+
+| MCP tool | Input | Result |
+| --- | --- | --- |
+| `analyze_rust` | `root`, optional `entry` | The same dependency-first report as CLI `analyze-rust`. |
+| `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
+
+The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. Both use the same core actions as the CLI. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
 
 ## Install and use the Tigr core
 

@@ -1,0 +1,15 @@
+"""Native glibc standard input for the MCP transport."""
+
+@extern("C", dll="libc.so.6", name="getchar")
+def _getchar() -> i32:
+    pass
+
+
+def prepare_input() -> None:
+    """Leave the already byte-oriented input unchanged."""
+    pass
+
+
+def read_byte() -> int:
+    """Read the next standard input byte, or -1 at end of stream."""
+    return int(_getchar())

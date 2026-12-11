@@ -10,6 +10,7 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
+| Agent tool discovery, Rust crate analysis and saved-recording comparison over MCP stdio | `analyze_rust`, `diff_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `mcp/wire.tg`, `anything/tool_reports.tg` |
 | CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
 | Python workload profiling, function and caller timing, and measured hotspot ranking | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
@@ -26,7 +27,13 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Owner | Public API | Imports |
 | --- | --- | --- |
 | `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
-| `cli/main.tg` | Native toolkit entry | Built-ins `fs`, `sys`, and `anything` |
+| `cli/main.tg` | Native toolkit entry | Built-in `sys`, `anything`, `anything.tool_reports` |
+| `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.recording`, `.replay`, `.rust_project` |
+| `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `wire` |
+| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `wire` |
+| `mcp/wire.tg` | UTF-8 and JSON message framing | `tigr_json` |
+| `mcp/windows/mcp_stdin.tg`, `mcp/linux/mcp_stdin.tg` | Platform stdin | Windows UCRT or Linux glibc |
+| `.codex-plugin/plugin.json`, `.mcp.json` | Codex Skill and MCP launch configuration | `skills/tigr-anything`, native `tigr-anything-mcp` on PATH |
 | `anything/rust_project.tg` | Rust inventory and port waves | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.rust_scan` |
 | `anything/rust_scan.tg` | Lexical Rust source facts | None |
 | `anything/cases.tg` | `Capture`, `CliCase` | None |

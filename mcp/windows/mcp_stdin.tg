@@ -1,0 +1,21 @@
+"""Native Windows standard input for the MCP transport."""
+
+@extern("C", dll="ucrtbase.dll", name="getchar")
+def _getchar() -> i32:
+    pass
+
+
+@extern("C", dll="ucrtbase.dll", name="_setmode")
+def _setmode(fd: int, mode: int) -> i32:
+    pass
+
+
+def prepare_input() -> None:
+    """Read raw stdin bytes without Windows text-mode EOF handling."""
+    if _setmode(0, 32768) == i32(-1):
+        raise OSError("cannot set standard input to binary mode")
+
+
+def read_byte() -> int:
+    """Read the next standard input byte, or -1 at end of stream."""
+    return int(_getchar())

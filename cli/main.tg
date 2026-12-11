@@ -1,50 +1,14 @@
 """Native entry point for inspecting and verifying Tigr ports."""
 
-import fs
 import sys
-from anything import CaseMismatch, RustPortPlan, analyze_rust_project, compare_suite, read_recording
+from anything import CaseMismatch
+from anything.tool_reports import diff_recordings, diff_report, rust_report
 
 
 def _usage() -> int:
     print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
     print("       tigr-anything diff <reference.tac> <candidate.tac>")
     return 2
-
-
-def _analyze(root: str, entry: str) -> int:
-    plan: RustPortPlan = analyze_rust_project(root, entry)
-    print("entry", plan.entry)
-    for group in plan.groups:
-        blocked: str = group.status
-        if group.dependency_blocked:
-            blocked += " (blocked dependency)"
-        print("wave", group.wave, blocked, group.id)
-        print("  files", ", ".join(group.files))
-        if len(group.dependencies) > 0:
-            print("  depends", ", ".join(group.dependencies))
-        if len(group.risks) > 0:
-            print("  review", ", ".join(group.risks))
-    for unit in plan.units:
-        if len(unit.exports) > 0:
-            print("exports", unit.path, ", ".join(unit.exports))
-        if len(unit.unresolved) > 0:
-            print("unresolved", unit.path, ", ".join(unit.unresolved))
-    for starter in plan.start_here:
-        print("start", starter)
-    return 0
-
-
-def _diff(reference: str, candidate: str) -> int:
-    for path in [reference, candidate]:
-        if not fs.exists(path) or fs.exists(path + "/"):
-            raise ValueError("recording file does not exist: " + path)
-    failures: list[CaseMismatch] = compare_suite(read_recording(reference), read_recording(candidate))
-    for failure in failures:
-        print(failure.name, failure.channel, failure.offset)
-    if len(failures) > 0:
-        return 1
-    print("All recorded CLI cases matched")
-    return 0
 
 
 def main(args: list[str]) -> int:
@@ -61,9 +25,12 @@ def main(args: list[str]) -> int:
         command: str = args[offset]
         if command == "analyze-rust":
             entry: str = args[offset + 2] if count == 3 else ""
-            return _analyze(args[offset + 1], entry)
+            print(rust_report(args[offset + 1], entry))
+            return 0
         if command == "diff" and count == 3:
-            return _diff(args[offset + 1], args[offset + 2])
+            failures: list[CaseMismatch] = diff_recordings(args[offset + 1], args[offset + 2])
+            print(diff_report(failures))
+            return 1 if len(failures) > 0 else 0
     except ValueError as error:
         print(str(error))
         return 2

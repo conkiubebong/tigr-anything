@@ -1,0 +1,136 @@
+"""UTF-8 framing and JSON strings used by the stdio protocol."""
+
+from tigr_json import JsonObject, parse_object
+
+
+def utf8_line(bytes: list[int]) -> str:
+    """Decode one UTF-8 frame, rejecting invalid sequences with ValueError."""
+    chars: list[str] = []
+    index: int = 0
+    while index < len(bytes):
+        first: int = bytes[index]
+        count: int = 0
+        value: int = first
+        minimum: int = 0
+        if first >= 128:
+            if first >= 194 and first <= 223:
+                count = 1
+                value = first & 31
+                minimum = 128
+            elif first >= 224 and first <= 239:
+                count = 2
+                value = first & 15
+                minimum = 2048
+            elif first >= 240 and first <= 244:
+                count = 3
+                value = first & 7
+                minimum = 65536
+            else:
+                raise ValueError("invalid UTF-8 lead byte")
+        if count >= len(bytes) - index:
+            raise ValueError("truncated UTF-8 sequence")
+        for offset in range(1, count + 1):
+            part: int = bytes[index + offset]
+            if part < 128 or part > 191:
+                raise ValueError("invalid UTF-8 continuation byte")
+            value = (value << 6) | (part & 63)
+        if value < minimum or value > 1114111 or 55296 <= value <= 57343:
+            raise ValueError("invalid UTF-8 code point")
+        chars.append(chr(value))
+        index += count + 1
+    return "".join(chars)
+
+
+def framed_object(source: str) -> JsonObject:
+    """Parse exactly one JSON object. Raise ValueError for bad framing or syntax."""
+    start: int = 0
+    end: int = len(source)
+    while start < end and source[start] in " \t\r\n":
+        start += 1
+    while end > start and source[end - 1] in " \t\r\n":
+        end -= 1
+    text: str = source[start:end]
+    if text == "" or text[0] != "{":
+        raise ValueError("expected a JSON object")
+    depth: int = 0
+    escaped: bool = False
+    quoted: bool = False
+    for index in range(len(text)):
+        char: str = text[index]
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted and char in "{[":
+            depth += 1
+        elif not quoted and char in "}]":
+            depth -= 1
+            if depth == 0 and index != len(text) - 1:
+                raise ValueError("trailing input after JSON object")
+    result: JsonObject = parse_object(text)
+    if result.error_code != 0:
+        raise ValueError("invalid JSON object")
+    return result
+
+
+def _hex_code(token: str, start: int) -> int:
+    value: int = 0
+    digits: str = "0123456789abcdef"
+    for index in range(start, start + 4):
+        value = value * 16 + digits.find(token[index].lower())
+    return value
+
+
+def json_text(token: str) -> str:
+    """Decode a parser-validated raw string token or raise ValueError."""
+    if len(token) < 2 or token[0] != '"' or token[len(token) - 1] != '"':
+        raise ValueError("expected a string")
+    output: list[str] = []
+    index: int = 1
+    end: int = len(token) - 1
+    while index < end:
+        char: str = token[index]
+        index += 1
+        if char != "\\":
+            output.append(char)
+            continue
+        escape: str = token[index]
+        index += 1
+        if escape == "u":
+            value: int = _hex_code(token, index)
+            index += 4
+            if 55296 <= value <= 56319:
+                if index + 6 > end or token[index:index + 2] != "\\u":
+                    raise ValueError("unpaired Unicode surrogate")
+                tail: int = _hex_code(token, index + 2)
+                if tail < 56320 or tail > 57343:
+                    raise ValueError("unpaired Unicode surrogate")
+                value = 65536 + (value - 55296) * 1024 + tail - 56320
+                index += 6
+            elif 56320 <= value <= 57343:
+                raise ValueError("unpaired Unicode surrogate")
+            output.append(chr(value))
+        elif escape in "bfnrt":
+            controls: list[int] = [8, 12, 10, 13, 9]
+            output.append(chr(controls["bfnrt".find(escape)]))
+        else:
+            output.append(escape)
+    return "".join(output)
+
+
+def json_string(value: str) -> str:
+    """Encode one JSON string for a single-line UTF-8 response."""
+    output: list[str] = ['"']
+    digits: str = "0123456789abcdef"
+    for char in value:
+        code: int = ord(char)
+        if char == '"' or char == "\\":
+            output.append("\\" + char)
+        elif code < 32:
+            output.append("\\u00" + digits[code >> 4] + digits[code & 15])
+        else:
+            output.append(char)
+    output.append('"')
+    return "".join(output)

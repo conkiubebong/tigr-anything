@@ -1,0 +1,39 @@
+"""Read newline-delimited MCP requests from standard input."""
+
+from mcp_stdin import prepare_input, read_byte
+from session import McpSession, rpc_error
+from wire import utf8_line
+
+
+_FRAME_LIMIT: int = 65536
+
+
+def _serve() -> None:
+    prepare_input()
+    session: McpSession = McpSession()
+    frame: list[int] = []
+    overflow: bool = False
+    while True:
+        byte: int = read_byte()
+        if byte < 0:
+            return
+        if byte == 10:
+            response: str = ""
+            if overflow:
+                response = rpc_error("null", -32700, "MCP frame exceeds 65536 bytes")
+            else:
+                try:
+                    response = session.handle(utf8_line(frame))
+                except ValueError:
+                    response = rpc_error("null", -32700, "Invalid UTF-8")
+            if response != "":
+                print(response)
+            frame = []
+            overflow = False
+        elif len(frame) < _FRAME_LIMIT:
+            frame.append(byte)
+        else:
+            overflow = True
+
+
+_serve()

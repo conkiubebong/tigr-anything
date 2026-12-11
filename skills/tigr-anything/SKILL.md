@@ -11,4 +11,6 @@ description: Plan a port of a library or application to standalone Tigr, inspect
 4. For a library, call the Tigr API via its import and compare exact results, errors, and supported post-call arguments. For CLI recordings, run `tigr-anything diff REFERENCE.tac CANDIDATE.tac`. Exit 1 signals a mismatch. Exit 2 signals that the comparison could not run.
 5. Check behavior before accepting a performance result. Choose a representative workload, compare on the same host with declared build settings, and report measured counters and their scope. Keep correctness and safety guarantees intact.
 
+When MCP is available, call `analyze_rust` or `diff_recordings` with the equivalent paths. The tool response includes the report and, for comparison, a `matched` boolean.
+
 Read the [toolkit README](../../README.md) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzer currently uses lexical Rust module declarations. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.
