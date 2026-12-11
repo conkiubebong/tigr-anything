@@ -9,7 +9,7 @@
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
-| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, saved Go CPU profile ranking, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
+| Native CLI | Source analysis for Rust, Go and Python, Python workload profiling, Go CPU profile collection and ranking, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
@@ -57,7 +57,17 @@ The report lists excluded files, package imports, command entries, migration wav
 
 ### Rank a Go CPU profile
 
-From a scratch copy of the owned [Go profiling fixture](tests/fixtures/go_profile), collect a CPU profile and export its stack samples:
+Use the native CLI to collect and rank a CPU profile from a scratch copy of the owned [Go profiling fixture](tests/fixtures/go_profile):
+
+```sh
+/path/to/tigr-anything profile-go /usr/local/go/bin/go "$PWD" "$PWD/cpu.pprof" 90000 \
+  --target linux amd64 hot/hot.go hot/hot_test.go -- ./hot \
+  '-run=^$' '-bench=^BenchmarkWork$' -benchtime=500ms
+```
+
+On Windows use the native toolkit executable and Go path, and select `--target windows amd64`. Supply absolute paths to Go, the module root, and a new profile file. Pass one package after `--` followed by its `go test` flags. The tool runs from the requested Go module using `go -C` and writes the profile and its sibling test executable (`.test` on Linux, `.test.exe` on Windows). It owns the profiling and output flags. The timeout applies separately to the Go test and pprof process trees. Nonzero child exits and timeouts return status 2, and a failed attempt may leave partial scratch files.
+
+To rank a profile collected separately, export its stack samples:
 
 ```sh
 go test -run '^$' -bench '^BenchmarkWork$' -benchtime=500ms -o hot.test -cpuprofile cpu.pprof ./hot
@@ -67,7 +77,7 @@ go tool pprof -raw cpu.pprof > cpu.raw
 
 On Windows use the native toolkit executable, `hot.test.exe` and `--target windows amd64`. Use the absolute project path recorded in the profile and the same file selection, target and tags as the original Go build. Export the raw text as UTF-8. Profiles with stripped paths that cannot be matched to the inventory require a new capture with source paths.
 
-The native CLI reads the saved CPU sample dump and returns `tigr-anything/go-cpu-profile@1` JSON. It reports total sampled CPU time, project exclusive time, and up to 20 hotspots and eligible candidates. Function rows show exclusive and cumulative nanoseconds and the nearest named inventoried callers. Recursive frames count once for cumulative time in each sample. The original Go benchmark and the raw export run separately. The command accepts Go CPU samples in nanoseconds, supports inline frame records, and requires positive samples attributed to the source inventory.
+The native CLI reads the saved CPU sample dump and returns `tigr-anything/go-cpu-profile@1` JSON. It reports total sampled CPU time, project exclusive time, and up to 20 hotspots and eligible candidates. Function rows show exclusive and cumulative nanoseconds and the nearest named inventoried callers. Recursive frames count once for cumulative time in each sample. Both commands accept Go CPU samples in nanoseconds, support inline frame records, and require positive samples attributed to the source inventory.
 
 ### Plan a Python port with the CLI
 
@@ -142,7 +152,7 @@ The distribution ID is `tigr-anything`. The portable import is `anything`. There
 | Discover Rust crate files, find declared symbols and suggest dependency-first port candidates | Source preview. CLI `analyze-rust` or `anything.analyze_rust_project`. |
 | Filter Go source by target and build tags, then plan dependency-first groups | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project` and `anything.analyze_go_target`. |
 | Analyze Python source, find entry points and exports, build an import graph, and rank migration candidates | CLI `analyze-python`, MCP `analyze_python`, or `from anything import analyze_python_project`. Runs in the interpreter and in native builds. See [Analyze and rank a Python port](#analyze-and-rank-a-python-port). |
-| Rank Go CPU hotspots and callers from an existing profile | Native CLI `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
+| Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
 | Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Temporarily test selected Python calls against native Tigr during a migration | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |

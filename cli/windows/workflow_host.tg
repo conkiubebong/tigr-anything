@@ -3,5 +3,7 @@
 from anything.benchmark_windows import benchmark_recorded_cli
 from anything.cli_windows import record_cli, replay_cli_cases
 from anything.library_windows import capture_i64_unit
-from anything.process_windows import publish_recording_bytes
+from anything.process_windows import publish_recording_bytes, reserve_new_file, run_process
 from anything.profile_windows import profile_python
+
+GO_TEST_SUFFIX: str = ".test.exe"

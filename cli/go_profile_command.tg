@@ -43,8 +43,12 @@ def rank_go_profile(root: str, path: str, inventory: list[str]) -> int:
     """Read a local go tool pprof -raw file and print ranked JSON or raise ValueError."""
     if path == "" or "\0" in path or not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("expected a saved raw Go CPU profile")
-    plan: GoPortPlan = go_cli_plan(root, inventory)
-    report: GoCpuReport = decode_go_cpu_profile(root, plan, fs.read_text(path))
+    return go_profile_report(root, go_cli_plan(root, inventory), fs.read_text(path))
+
+
+def go_profile_report(root: str, plan: GoPortPlan, raw: str) -> int:
+    """Apply the supplied Go inventory and render the shared CPU report."""
+    report: GoCpuReport = decode_go_cpu_profile(root, plan, raw)
     hotspots: list[GoCpuFunction] = _rank(report, False)
     if len(hotspots) == 0:
         raise ValueError("Go profile has no functions from the supplied inventory")

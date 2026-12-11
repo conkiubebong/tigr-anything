@@ -11,6 +11,7 @@ from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
 from toolkit_version import TOOLKIT_VERSION
 from profile_commands import profile_command
 from go_profile_command import rank_go_profile
+from go_profile_capture import profile_go
 
 
 def _usage() -> None:
@@ -21,6 +22,7 @@ def _usage() -> None:
     print("       tigr-anything verify-library <harness> <reference.tal> <timeout-ms> [prefix...]")
     print("       tigr-anything gate <reference.tac> <case-id> <original-exe> <candidate-exe> <trials> <timeout-ms> <elapsed-permille> [cpu-permille] [rss-permille]")
     print("       tigr-anything profile-python <python-exe> <project-root> <new.pstats> <timeout-ms> [--source-root DIR] [--entry FILE]... <files...> -- <script|-m module> [args...]")
+    print("       tigr-anything profile-go <go-exe> <project-root> <new.pprof> <timeout-ms> [--target GOOS GOARCH] [--tag TAG]... <files...> -- <package> [go test flags...]")
     print("       tigr-anything rank-go-profile <project-root> <pprof.raw> [--target GOOS GOARCH] [--tag TAG]... <files...>")
     print("       tigr-anything --help | --version")
 
@@ -149,6 +151,8 @@ def main(args: list[str]) -> int:
             return verify_library(args[1], args[2], _number(args[3], 1, 2147483647, "timeout"), args[4:])
         if command == "profile-python" and len(args) >= 5:
             return profile_command(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"), args[5:])
+        if command == "profile-go" and len(args) >= 5:
+            return profile_go(args[1], args[2], args[3], _number(args[4], 1, 2147483647, "timeout"), args[5:])
         if command == "rank-go-profile" and len(args) >= 4:
             return rank_go_profile(args[1], args[2], args[3:])
         if command == "gate" and 8 <= len(args) <= 10:
@@ -163,4 +167,4 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "rank-go-profile", "--help", "--version"])))
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "--help", "--version"])))

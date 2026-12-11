@@ -1,0 +1,86 @@
+"""Collect a Go test or benchmark CPU profile and rank its sampled frames."""
+
+import fs
+from anything import GoPortPlan, ProcessResult
+from anything.process_result import check_process_input
+from go_profile_command import go_profile_report
+from json_wire import utf8_line
+from portable_commands import go_cli_plan
+from workflow_host import GO_TEST_SUFFIX, reserve_new_file, run_process
+
+
+def _absolute(path: str) -> bool:
+    normalized: str = path.replace("\\", "/")
+    if GO_TEST_SUFFIX == ".test.exe":
+        return normalized.startswith("//") or (len(normalized) >= 3 and normalized[1:3] == ":/")
+    return normalized.startswith("/")
+
+
+def _workload(tokens: list[str]) -> list[str]:
+    package: str = tokens[0]
+    if package == "" or package.startswith("-") or "..." in package:
+        raise ValueError("profile-go requires a single package path after --")
+    args: list[str] = tokens[1:]
+    for token in args:
+        name: str = token.split("=")[0]
+        if name.startswith("--"):
+            name = name[1:]
+        if name in ["-", "-C", "-args", "-c", "-o", "-cpuprofile", "-outputdir",
+                    "-test.cpuprofile", "-test.outputdir"]:
+            raise ValueError("profile-go controls the output and workload arguments: " + token)
+    return args + [package]
+
+
+def _failure(phase: str, outcome: ProcessResult) -> bool:
+    if outcome.kind != "exit":
+        print("profile-go", phase, outcome.kind, outcome.operation, outcome.code)
+        return True
+    if outcome.capture.status != 0:
+        print("profile-go", phase, "exited", outcome.capture.status)
+        if len(outcome.capture.stderr) > 0:
+            print(utf8_line(outcome.capture.stderr))
+        if len(outcome.capture.stdout) > 0:
+            print(utf8_line(outcome.capture.stdout))
+        return True
+    return False
+
+
+def profile_go(go: str, root: str, profile: str, timeout_ms: int, args: list[str]) -> int:
+    """Run Go test and pprof, each with a process-tree timeout, and print ranked JSON.
+
+    Paths for Go, project and new profile are absolute. Go writes a sibling test
+    executable. Failed runs may leave partial artifacts in scratch. Invalid
+    arguments raise ValueError; child and reservation failures return 2.
+    """
+    if not _absolute(go) or not _absolute(root) or not _absolute(profile):
+        raise ValueError("profile-go requires absolute executable, project and profile paths")
+    boundary: int = 0
+    while boundary < len(args) and args[boundary] != "--":
+        boundary += 1
+    if boundary == len(args) or boundary + 1 == len(args):
+        raise ValueError("profile-go requires a package after --")
+    workload: list[str] = _workload(args[boundary + 1:])
+    plan: GoPortPlan = go_cli_plan(root, args[:boundary])
+    binary: str = profile + GO_TEST_SUFFIX
+    command: list[str] = ["-C", root, "test", "-cpuprofile=" + profile, "-o", binary] + workload
+    invalid: str = check_process_input(go, command, [], timeout_ms)
+    if invalid != "":
+        raise ValueError("invalid profile-go " + invalid)
+    if fs.exists(profile) or fs.exists(binary):
+        raise ValueError("profile-go requires new profile and test binary paths")
+    error: int = reserve_new_file(profile)
+    if error != 0:
+        print("profile-go profile_create", error)
+        return 2
+    error = reserve_new_file(binary)
+    if error != 0:
+        print("profile-go binary_create", error)
+        return 2
+    if _failure("go test", run_process(go, command, [], timeout_ms)):
+        return 2
+    outcome: ProcessResult = run_process(go, ["-C", root, "tool", "pprof", "-raw", profile], [], timeout_ms)
+    if _failure("go tool pprof", outcome):
+        return 2
+    if len(outcome.capture.stdout) > 8388608:
+        raise ValueError("Go CPU profile text exceeds 8 MiB")
+    return go_profile_report(root, plan, utf8_line(outcome.capture.stdout))
