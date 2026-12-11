@@ -2,6 +2,7 @@
 
 import mem
 from .benchmark import CliBenchmarkReport, CliCommand, timed_side
+from .cases import CliCase
 from .cli_workflow import CliInvocation
 from .process_windows import run_process
 from .process_result import ProcessResult
@@ -26,12 +27,30 @@ def _read_tick(clock: int) -> int:
 def benchmark_cli(reference: CliCommand, candidate: CliCommand, case: CliInvocation,
                   repetitions: int, warmups: int, timeout_ms: int) -> CliBenchmarkReport:
     """Compare both executables on every execution and measure end-to-end elapsed time."""
+    _validate_counts(repetitions, warmups)
+    observed: ProcessResult = run_process(reference.executable, reference.prefix + case.args, case.stdin, timeout_ms)
+    return _benchmark(reference, candidate, case, repetitions, warmups, timeout_ms, observed)
+
+
+def benchmark_recorded_cli(reference: CliCommand, candidate: CliCommand, case: CliCase,
+                           repetitions: int, warmups: int, timeout_ms: int) -> CliBenchmarkReport:
+    """Benchmark both commands against a saved observation for every execution."""
+    _validate_counts(repetitions, warmups)
+    invocation: CliInvocation = CliInvocation(case.name, case.args, case.stdin)
+    initial: ProcessResult = ProcessResult("exit", 0, "", case.result)
+    return _benchmark(reference, candidate, invocation, repetitions, warmups, timeout_ms, initial)
+
+
+def _validate_counts(repetitions: int, warmups: int) -> None:
     if repetitions < 1 or warmups < 0:
         raise ValueError("expected at least one benchmark repetition and nonnegative warmups")
+
+
+def _benchmark(reference: CliCommand, candidate: CliCommand, case: CliInvocation,
+               repetitions: int, warmups: int, timeout_ms: int, initial: ProcessResult) -> CliBenchmarkReport:
     reference_args: list[str] = reference.prefix + case.args
     candidate_args: list[str] = candidate.prefix + case.args
-    observed: ProcessResult = run_process(reference.executable, reference_args, case.stdin, timeout_ms)
-    report: CliBenchmarkReport = CliBenchmarkReport(observed)
+    report: CliBenchmarkReport = CliBenchmarkReport(initial)
     if report.status != "ok":
         return report
     clock: int = mem.alloc(8)

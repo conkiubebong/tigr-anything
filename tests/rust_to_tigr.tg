@@ -1,8 +1,8 @@
 """Verify a Rust executable against its Tigr port before timing both artifacts."""
 
 import sys
-from anything import Capture, CliBenchmarkReport, CliCommand, CliInvocation, CliWorkflowResult, ProcessResult, ProcessUsage, gate_cli_benchmark, gate_cli_resource
-from benchmark_test_host import benchmark_cli, record_cli, replay_cli
+from anything import Capture, CliBenchmarkReport, CliCase, CliCommand, CliInvocation, CliWorkflowResult, ProcessResult, ProcessUsage, gate_cli_benchmark, gate_cli_resource
+from benchmark_test_host import benchmark_cli, benchmark_recorded_cli, record_cli, replay_cli
 
 
 def test_gate() -> None:
@@ -77,6 +77,11 @@ def main(rust: str, tigr: str) -> int:
     assert report.status == "mismatch" and report.side == "candidate"
     assert gate_cli_benchmark(report, 1300) == "behavior"
     assert gate_cli_resource(report, "cpu_us", 1300) == "behavior"
+    stale: CliCase = CliCase(case.name, case.args, case.stdin, Capture(0, [], []))
+    report = benchmark_recorded_cli(reference, reference, stale, 2, 1, 5000)
+    assert report.status == "mismatch" and report.side == "reference" and report.difference.channel == "stdout"
+    assert len(report.reference) == 0 and len(report.candidate) == 0
+    print("PASS the saved reference rejects drift even when both executables are identical")
     test_gate()
     return 0
 

@@ -1,40 +1,6 @@
-"""Native entry point for inspecting and verifying Tigr ports."""
+"""Portable entry point for read-only migration commands."""
 
 import sys
-from anything import CaseMismatch
-from anything.tool_reports import diff_recordings, diff_report, rust_report
+from portable_commands import cli_arguments, portable_main
 
-
-def _usage() -> int:
-    print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
-    print("       tigr-anything diff <reference.tac> <candidate.tac>")
-    return 2
-
-
-def main(args: list[str]) -> int:
-    """Return zero for success, one for behavior mismatches and two for invalid input."""
-    # The Windows/interpreter argv includes the executable or entry script.
-    # DaoMai 0.2.3's native Linux argv contains only the user arguments.
-    offset: int = 0
-    if len(args) > 0 and args[0] not in ["analyze-rust", "diff"]:
-        offset = 1
-    count: int = len(args) - offset
-    if count < 2 or count > 3:
-        return _usage()
-    try:
-        command: str = args[offset]
-        if command == "analyze-rust":
-            entry: str = args[offset + 2] if count == 3 else ""
-            print(rust_report(args[offset + 1], entry))
-            return 0
-        if command == "diff" and count == 3:
-            failures: list[CaseMismatch] = diff_recordings(args[offset + 1], args[offset + 2])
-            print(diff_report(failures))
-            return 1 if len(failures) > 0 else 0
-    except ValueError as error:
-        print(str(error))
-        return 2
-    return _usage()
-
-
-sys.exit(main(sys.argv))
+sys.exit(portable_main(cli_arguments(sys.argv, ["analyze-rust", "diff"])))

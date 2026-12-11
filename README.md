@@ -9,7 +9,7 @@
 | Component | Status |
 | --- | --- |
 | Tigr core | The installable distribution exposes `import anything`. |
-| CLI | Build from this checkout. `analyze-rust` prints dependency-first port candidates. `diff` compares two saved CLI recordings. |
+| CLI | Build from this checkout. `analyze-rust` and `diff` inspect and compare. The native workflow also exposes `record`, `replay`, and `gate`. |
 | Agent Skill | [skills/tigr-anything/SKILL.md](skills/tigr-anything/SKILL.md) defines the migration and acceptance workflow. |
 | MCP server | Native stdio server with `analyze_rust` and `diff_recordings`. |
 | Codex plugin | The local plugin manifest packages the Skill and configures the native MCP executable. |
@@ -26,13 +26,41 @@ The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relativ
 
 The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. Both CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
 
-## Run the MCP server and local plugin
+## Record, replay, and gate a CLI port
 
-MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The MCP build uses [tigr-json](https://github.com/conkiubebong/tigr-json) v0.1.1. The core and CLI do not require that package.
+Build the full native CLI with the JSON module and your platform's adapter. On Windows replace `cli/linux` with `cli/windows` and use `-o tigr-anything.exe`.
 
 ```sh
 daomai install tigr-json-0.1.1
-daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
+daomai build cli/native.tg --path . --path modules --path tooling --path cli/linux --release -o tigr-anything
+```
+
+Save a UTF-8 case manifest. Every case has a unique `id`, an `argv` array of literal arguments, and optional `stdin` bytes.
+
+```json
+{"cases":[
+  {"id":"workload","argv":["6000000"]},
+  {"id":"bad-input","argv":["invalid"],"stdin":[0,255]}
+]}
+```
+
+```sh
+./tigr-anything record ./original cases.json reference.tac 5000
+./tigr-anything replay ./candidate reference.tac 5000
+./tigr-anything gate reference.tac workload ./original ./candidate 5 5000 1100
+```
+
+Use executable paths and a per-run timeout in milliseconds. Recording runs the original twice and publishes only matching observations. The gate uses one saved reference for both executables, replays every case, and times the selected case with one warmup followed by the requested number of measured pairs. Every warmup and measurement must match the saved capture. The last required argument is the permitted elapsed-median ratio in permille. For example, `1100` permits 110% of the original median. Append optional CPU and RSS ratios in that order. Use `0` to omit an optional ratio. The report includes elapsed samples and summaries. When an optional gate is requested, it also includes per-trial samples and the OS accounting scope.
+
+Exit status is 0 for pass, 1 for a behavior or measured performance regression, and 2 for invalid input, failed execution or publication, or missing measurement resolution. The CLI gate covers captured process behavior and performance. Use the original project's build, test, lint and quality checks for full port acceptance.
+
+## Run the MCP server and local plugin
+
+MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The MCP build uses [tigr-json](https://github.com/conkiubebong/tigr-json) v0.1.1. The core and portable CLI have no dependency on that package.
+
+```sh
+daomai install tigr-json-0.1.1
+daomai build mcp/main.tg --path . --path modules --path tooling --path mcp/linux --release -o tigr-anything-mcp
 ```
 
 On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.exe`. The [.mcp.json](.mcp.json) points to `tigr-anything-mcp` on the agent process's PATH. The [local Codex plugin manifest](.codex-plugin/plugin.json) points to that configuration and the bundled Skill. A generic stdio client can instead use the executable's absolute path as its command.

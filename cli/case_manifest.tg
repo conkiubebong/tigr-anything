@@ -1,0 +1,50 @@
+"""Read exact argv and stdin bytes from a JSON case manifest."""
+
+import fs
+from anything.cli_workflow import CliInvocation, validate_invocations
+from json_wire import framed_object, json_text
+from tigr_json import JsonArray, JsonObject, parse_array
+
+
+def _array(source: str) -> JsonArray:
+    array: JsonArray = parse_array(source)
+    if array.error_code != 0:
+        raise ValueError("expected a JSON array")
+    return array
+
+
+def read_case_manifest(path: str) -> list[CliInvocation]:
+    """Read a nonempty suite. Invalid JSON, entries, or byte values raise ValueError."""
+    if not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("case manifest file does not exist: " + path)
+    document: JsonObject = framed_object(fs.read_text(path))
+    if len(document.values) != 1 or not document.has("cases"):
+        raise ValueError("case manifest must contain cases")
+    cases: list[CliInvocation] = []
+    for text in _array(document.raw("cases", "")).values:
+        item: JsonObject = framed_object(text)
+        if not item.has("id") or not item.has("argv") or len(item.values) != 2 + int(item.has("stdin")):
+            raise ValueError("each case needs id, argv and optional stdin")
+        name: str = json_text(item.raw("id", ""))
+        if "\0" in name or "\n" in name or "\r" in name:
+            raise ValueError("case id must be a single line")
+        argv: list[str] = []
+        for token in _array(item.raw("argv", "")).values:
+            argument: str = json_text(token)
+            if "\0" in argument:
+                raise ValueError("argument contains a NUL byte: " + name)
+            argv.append(argument)
+        stdin: list[int] = []
+        for token in _array(item.raw("stdin", "[]")).values:
+            if len(token) == 0 or len(token) > 3:
+                raise ValueError("invalid stdin byte: " + name)
+            for character in token:
+                if character < "0" or character > "9":
+                    raise ValueError("invalid stdin byte: " + name)
+            byte: int = int(token)
+            if byte > 255:
+                raise ValueError("invalid stdin byte: " + name)
+            stdin.append(byte)
+        cases.append(CliInvocation(name, argv, stdin))
+    validate_invocations(cases)
+    return cases

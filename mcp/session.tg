@@ -3,7 +3,7 @@
 from tigr_json import JsonObject
 from anything import CaseMismatch
 from anything.tool_reports import diff_recordings, diff_report, rust_report
-from wire import framed_object, json_string, json_text
+from json_wire import framed_object, json_string, json_text
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (

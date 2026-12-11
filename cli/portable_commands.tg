@@ -1,0 +1,42 @@
+"""Native entry point for inspecting and verifying Tigr ports."""
+
+from anything import CaseMismatch
+from anything.tool_reports import diff_recordings, diff_report, rust_report
+
+
+def portable_usage() -> int:
+    """Show the portable commands."""
+    print("Usage: tigr-anything analyze-rust <project-root> [entry.rs]")
+    print("       tigr-anything diff <reference.tac> <candidate.tac>")
+    return 2
+
+
+def cli_arguments(args: list[str], commands: list[str]) -> list[str]:
+    """Remove the executable or script name when the host supplies it."""
+    # The Windows/interpreter argv includes the executable or entry script.
+    # DaoMai 0.2.3's native Linux argv contains only the user arguments.
+    offset: int = 0
+    if len(args) > 0 and args[0] not in commands:
+        offset = 1
+    return args[offset:]
+
+
+def portable_main(args: list[str]) -> int:
+    """Run analysis or diff, returning 0 for success, 1 for mismatch or 2 for invalid input."""
+    count: int = len(args)
+    if count < 2 or count > 3:
+        return portable_usage()
+    try:
+        command: str = args[0]
+        if command == "analyze-rust":
+            entry: str = args[2] if count == 3 else ""
+            print(rust_report(args[1], entry))
+            return 0
+        if command == "diff" and count == 3:
+            failures: list[CaseMismatch] = diff_recordings(args[1], args[2])
+            print(diff_report(failures))
+            return 1 if len(failures) > 0 else 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    return portable_usage()

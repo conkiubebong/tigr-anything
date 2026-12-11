@@ -2,7 +2,7 @@
 
 from mcp_stdin import prepare_input, read_byte
 from session import McpSession, rpc_error
-from wire import utf8_line
+from json_wire import utf8_line
 
 
 _FRAME_LIMIT: int = 65536

@@ -1,0 +1,142 @@
+"""Native entry point for recording, replaying and gating CLI ports."""
+
+import fs
+import sys
+from anything import CliBenchmarkReport, CliCase, CliCommand, CliRunFailure, CliWorkflowResult
+from anything import gate_cli_benchmark, gate_cli_resource, read_recording
+from case_manifest import read_case_manifest
+from portable_commands import cli_arguments, portable_main, portable_usage
+from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
+
+
+def _usage() -> int:
+    portable_usage()
+    print("       tigr-anything record <original-exe> <cases.json> <reference.tac> <timeout-ms>")
+    print("       tigr-anything replay <candidate-exe> <reference.tac> <timeout-ms>")
+    print("       tigr-anything gate <reference.tac> <case-id> <original-exe> <candidate-exe> <trials> <timeout-ms> <elapsed-permille> [cpu-permille] [rss-permille]")
+    return 2
+
+
+def _number(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 10:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def _snapshot(path: str) -> list[CliCase]:
+    if not fs.exists(path) or fs.exists(path + "/"):
+        raise ValueError("recording file does not exist: " + path)
+    return read_recording(path)
+
+
+def _workflow_status(label: str, report: CliWorkflowResult) -> int:
+    for failure in report.run_failures:
+        print(label, failure.name, failure.phase, failure.result.kind, failure.result.operation, failure.result.code)
+    for mismatch in report.differences:
+        print(label, mismatch.name, mismatch.channel, mismatch.offset)
+    if report.write_error != 0:
+        print(label, "publication failed", report.write_error)
+    if len(report.run_failures) > 0 or report.write_error != 0:
+        return 2
+    if not report.ok():
+        return 1
+    print(label, "passed", report.total, "cases")
+    return 0
+
+
+def _gate(args: list[str]) -> int:
+    trials: int = _number(args[5], 1, 2147483647, "trial count")
+    timeout: int = _number(args[6], 1, 2147483647, "timeout")
+    elapsed_limit: int = _number(args[7], 1, 2147483647, "elapsed ceiling")
+    cpu_limit: int = _number(args[8], 0, 2147483647, "CPU ceiling") if len(args) >= 9 else 0
+    rss_limit: int = _number(args[9], 0, 2147483647, "RSS ceiling") if len(args) >= 10 else 0
+    baseline: list[CliCase] = _snapshot(args[1])
+    for case in baseline:
+        if case.name == args[2]:
+            return _gate_case(baseline, case, args[3], args[4], trials, timeout, elapsed_limit, cpu_limit, rss_limit)
+    raise ValueError("recording has no case named " + args[2])
+
+
+def _limit_status(label: str, outcome: str) -> int:
+    print(label, outcome)
+    if outcome == "pass":
+        return 0
+    if outcome == "regression":
+        return 1
+    return 2
+
+
+def _resource_limit(report: CliBenchmarkReport, metric: str, limit: int) -> int:
+    reference: list[int] = []
+    candidate: list[int] = []
+    for sample in report.reference_usage:
+        reference.append(sample.cpu_us() if metric == "cpu_us" else sample.peak_rss_bytes)
+    for sample in report.candidate_usage:
+        candidate.append(sample.cpu_us() if metric == "cpu_us" else sample.peak_rss_bytes)
+    print(metric, "reference", reference)
+    print(metric, "candidate", candidate)
+    return _limit_status(metric, gate_cli_resource(report, metric, limit))
+
+
+def _gate_case(baseline: list[CliCase], case: CliCase, original: str, candidate: str,
+               trials: int, timeout: int, elapsed_limit: int, cpu_limit: int, rss_limit: int) -> int:
+    original_status: int = _workflow_status("original", replay_cli_cases(original, [], baseline, timeout))
+    if original_status != 0:
+        return original_status
+    candidate_status: int = _workflow_status("candidate", replay_cli_cases(candidate, [], baseline, timeout))
+    if candidate_status != 0:
+        return candidate_status
+    report: CliBenchmarkReport = benchmark_recorded_cli(CliCommand(original, []), CliCommand(candidate, []),
+                                                        case, trials, 1, timeout)
+    if report.status == "mismatch":
+        print("benchmark", report.side, report.difference.channel, report.difference.offset)
+        return 1
+    if report.status != "ok":
+        print("benchmark", report.side, report.status, report.process.kind, report.process.operation, report.process.code)
+        return 2
+    print("reference-ms samples", report.reference)
+    print("candidate-ms samples", report.candidate)
+    if len(report.reference_usage) > 0:
+        print("usage scope", report.reference_usage[0].scope)
+    print("reference-ms median/p95", report.reference_summary.median_ms, report.reference_summary.p95_ms)
+    print("candidate-ms median/p95", report.candidate_summary.median_ms, report.candidate_summary.p95_ms)
+    status: int = _limit_status("elapsed-ms", gate_cli_benchmark(report, elapsed_limit))
+    if cpu_limit > 0:
+        status = max(status, _resource_limit(report, "cpu_us", cpu_limit))
+    if rss_limit > 0:
+        status = max(status, _resource_limit(report, "peak_rss_bytes", rss_limit))
+    return status
+
+
+def main(args: list[str]) -> int:
+    """Run the native workflow, returning 0, 1 for behavioral/performance failure, or 2 for errors."""
+    if len(args) == 0:
+        return _usage()
+    command: str = args[0]
+    try:
+        if command in ["analyze-rust", "diff"]:
+            return portable_main(args)
+        if command == "record" and len(args) == 5:
+            timeout: int = _number(args[4], 1, 2147483647, "timeout")
+            return _workflow_status("record", record_cli(args[1], [], read_case_manifest(args[2]), timeout, args[3]))
+        if command == "replay" and len(args) == 4:
+            timeout: int = _number(args[3], 1, 2147483647, "timeout")
+            return _workflow_status("replay", replay_cli_cases(args[1], [], _snapshot(args[2]), timeout))
+        if command == "gate" and 8 <= len(args) <= 10:
+            return _gate(args)
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2
+    return _usage()
+
+
+sys.exit(main(cli_arguments(sys.argv, ["analyze-rust", "diff", "record", "replay", "gate"])))

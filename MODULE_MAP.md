@@ -10,7 +10,8 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
-| Agent tool discovery, Rust crate analysis and saved-recording comparison over MCP stdio | `analyze_rust`, `diff_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `mcp/wire.tg`, `anything/tool_reports.tg` |
+| Agent tool discovery, Rust crate analysis and saved-recording comparison over MCP stdio | `analyze_rust`, `diff_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
+| Record a JSON CLI suite, replay both executables against one snapshot, and gate elapsed time, CPU time, or peak RSS | Native `tigr-anything record`, `replay`, and `gate` | `cli/native.tg`, `cli/case_manifest.tg`, platform workflow and benchmark modules |
 | CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
 | Python source analysis, import dependency graph, cycle grouping, and migration ranking | `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
 | Python workload profiling, function and caller timing, and measured hotspot ranking | Source preview. `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
@@ -27,11 +28,15 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | Owner | Public API | Imports |
 | --- | --- | --- |
 | `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.rust_project` |
-| `cli/main.tg` | Native toolkit entry | Built-in `sys`, `anything`, `anything.tool_reports` |
+| `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
+| `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
+| `cli/native.tg` | Native CLI including saved-reference gates | Built-in `fs`, `sys`, `anything`, `case_manifest`, `portable_commands`, platform `workflow_host` |
+| `cli/case_manifest.tg` | Exact argv and stdin manifest parser | Built-in `fs`, `anything.cli_workflow`, `json_wire`, `tigr_json` |
+| `cli/{windows,linux}/workflow_host.tg` | Platform selection for recording, replay, and benchmarking | Platform `anything.cli_*` and `anything.benchmark_*` |
 | `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.recording`, `.replay`, `.rust_project` |
-| `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `wire` |
-| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `wire` |
-| `mcp/wire.tg` | UTF-8 and JSON message framing | `tigr_json` |
+| `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `json_wire` |
+| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | `tigr_json`, `anything`, `anything.tool_reports`, `json_wire` |
+| `tooling/json_wire.tg` | UTF-8 and JSON message framing | `tigr_json` |
 | `mcp/windows/mcp_stdin.tg`, `mcp/linux/mcp_stdin.tg` | Platform stdin | Windows UCRT or Linux glibc |
 | `.codex-plugin/plugin.json`, `.mcp.json` | Codex Skill and MCP launch configuration | `skills/tigr-anything`, native `tigr-anything-mcp` on PATH |
 | `anything/rust_project.tg` | Rust inventory and port waves | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.rust_scan` |
@@ -58,11 +63,11 @@ Install with `daomai install tigr-anything`. The verified targets are Windows x6
 | `anything/process_linux.tg` | glibc Linux x64 `run_process` | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result`, `.process_linux_tree` |
 | `anything/process_linux_tree.tg` | Linux subreaper reaping and `wait4` resource accounting | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result` |
 | `anything/cli_workflow.tg` | `CliInvocation`, `CliWorkflowResult`, `CliRunFailure` | `.cases`, `.process_result`, `.replay` |
-| `anything/cli_windows.tg` | Windows `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
-| `anything/cli_linux.tg` | Linux `record_cli` and `replay_cli` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
+| `anything/cli_windows.tg` | Windows `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
+| `anything/cli_linux.tg` | Linux `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
 | `anything/library_verify.tg` | Signed-integer library cases, results, coverage and mutation checks | `.comparison`, `.replay` |
 | `anything/benchmark.tg` | CLI command, report, paired elapsed/resource samples, and portable median gates | `.cases`, `.comparison`, `.process_result` |
-| `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |
-| `anything/benchmark_linux.tg` | Native Linux `benchmark_cli` | `.benchmark`, `.cli_workflow`, `.process_linux`, `.process_linux_tree`, `.process_result` |
+| `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` and `benchmark_recorded_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |
+| `anything/benchmark_linux.tg` | Native Linux `benchmark_cli` and `benchmark_recorded_cli` | `.benchmark`, `.cli_workflow`, `.process_linux`, `.process_linux_tree`, `.process_result` |
 
 The byte comparison has no filesystem or process dependency. The recording module owns the on-disk format. The replay module validates and compares captures from the original and the candidate.

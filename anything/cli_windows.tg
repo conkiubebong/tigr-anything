@@ -43,7 +43,12 @@ def replay_cli(executable: str, prefix: list[str], path: str, timeout_ms: int) -
     Supply any candidate-specific prefix. Keep the saved argv and stdin exact.
     Invalid recordings raise ValueError as in read_recording.
     """
-    reference: list[CliCase] = read_recording(path)
+    return replay_cli_cases(executable, prefix, read_recording(path), timeout_ms)
+
+
+def replay_cli_cases(executable: str, prefix: list[str], reference: list[CliCase],
+                     timeout_ms: int) -> CliWorkflowResult:
+    """Replay an already loaded snapshot of the reference recording."""
     inputs: list[CliInvocation] = recorded_inputs(reference)
     result: CliWorkflowResult = CliWorkflowResult(len(inputs))
     actual: list[CliCase] = _capture(executable, prefix, inputs, timeout_ms, "candidate", result)

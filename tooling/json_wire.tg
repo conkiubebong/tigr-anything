@@ -1,4 +1,4 @@
-"""UTF-8 framing and JSON strings used by the stdio protocol."""
+"""UTF-8 framing and JSON strings used by native tooling."""
 
 from tigr_json import JsonObject, parse_object
 

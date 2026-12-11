@@ -1,2 +1,2 @@
-from anything.benchmark_windows import benchmark_cli
+from anything.benchmark_windows import benchmark_cli, benchmark_recorded_cli
 from anything.cli_windows import record_cli, replay_cli
