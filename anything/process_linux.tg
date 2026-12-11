@@ -1,0 +1,394 @@
+"""Direct process capture for native glibc Linux x64."""
+
+import mem
+from .cases import Capture
+from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def _free(address: int) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="memfd_create")
+def _memfd_create(name: int, flags: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="fcntl")
+def _fcntl(fd: int, command: int, arg: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="close")
+def _close(fd: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="write")
+def _write(fd: int, source: int, count: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="read")
+def _read(fd: int, dest: int, count: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="lseek")
+def _seek(fd: int, offset: int, whence: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="__errno_location")
+def _errno_location() -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="dlsym")
+def _symbol(handle: int, name: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="pipe2")
+def _pipe(files: int, flags: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="poll")
+def _poll(entry: int, count: int, timeout: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="fork")
+def _fork() -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="dup2")
+def _duplicate(source: int, target: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="execve")
+def _exec(path: int, argv: int, env: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="_exit")
+def _exit(status: int) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="waitpid")
+def _wait(pid: int, status: int, options: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="clock_gettime")
+def _clock(clock_id: int, timespec: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="usleep")
+def _sleep(delay_us: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="kill")
+def _kill(pid: int, signal: int) -> i32:
+    pass
+
+
+def _errno() -> int:
+    return mem.read_i32(_errno_location())
+
+
+def _allocate(size: int) -> int:
+    # DaoMai 0.2.3's native mem.alloc traps in ELF builds with libc imports.
+    address: int = _calloc(1, size)
+    assert address != 0, "unable to allocate process buffer"
+    return address
+
+
+def _c_string(text: str) -> int:
+    buffer: int = _allocate(len(text) * 4 + 1)
+    end: int = 0
+    for char in text:
+        code: int = ord(char)
+        if code < 128:
+            mem.write_u8(buffer + end, code)
+            end += 1
+            continue
+        tail: int = 1
+        head: int = 192
+        if code >= 65536:
+            tail = 3
+            head = 240
+        elif code >= 2048:
+            tail = 2
+            head = 224
+        mem.write_u8(buffer + end, head | (code >> (6 * tail)))
+        for i in range(tail):
+            shift: int = 6 * (tail - i - 1)
+            mem.write_u8(buffer + end + i + 1, 128 | ((code >> shift) & 63))
+        end += tail + 1
+    mem.write_u8(buffer + end, 0)
+    return buffer
+
+
+def _promote(fd: int) -> int:
+    # Keep source descriptors beyond stdin/stdout/stderr during child setup.
+    if fd < 3:
+        duplicate: int = int(_fcntl(fd, 1030, 3))  # F_DUPFD_CLOEXEC
+        if duplicate < 0:
+            duplicate = -_errno()
+        _close(fd)
+        return duplicate
+    return fd
+
+
+def _write_input(fd: int, data: list[int]) -> int:
+    if len(data) == 0:
+        return 0
+    buffer: int = _allocate(len(data))
+    for index in range(len(data)):
+        mem.write_u8(buffer + index, data[index])
+    written: int = 0
+    error: int = 0
+    while written < len(data):
+        count: int = _write(fd, buffer + written, len(data) - written)
+        if count > 0:
+            written += count
+        else:
+            if count == 0:
+                error = 5  # EIO
+                break
+            error = _errno()
+            if error != 4:  # EINTR
+                break
+            error = 0
+    _free(buffer)
+    if error == 0 and _seek(fd, 0, 0) < 0:
+        error = _errno()
+    return error
+
+
+def _read_stream(fd: int, result: list[int]) -> int:
+    size: int = _seek(fd, 0, 2)  # SEEK_END
+    if size < 0:
+        return _errno()
+    if size > MAX_STREAM_BYTES:
+        return 27  # EFBIG
+    if _seek(fd, 0, 0) < 0:
+        return _errno()
+    if size == 0:
+        return 0
+    buffer: int = _allocate(65536)
+    error: int = 0
+    while len(result) < size:
+        count: int = _read(fd, buffer, min(65536, size - len(result)))
+        if count > 0:
+            for i in range(count):
+                result.append(mem.read_u8(buffer + i))
+        else:
+            error = _errno()
+            if count == 0 or error != 4:
+                if count == 0:
+                    error = 5
+                break
+            error = 0
+    _free(buffer)
+    return error
+
+
+def _monotonic_ms(block: int) -> int:
+    if _clock(1, block) != i32(0):  # CLOCK_MONOTONIC
+        return -1
+    return mem.read_i64(block) * 1000 + mem.read_i64(block + 8) // 1000000
+
+
+def _reap_after_kill(pid: int, status: int) -> int:
+    if _kill(pid, 9) != i32(0):
+        failure: int = _errno()
+        if failure != 3:  # ESRCH: child already exited
+            return failure
+    while _wait(pid, status, 0) < i32(0):
+        failure: int = _errno()
+        if failure != 4:
+            return failure
+    return 0
+
+
+def _wait_capture(pid: int, deadline: int, files: list[int], info: int) -> ProcessResult:
+    clock: int = info + 8
+    while True:
+        waited: int = int(_wait(pid, info, 1))  # WNOHANG
+        if waited == pid:
+            break
+        if waited < 0:
+            error: int = _errno()
+            if error != 4:  # EINTR
+                return process_failure("io", "wait", error)
+        now: int = _monotonic_ms(clock)
+        if now < 0:
+            error: int = _errno()
+            _reap_after_kill(pid, info)
+            return process_failure("io", "clock", error)
+        if now >= deadline:
+            error: int = _reap_after_kill(pid, info)
+            if error != 0:
+                return process_failure("io", "terminate", error)
+            return process_failure("timeout", "wait", 0)
+        _sleep(min(10, deadline - now) * 1000)
+    status: int = mem.read_i32(info)
+    signal: int = status & 127
+    exit_status: int = (status >> 8) & 255
+    if signal != 0:
+        exit_status = -signal
+    stdout: list[int] = []
+    stderr: list[int] = []
+    error: int = _read_stream(files[1], stdout)
+    if error != 0:
+        return process_failure("io", "stdout", error)
+    error = _read_stream(files[2], stderr)
+    if error != 0:
+        return process_failure("io", "stderr", error)
+    return ProcessResult("exit", 0, "", Capture(exit_status, stdout, stderr))
+
+
+def _child(address: int, argv: int, env: int, files: list[int], pipe_read: int,
+           pipe_write: int, status: int) -> None:
+    # Between fork and exec use no allocation, buffered I/O or language-level cleanup.
+    _close(pipe_read)
+    if _duplicate(files[0], 0) >= i32(0) and _duplicate(files[1], 1) >= i32(0) and _duplicate(files[2], 2) >= i32(0):
+        _exec(address, argv, env)
+    mem.write_i32(status, _errno())
+    while _write(pipe_write, status, 4) < 0 and _errno() == 4:
+        pass
+    _exit(127)
+
+
+def _await_exec(pid: int, deadline: int, files: list[int], pipe_read: int, info: int) -> ProcessResult:
+    # The pipe closes on exec; a failed exec instead writes errno before exiting.
+    entry: int = info + 32  # pollfd
+    mem.write_i32(entry, pipe_read)
+    mem.write_u16(entry + 4, 1)  # POLLIN
+    while True:
+        now: int = _monotonic_ms(info + 8)
+        if now < 0:
+            error: int = _errno()
+            _reap_after_kill(pid, info)
+            return process_failure("io", "clock", error)
+        if now >= deadline:
+            break
+        ready: int = int(_poll(entry, 1, deadline - now))
+        if ready > 0:
+            count: int = _read(pipe_read, info, 4)
+            if count == 0:
+                return _wait_capture(pid, deadline, files, info)
+            if count == 4:
+                error: int = mem.read_i32(info)
+                _reap_after_kill(pid, info)
+                return process_failure("launch", "exec", error)
+            if count < 0 and _errno() == 4:
+                continue
+            error: int = _errno()
+            _reap_after_kill(pid, info)
+            return process_failure("io", "launch_pipe", error)
+        if ready < 0:
+            error: int = _errno()
+            if error == 4:
+                continue
+            _reap_after_kill(pid, info)
+            return process_failure("io", "launch_pipe", error)
+        break
+    error: int = _reap_after_kill(pid, info)
+    if error != 0:
+        return process_failure("io", "terminate", error)
+    return process_failure("timeout", "exec", 0)
+
+
+def _fork_with_deadline(argv: int, env: int, timeout_ms: int, files: list[int], info: int) -> ProcessResult:
+    if _pipe(info + 24, 524288) != i32(0):  # O_CLOEXEC
+        return process_failure("launch", "pipe", _errno())
+    pipe_read: int = _promote(mem.read_i32(info + 24))
+    pipe_write: int = _promote(mem.read_i32(info + 28))
+    try:
+        if pipe_read < 0 or pipe_write < 0:
+            return process_failure("launch", "pipe", -min(pipe_read, pipe_write))
+        started: int = _monotonic_ms(info + 8)
+        if started < 0:
+            return process_failure("io", "clock", _errno())
+        pid: int = int(_fork())
+        if pid == 0:
+            _child(mem.read_i64(argv), argv, env, files, pipe_read, pipe_write, info)
+            _exit(127)
+        if pid < 0:
+            return process_failure("launch", "fork", _errno())
+        _close(pipe_write)
+        pipe_write = -1
+        return _await_exec(pid, started + timeout_ms, files, pipe_read, info)
+    finally:
+        if pipe_read >= 0:
+            _close(pipe_read)
+        if pipe_write >= 0:
+            _close(pipe_write)
+
+
+def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int]) -> ProcessResult:
+    symbol: int = _c_string("environ")
+    environment: int = _symbol(0, symbol)  # RTLD_DEFAULT
+    _free(symbol)
+    if environment == 0:
+        return process_failure("launch", "environment", 0)
+    argv: int = _allocate(8 * (len(args) + 2))
+    mem.write_i64(argv, _c_string(executable))
+    for index in range(len(args)):
+        mem.write_i64(argv + 8 * (index + 1), _c_string(args[index]))
+    info: int = _allocate(40)
+    try:
+        return _fork_with_deadline(argv, mem.read_i64(environment), timeout_ms, files, info)
+    finally:
+        for index in range(len(args) + 1):
+            _free(mem.read_i64(argv + 8 * index))
+        _free(argv)
+        _free(info)
+
+
+def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult:
+    """Run an explicit executable path with literal arguments on native glibc Linux x64.
+
+    Inherit environment and working directory. Return the direct child's capture,
+    a timeout after killing and reaping it, or a diagnostic. Signal deaths have a
+    negative exit status. Each returned output stream and stdin are limited to 16 MiB.
+    """
+    invalid: str = check_process_input(executable, args, stdin, timeout_ms)
+    if invalid != "":
+        return process_failure("invalid", invalid, 0)
+    if "/" not in executable:
+        return process_failure("invalid", "executable", 0)
+    name: int = _c_string("anything-capture")
+    files: list[int] = []
+    try:
+        for index in range(3):
+            fd: int = int(_memfd_create(name, 1))  # MFD_CLOEXEC
+            if fd < 0:
+                return process_failure("io", "open", _errno())
+            fd = _promote(fd)
+            if fd < 0:
+                return process_failure("io", "open", -fd)
+            files.append(fd)
+        error: int = _write_input(files[0], stdin)
+        if error != 0:
+            return process_failure("io", "stdin", error)
+        return _launch(executable, args, timeout_ms, files)
+    finally:
+        for fd in files:
+            _close(fd)
+        _free(name)

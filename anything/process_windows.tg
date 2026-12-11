@@ -1,0 +1,311 @@
+"""Direct process capture for native Windows x64."""
+
+import mem
+from .cases import Capture
+from .process_result import MAX_STREAM_BYTES, ProcessResult, check_process_input, process_failure
+
+
+@extern("C", dll="kernel32.dll", name="GetLastError")
+def _last_error() -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetTempPathW")
+def _temp_path(size: int, address: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetTempFileNameW")
+def _temp_file(directory: int, prefix: int, unique: int, address: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="DeleteFileW")
+def _delete(path: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="CreateFileW")
+def _open(path: int, access: int, share: int, security: int, disposition: int, flags: int, template: int) -> int:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="CloseHandle")
+def _close(handle: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="WriteFile")
+def _write(handle: int, data: int, count: int, written: int, overlapped: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="ReadFile")
+def _read(handle: int, data: int, count: int, received: int, overlapped: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="SetFilePointerEx")
+def _seek(handle: int, offset: int, new_position: int, method: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetFileSizeEx")
+def _size(handle: int, size: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="InitializeProcThreadAttributeList")
+def _init_attributes(attributes: int, count: int, flags: int, size: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="UpdateProcThreadAttribute")
+def _update_attribute(attributes: int, flags: int, key: int, value: int, size: int, old: int, received: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="DeleteProcThreadAttributeList")
+def _delete_attributes(attributes: int) -> None:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="CreateProcessW")
+def _create(application: int, command: int, process_security: int, thread_security: int, inherit: int,
+            flags: int, environment: int, directory: int, startup: int, process_info: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="WaitForSingleObject")
+def _wait(handle: int, timeout: int) -> u32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="GetExitCodeProcess")
+def _exit_code(handle: int, code: int) -> i32:
+    pass
+
+
+@extern("C", dll="kernel32.dll", name="TerminateProcess")
+def _terminate(handle: int, code: int) -> i32:
+    pass
+
+
+def _wide(text: str) -> int:
+    buffer: int = mem.alloc(4 * len(text) + 2)
+    position: int = 0
+    for char in text:
+        code: int = ord(char)
+        if code >= 65536:
+            code -= 65536
+            mem.write_u16(buffer + position, 55296 + (code >> 10))
+            position += 2
+            code = 56320 + (code & 1023)
+        mem.write_u16(buffer + position, code)
+        position += 2
+    mem.write_u16(buffer + position, 0)
+    return buffer
+
+
+def _quote(arg: str) -> str:
+    # Microsoft CRT parsing doubles backslashes before a quote and before the closing quote.
+    parts: list[str] = ["\""]
+    slashes: int = 0
+    for char in arg:
+        if char == "\\":
+            slashes += 1
+            continue
+        if char == "\"":
+            for index in range(slashes + 1):
+                parts.append("\\")
+        for index in range(slashes):
+            parts.append("\\")
+        parts.append(char)
+        slashes = 0
+    for index in range(2 * slashes):
+        parts.append("\\")
+    parts.append("\"")
+    return "".join(parts)
+
+
+def _open_stream(directory: int, prefix: int, path: int, security: int, error: int) -> int:
+    if _temp_file(directory, prefix, 0, path) == u32(0):
+        mem.write_u32(error, int(_last_error()))
+        return -1
+    # GENERIC_READ | GENERIC_WRITE, share R/W/delete, OPEN_EXISTING, TEMPORARY | DELETE_ON_CLOSE.
+    handle: int = _open(path, 3221225472, 7, security, 3, 67109120, 0)
+    if handle == -1:
+        mem.write_u32(error, int(_last_error()))
+        _delete(path)
+    return handle
+
+
+def _write_input(handle: int, stdin: list[int], count: int) -> int:
+    if len(stdin) == 0:
+        return 0
+    data: int = mem.alloc(len(stdin))
+    for i in range(len(stdin)):
+        mem.write_u8(data + i, stdin[i])
+    error: int = 0
+    if _write(handle, data, len(stdin), count, 0) == i32(0):
+        error = int(_last_error())
+    elif mem.read_u32(count) != len(stdin):
+        error = 29  # ERROR_WRITE_FAULT
+    elif _seek(handle, 0, 0, 0) == i32(0):
+        error = int(_last_error())
+    mem.free(data)
+    return error
+
+
+def _capture_stream(handle: int, info: int, result: list[int]) -> int:
+    if _size(handle, info) == i32(0):
+        return int(_last_error())
+    size: int = mem.read_i64(info)
+    if size > MAX_STREAM_BYTES:
+        return 223  # ERROR_FILE_TOO_LARGE
+    if _seek(handle, 0, 0, 0) == i32(0):
+        return int(_last_error())
+    if size == 0:
+        return 0
+    buffer: int = mem.alloc(65536)
+    error: int = 0
+    while len(result) < size:
+        if _read(handle, buffer, min(65536, size - len(result)), info, 0) == i32(0):
+            error = int(_last_error())
+            break
+        count: int = mem.read_u32(info)
+        if count == 0:
+            error = 38  # ERROR_HANDLE_EOF
+            break
+        for index in range(count):
+            result.append(mem.read_u8(buffer + index))
+    mem.free(buffer)
+    return error
+
+
+def _wait_capture(handle: int, handles: list[int], timeout_ms: int, info: int) -> ProcessResult:
+    waited: int = int(_wait(handle, timeout_ms))
+    if waited == 258:  # WAIT_TIMEOUT
+        if _terminate(handle, 1) == i32(0):
+            error: int = int(_last_error())
+            if _wait(handle, 0) != u32(0):
+                return process_failure("io", "terminate", error)
+        if _wait(handle, 4294967295) != u32(0):
+            return process_failure("io", "wait", int(_last_error()))
+        return process_failure("timeout", "wait", 0)
+    if waited != 0:
+        return process_failure("io", "wait", int(_last_error()))
+    if _exit_code(handle, info) == i32(0):
+        return process_failure("io", "exit", int(_last_error()))
+    status: int = mem.read_i32(info)
+    stdout: list[int] = []
+    stderr: list[int] = []
+    error: int = _capture_stream(handles[1], info, stdout)
+    if error != 0:
+        return process_failure("io", "stdout", error)
+    error = _capture_stream(handles[2], info, stderr)
+    if error != 0:
+        return process_failure("io", "stderr", error)
+    return ProcessResult("exit", 0, "", Capture(status, stdout, stderr))
+
+
+def _create_child(executable: str, args: list[str], timeout_ms: int, handles: list[int],
+                  startup: int, process_info: int) -> ProcessResult:
+    application: int = _wide(executable)
+    command_parts: list[str] = [_quote(executable)]
+    for arg in args:
+        command_parts.append(_quote(arg))
+    command: int = _wide(" ".join(command_parts))
+    # EXTENDED_STARTUPINFO_PRESENT. The handle list limits inheritance to the streams.
+    created: int = int(_create(application, command, 0, 0, 1, 524288, 0, 0, startup, process_info))
+    error: int = int(_last_error())
+    mem.free(application)
+    mem.free(command)
+    if created == 0:
+        return process_failure("launch", "create", error)
+    handle: int = mem.read_i64(process_info)
+    _close(mem.read_i64(process_info + 8))
+    try:
+        return _wait_capture(handle, handles, timeout_ms, process_info)
+    finally:
+        _close(handle)
+
+
+def _launch(executable: str, args: list[str], timeout_ms: int, handles: list[int]) -> ProcessResult:
+    # Win64 STARTUPINFOEXW, PROCESS_INFORMATION, and the size for the attribute list.
+    control: int = mem.alloc(144)
+    mem.fill(control, 0, 144)
+    _init_attributes(0, 1, 0, control + 136)
+    size: int = mem.read_i64(control + 136)
+    if size <= 0:
+        error: int = int(_last_error())
+        mem.free(control)
+        return process_failure("launch", "attributes", error)
+    attributes: int = mem.alloc(size)
+    if _init_attributes(attributes, 1, 0, control + 136) == i32(0):
+        error: int = int(_last_error())
+        mem.free(attributes)
+        mem.free(control)
+        return process_failure("launch", "attributes", error)
+    try:
+        handle_list: int = mem.alloc(24)
+        mem.write_u32(control, 112)
+        mem.write_u32(control + 60, 256)  # STARTF_USESTDHANDLES
+        for index in range(3):
+            mem.write_i64(handle_list + index * 8, handles[index])
+            mem.write_i64(control + 80 + index * 8, handles[index])
+        mem.write_i64(control + 104, attributes)
+        # PROC_THREAD_ATTRIBUTE_HANDLE_LIST. Its buffer must live until deletion.
+        try:
+            if _update_attribute(attributes, 0, 131074, handle_list, 24, 0, 0) == i32(0):
+                return process_failure("launch", "inheritance", int(_last_error()))
+            return _create_child(executable, args, timeout_ms, handles, control, control + 112)
+        finally:
+            _delete_attributes(attributes)
+            mem.free(handle_list)
+    finally:
+        mem.free(attributes)
+        mem.free(control)
+
+
+def run_process(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> ProcessResult:
+    """Run an explicit executable path with Microsoft CRT argument quoting on Windows x64.
+
+    Inherit environment and working directory. Return the direct child's capture,
+    a timeout after terminating and waiting for it, or a diagnostic. Each returned
+    output stream and stdin are limited to 16 MiB.
+    """
+    invalid: str = check_process_input(executable, args, stdin, timeout_ms)
+    if invalid != "":
+        return process_failure("invalid", invalid, 0)
+    if "\"" in executable or ("/" not in executable and "\\" not in executable):
+        return process_failure("invalid", "executable", 0)
+    # Two MAX_PATH buffers, a Win64 SECURITY_ATTRIBUTES, and a shared DWORD result.
+    scratch: int = mem.alloc(1068)
+    security: int = scratch + 1040
+    result: int = scratch + 1064
+    mem.fill(security, 0, 24)
+    mem.write_u32(security, 24)
+    mem.write_u32(security + 16, 1)
+    prefix: int = _wide("tac")
+    handles: list[int] = []
+    try:
+        length: int = int(_temp_path(260, scratch))
+        if length == 0:
+            return process_failure("io", "temp_path", int(_last_error()))
+        if length >= 260:
+            return process_failure("io", "temp_path", 206)
+        for index in range(3):
+            handle: int = _open_stream(scratch, prefix, scratch + 520, security, result)
+            if handle == -1:
+                return process_failure("io", "open", mem.read_u32(result))
+            handles.append(handle)
+        error: int = _write_input(handles[0], stdin, result)
+        if error != 0:
+            return process_failure("io", "stdin", error)
+        return _launch(executable, args, timeout_ms, handles)
+    finally:
+        for handle in handles:
+            _close(handle)
+        mem.free(prefix)
+        mem.free(scratch)

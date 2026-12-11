@@ -1,0 +1,71 @@
+"""Native process acceptance against the project-owned CLI fixture."""
+
+import sys
+from anything import first_difference
+from anything.process_result import ProcessResult
+from process_test_host import run_process
+
+
+def main(executable: str, fixture: str) -> int:
+    args: list[str] = [
+        fixture, "process", "check", "", "two words", "a\"b", "x\\\"y",
+        "trailing\\", "🐯", "\t", "a&b; | > $(literal)"
+    ]
+    input_bytes: list[int] = []
+    for i in range(70003):
+        input_bytes.append(i % 256)
+    original: ProcessResult = run_process(executable, args, input_bytes, 5000)
+    if original.kind != "exit" or original.capture.status != 7:
+        print(original.kind, original.operation, original.code, original.capture.status, original.capture.stderr[:100])
+        return 10
+    expected_stdout: list[int] = [0, 255]
+    expected_stderr: list[int] = []
+    for i in range(len(input_bytes)):
+        expected_stdout.append(input_bytes[i])
+        expected_stderr.append(input_bytes[len(input_bytes) - 1 - i])
+    expected_stderr.append(254)
+    expected_stderr.append(0)
+    assert first_difference(expected_stdout, original.capture.stdout) == -1
+    assert first_difference(expected_stderr, original.capture.stderr) == -1
+    print("PASS argv and 210013 bytes across stdin/stdout/stderr, exit 7")
+
+    for attempt in range(3):
+        timed: ProcessResult = run_process(executable, [fixture, "process", "wait"], [], 150)
+        if timed.kind != "timeout":
+            print(timed.kind, timed.operation, timed.code, timed.capture.status)
+            return 11
+    print("PASS three 150 ms timeouts")
+
+    missing: ProcessResult = run_process(executable + ".missing", [], [], 1000)
+    if missing.kind != "launch" or missing.code == 0:
+        print(missing.kind, missing.operation, missing.code)
+        return 12
+    print("PASS launch failure with nonzero OS error", missing.code)
+    bad_image: ProcessResult = run_process(fixture, [], [], 1000)
+    if bad_image.kind != "launch" or bad_image.code == 0:
+        print(bad_image.kind, bad_image.operation, bad_image.code, bad_image.capture.status)
+        return 13
+    intentional: ProcessResult = run_process(executable, [fixture, "process", "exit127"], [], 5000)
+    if intentional.kind != "exit" or intentional.capture.status != 127:
+        print(intentional.kind, intentional.operation, intentional.code, intentional.capture.status)
+        return 14
+    print("PASS failed executable image distinguished from child exit 127")
+
+    invalid: ProcessResult = run_process(executable, ["invalid\0arg"], [], 1000)
+    assert invalid.kind == "invalid" and invalid.operation == "argv"
+    invalid = run_process(executable, [], [-1], 1000)
+    assert invalid.kind == "invalid" and invalid.operation == "stdin"
+    invalid = run_process(executable, [], [], 0)
+    assert invalid.kind == "invalid" and invalid.operation == "timeout_ms"
+    invalid = run_process("python3", [], [], 1000)
+    assert invalid.kind == "invalid" and invalid.operation == "executable"
+    cap: ProcessResult = run_process(executable, args, [], 5000)
+    assert cap.kind == "exit" and cap.capture.status == 7
+    assert first_difference(cap.capture.stdout, [0, 255]) == -1
+    assert first_difference(cap.capture.stderr, [254, 0]) == -1
+    print("PASS invalid input rejection and empty stdin")
+    return 0
+
+
+argc: int = len(sys.argv)
+sys.exit(main(sys.argv[argc - 2], sys.argv[argc - 1]))

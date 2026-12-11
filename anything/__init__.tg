@@ -3,5 +3,6 @@
 from .cases import Capture, CliCase
 from .comparison import Difference, compare_result, first_difference
 from .project import CliPlan, plan_cli
+from .process_result import ProcessResult
 from .recording import read_recording, write_recording
 from .replay import CaseMismatch, compare_suite

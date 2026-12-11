@@ -1,6 +1,6 @@
 {
   "name": "tigr-anything",
-  "description": "Compare exit status and output bytes when porting applications to Tigr.",
+  "description": "Run native CLI processes, record their behavior, and compare CLI port results in Tigr.",
   "imports": [
     "anything"
   ],
@@ -8,11 +8,11 @@
     "windows-x64",
     "linux-x64"
   ],
-  "latest": "v0.1.1",
+  "latest": "v0.1.2",
   "versions": {
-    "v0.1.1": {
-      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.1.1/tigr-anything-v0.1.1.zip",
-      "sha256": "4906d7d9495f663265e3a14ef73439fe9ec47312b8f4d1c39abc87aadc7015f6",
+    "v0.1.2": {
+      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.1.2/tigr-anything-v0.1.2.zip",
+      "sha256": "76a42faa109185d66f320c12b8babe434c677b1ba7fd43696dfbb7ed813c8e4d",
       "date": "2026-12-11",
       "dependencies": {}
     }

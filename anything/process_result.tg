@@ -1,0 +1,46 @@
+"""Shared result and validation for the native runners."""
+
+from .cases import Capture
+
+MAX_STREAM_BYTES: int = 16777216
+
+
+class ProcessResult:
+    """Outcome of a direct child: exit, timeout, launch, invalid or io.
+
+    Only exit carries a completed Capture. code is an OS error when available,
+    or zero. operation names the stage for a non-exit result.
+    """
+    kind: str
+    code: int
+    operation: str
+    capture: Capture
+
+    def __init__(self, kind: str, code: int, operation: str, capture: Capture) -> None:
+        """Store the process outcome and its diagnostic data."""
+        self.kind = kind
+        self.code = code
+        self.operation = operation
+        self.capture = capture
+
+
+def process_failure(kind: str, operation: str, code: int) -> ProcessResult:
+    """Construct a process diagnostic with no completed capture."""
+    return ProcessResult(kind, code, operation, Capture(0, [], []))
+
+
+def check_process_input(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> str:
+    """Return the invalid field, or an empty string for valid input."""
+    if executable == "" or "\0" in executable:
+        return "executable"
+    for arg in args:
+        if "\0" in arg:
+            return "argv"
+    if timeout_ms < 1 or timeout_ms > 2147483647:
+        return "timeout_ms"
+    if len(stdin) > MAX_STREAM_BYTES:
+        return "stdin"
+    for byte in stdin:
+        if byte < 0 or byte > 255:
+            return "stdin"
+    return ""
