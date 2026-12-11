@@ -1,0 +1,96 @@
+"""ASCII JSON values and byte buffers shared by generated unit bridges.
+
+The caller sends ASCII-only JSON (non-ASCII text as \\u escapes) and receives the
+same, so every byte on the boundary is one character.
+"""
+
+import mem
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+
+
+_LIMIT: int = 16777216
+
+
+def read_text(address: int, size: int) -> str:
+    """Copy an ASCII request from caller memory."""
+    chars: list[str] = []
+    for index in range(size):
+        chars.append(chr(mem.read_u8(address + index)))
+    return "".join(chars)
+
+
+def write_text(address: int, capacity: int, text: str) -> int:
+    """Copy an ASCII reply to caller memory, or return -1 when it does not fit."""
+    if address == 0 or len(text) > capacity:
+        return -1
+    index: int = 0
+    for char in text:
+        mem.write_u8(address + index, ord(char))
+        index += 1
+    return index
+
+
+def read_list(token: str) -> list[str]:
+    """Split a JSON array token into element tokens."""
+    parsed: JsonArray = parse_array(token, _LIMIT, 64)
+    if parsed.error_code != 0:
+        raise ValueError("bridge received an invalid array")
+    return parsed.values
+
+
+def read_dict(token: str) -> dict[str, str]:
+    """Split a JSON object token into value tokens, preserving key order."""
+    parsed: JsonObject = parse_object(token, _LIMIT, 64)
+    if parsed.error_code != 0:
+        raise ValueError("bridge received an invalid object")
+    return parsed.values
+
+
+def read_str(token: str) -> str:
+    """Decode one JSON string token."""
+    return parse_object('{"v":' + token + '}', _LIMIT, 4).text("v", "")
+
+
+def _unit(code: int) -> str:
+    digits: str = "0123456789abcdef"
+    return "\\u" + digits[(code >> 12) & 15] + digits[(code >> 8) & 15] + digits[(code >> 4) & 15] + digits[code & 15]
+
+
+def write_str(value: str) -> str:
+    """Encode text as an ASCII JSON string."""
+    parts: list[str] = ['"']
+    for char in value:
+        code: int = ord(char)
+        if code == 34 or code == 92:
+            parts.append("\\" + char)
+        elif code >= 32 and code < 127:
+            parts.append(char)
+        elif code < 65536:
+            parts.append(_unit(code))
+        else:
+            parts.append(_unit(55296 + ((code - 65536) >> 10)))
+            parts.append(_unit(56320 + ((code - 65536) & 1023)))
+    parts.append('"')
+    return "".join(parts)
+
+
+def write_float(value: float) -> str:
+    """Encode a float, using the non-finite spellings that Python's json accepts."""
+    text: str = str(value)
+    if text == "inf":
+        return "Infinity"
+    if text == "-inf":
+        return "-Infinity"
+    if text == "nan":
+        return "NaN"
+    return text
+
+
+def write_bool(value: bool) -> str:
+    """Encode a boolean."""
+    return "true" if value else "false"
+
+
+def write_error(kind: str, message: str, after: str) -> str:
+    """Encode a mapped exception with the arguments as they were left."""
+    return '{"error":' + write_str(kind) + ',"message":' + write_str(message) + ',"after":' + after + '}'
