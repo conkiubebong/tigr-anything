@@ -39,6 +39,117 @@ rg -n "app_iterate|app_draw|component_frame" -g "*.tg" .
 
 An import alone is not WIRED. A call in unreachable code is not WIRED.
 
+This is a faithful reproduction task, not a redesign. The original running
+application is the single source of truth — not the current Tigr implementation,
+not what "looks close enough". Do not simplify the layout, approximate geometry,
+invent new visual styles, or add containers/margins/borders/panels that do not
+exist in the original.
+
+## Extract the design system before touching code
+
+Before writing or changing any Tigr UI code, read the original source (and, where
+possible, inspect the live running original) and extract exact values — do not
+eyeball them from a screenshot when the source has the real number:
+
+- Window/panel dimensions, min/max sizes, positioning, borders, transparency.
+- Layout hierarchy and parent-child nesting.
+- Margins, padding, spacing, alignment.
+- Font family, size, weight, line height.
+- Colors (background/foreground/accent), opacity, gradients.
+- Stroke widths, corner radii, shadows.
+- Icons/images/textures and their scaling behavior.
+- Hover/pressed/focused/selected/disabled states for every interactive widget.
+- Scrolling, clipping, layering, overlay/popup positioning, DPI scaling.
+
+Reuse original assets/fonts where available and license-permitted.
+
+## Map the layout engine, don't eyeball it
+
+Every immediate-mode UI framework (egui, Dear ImGui, etc.) has named layout
+primitives with specific semantics — e.g. egui's `CentralPanel`, `SidePanel`,
+`TopBottomPanel`, `Area`, `Grid`, `ScrollArea`, `allocate_ui`, `available_size`,
+`min_rect`/`max_rect`, `Sense`/`Response`, `Style`/`Spacing`/`Visuals`. Identify
+which primitive the original uses for each region and reproduce its sizing,
+clipping, and interaction semantics in the DaoMaiUI equivalent — do not replace a
+dynamic/flex layout with arbitrary fixed coordinates that happen to look right at
+one window size.
+
+Keep a mapping table (original component/file → Tigr file) in `work/port-gaps.md`
+or similar; update it as components are ported so coverage gaps are visible.
+
+## Complete inventory before porting
+
+Before starting a wave, recursively inventory the original: entry points,
+windows/subwindows, UI components, layout containers, event handlers, state,
+business logic, platform/native calls, background workers, config files, fonts,
+icons, images/textures, embedded resources, localization strings. Build a
+source-to-target mapping (original file/symbol → Tigr file/symbol) — every
+original component gets either a target implementation or an explicitly
+documented unresolved gap in `work/port-gaps.md`. Never silently skip a file,
+function, resource, or feature because it wasn't mentioned in the task prompt.
+
+### Assets: icons, images, fonts
+
+Reuse the original asset file where available and license-permitted — do not
+substitute a visually-similar icon, a generic glyph, an emoji, or a system font
+for one the original actually ships. For each icon/image record: origin
+(vector/raster/icon-font/custom-painted), dimensions, position/anchor/offset
+relative to its parent, color per interaction state (hover/pressed/selected/
+disabled), and its tooltip/click action. For fonts: family, weight, size per
+component, line height, and Vietnamese/Unicode glyph coverage — do not fall
+back to a system font when the original font file is available in the repo.
+If an asset genuinely has no equivalent yet (e.g. this repo's icon kit only
+has a handful of generic glyphs, no bundled logo texture), say so explicitly as
+a framework/asset gap rather than drawing a placeholder and calling it ported.
+
+### Window/viewport fidelity
+
+Reproduce each window's real properties, not just its content: dimensions,
+min/max size, initial position, custom vs. native title bar and its exact
+button set (a port must not gain or lose window-chrome buttons the original
+doesn't have — verify against the source, don't assume minimize/maximize
+exist just because that's conventional), borderless/frameless/transparency,
+always-on-top, multi-monitor positioning, and modal/popup/child-window
+behavior. Grep the original for its window-creation call (e.g.
+`with_decorations(false)`) to know exactly what chrome it has before adding or
+removing any title-bar control in the port.
+
+## Fix framework gaps at the framework level
+
+When DaoMaiUI cannot reproduce something the original framework does (a layout
+calculation, text measurement, clipping, DPI scaling, z-order, hit testing), fix
+or extend DaoMaiUI itself. Do not compensate with per-application magic-number
+offsets, duplicated one-off widgets, or other app-specific hacks — that produces
+a second, divergent implementation of the same primitive and the gap resurfaces
+in the next screen that needs it. Keep one canonical implementation per UI
+primitive.
+
+## Full interaction and state chain, not just the visible pixel
+
+For every interactive element, trace and reproduce the whole chain, not just
+how it looks:
+
+`Input event → hit test → widget state → event handler → business logic → state update → UI refresh`
+
+A visually correct button that doesn't execute its original action is not
+ported. Never substitute a real handler with a placeholder, a log line, or a
+mock response — if the backing logic isn't ported yet, say so in
+`work/port-gaps.md` instead of wiring the button to nothing. Likewise preserve
+the original's state model (default values, selected device/tab/item,
+expanded/collapsed sections, scroll position, filters, persisted settings) —
+don't replace dynamic production state with a static or simulated value.
+
+## Track parity per component, not per file
+
+For any non-trivial component, keep a short manifest entry (in
+`work/port-gaps.md` or a sibling table) with: original source file/symbol,
+target file/symbol, original vs. target geometry/font/color where it matters,
+and separate PASS/FAIL for visual parity and functional parity. Use actual
+measured values (from source or a real screenshot), never invented reference
+numbers. This is what turns "I ported the FnPanel" into something checkable —
+the table in the FnPanel example below is exactly this kind of manifest, built
+after the fact to catch what two earlier "DONE" calls missed.
+
 ## Native build rule
 
 GUI apps using `@extern("C", dll="...")` **must** be verified with a native build — the interpreter (`daomai run`) does not support Win32/platform FFI:
@@ -51,14 +162,78 @@ daomai build app_main.tg --target=windows @paths -o out/app_main.exe
 
 Interpreter tests are valid for pure logic only. A passing interpreter test does not verify window creation, rendering, or input handling.
 
+## `daomai graph` and tigr-anything tools do not verify visual parity
+
+`daomai graph` only prints the module/import dependency graph — it catches a component
+that's never imported anywhere, not one that's imported and rendered wrong or empty.
+tigr-anything's `analyze_rust`/`analyze_go`/`diff_recordings`/`diff_library_recordings`
+compare **recorded input/output behavior** (function results, data flow) against the
+original — they verify logic correctness, not that the UI draws the same pixels, the
+same layout, the same labels, or that a widget is wired to the right component at all.
+
+Concretely seen in this project: FnPanel passed selftest 47/47 and had a correct
+dependency graph while its region rendered nothing (no `begin_scroll`), and later a
+grid/tab/slider/tag-list section was ported into the wrong file entirely (fnpanel.tg
+instead of the separate ControlPanel/cpanel.rs) — neither tool flagged either problem.
+**None of these tools are a substitute for the screenshot comparison below.** Treat a
+clean `daomai graph` + passing tigr-anything diff as "logic is wired and correct", not
+as "looks right" — only a real screenshot against the running original app proves that.
+
 ## Screenshot comparison
 
-Keep one reference screenshot of the original app per major view. After each wave:
+Keep one reference screenshot of the original app per major view. After each wave,
+**and after any change that touches wiring, a toggle, or a render function**
+(not just at wave close — selftest passing is not a substitute, see Common
+mistakes below):
 1. Build and launch the native exe.
-2. Reproduce the same app state as the reference screenshot.
-3. Capture the Tigr port screenshot.
-4. Compare side-by-side: all panels present, button positions, sliders, tabs, context menus.
-5. Record gaps in `work/port-gaps.md` (gitignored). Resolve all gaps before closing the wave.
+2. Reproduce the same app state as the reference screenshot (click/select/toggle
+   the exact same interaction).
+3. Capture the Tigr port screenshot — on Windows, PowerShell can do this without
+   any extra tooling:
+   ```powershell
+   Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+   $proc = Get-Process -Id <pid>   # or Start-Process -PassThru | select -Expand Id
+   $hwnd = $proc.MainWindowHandle
+   Add-Type @"
+   using System; using System.Runtime.InteropServices;
+   public class W { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }
+   public struct RECT { public int Left, Top, Right, Bottom; }
+   "@
+   $r = New-Object RECT; [W]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+   $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+   $bmp = New-Object System.Drawing.Bitmap $w, $h
+   $g = [System.Drawing.Graphics]::FromImage($bmp)
+   $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+   $bmp.Save("$env:TEMP\shot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+   ```
+   To drive a click/toggle first (real mouse injection, not a posted message —
+   it must exercise the same code path a user would), use `SetCursorPos` +
+   `mouse_event` (`0x0002`/`0x0004` = left down/up) from `user32.dll` the same way.
+4. **Actually look at the captured image.** Compare side-by-side: all panels
+   present, button positions, sliders, tabs, context menus — and that regions
+   which should have visible content (not just an empty background) do. Compare
+   geometry, position, dimensions, colors, typography, spacing and alignment
+   independently, not just "overall looks similar". Use identical window
+   dimensions, resolution, DPI, font, theme, device state and selected controls
+   on both sides — a mismatched window size invalidates the comparison.
+5. Where practical, generate a pixel-difference/overlay image (even a quick
+   `ImageMagick compare` or manual overlay in an image editor) to catch
+   small offsets a side-by-side glance misses. Exclude only genuinely
+   nondeterministic regions (live phone video/decoded frames) from the diff —
+   never exclude a missing or wrong UI component from the comparison.
+6. Record gaps in `work/port-gaps.md` (gitignored). Resolve all gaps before closing the wave.
+   Do not accept an approximate screenshot as proof of visual parity, and do not
+   mark a screen DONE/VERIFIED without runtime screenshot evidence — mark it
+   BLOCKED or UNVERIFIED instead if a real build/screenshot could not be taken.
+
+## Runtime performance parity
+
+A faithful port also preserves runtime behavior, not just appearance. Where
+practical, compare the original and the port under the same workload: frame
+time/FPS, input responsiveness, CPU/GPU/memory use, and (for this project)
+device-wall rendering/decoding throughput. Optimize actual application
+execution, not compiler build time or interpreter startup time — and never trade
+visual correctness or missing functionality for a better benchmark number.
 
 ## Wave completion checklist
 
@@ -73,6 +248,44 @@ Keep one reference screenshot of the original app per major view. After each wav
 - [ ] Previously completed features regression-tested.
 - [ ] `work/port-gaps.md` has zero OPEN items.
 - [ ] No temp files, notes, or diagnostics committed to git.
+- [ ] Design system values (dimensions, fonts, colors, spacing) extracted from
+      original source, not estimated from a screenshot.
+- [ ] Layout primitive used by the original (panel/area/grid/scroll semantics)
+      identified and matched, not replaced by fixed coordinates.
+- [ ] Any DaoMaiUI framework gap found was fixed in DaoMaiUI, not hacked around
+      per-application.
+- [ ] Runtime performance checked against the original under equivalent load
+      (not just build/startup time).
+- [ ] Every icon/image/font used by the component is the original asset (or an
+      explicitly documented, license-checked gap) — not a substituted glyph.
+- [ ] Window chrome (title bar buttons, borderless/transparency/always-on-top)
+      matches what the original source actually creates.
+- [ ] Every button/control's event chain reaches real business logic, not a
+      placeholder, log line, or mock response.
+- [ ] Original state model (selection, scroll position, filters, persisted
+      settings) is live, not a static/simulated stand-in.
+
+## Completion report format
+
+When reporting a wave or component as done, state verified facts, not an
+estimate: what was inspected, what was ported, what was verified by an actual
+build + screenshot (or explicitly marked BLOCKED/UNVERIFIED if a real build or
+screenshot could not be taken), remaining gaps with their reason, and the exact
+files touched. Don't report full completion unless every applicable checklist
+item above was actually checked — "looks done" and "selftest passes" are not
+completion evidence on their own.
+
+## Non-negotiable rules
+
+Never: redesign: approximate geometry when the exact value is available:
+invent a UI element the original doesn't have: substitute an original icon or
+asset without a documented reason: simplify a layout: skip an interaction
+state: omit the business logic behind a control: wire a control to a fake/mock
+handler: leave a ported component disconnected from the production render
+path: treat simulator-only execution as production verification: hide a
+framework defect with an app-specific hack: trade visual fidelity for a better
+benchmark number: or claim a component is DONE without runtime (build +
+screenshot) evidence.
 
 ## Common mistakes
 
@@ -84,9 +297,36 @@ Keep one reference screenshot of the original app per major view. After each wav
 | Simulator passes, real device skipped | Mock data easier than real device | Verify both; note real-device gaps explicitly |
 | Import present but component not rendered | Static reference ≠ runtime execution | Inspect render loop body, not just imports |
 | Previous features broken | Each wave tested in isolation | Run production smoke test after every wave |
+| "Wired" call added, selftest passes, but nothing actually draws | Selftest only asserts open/close or toggle-state logic (a bool flipped, a dialog id set) — it never asserts that pixels were painted. A render function can also early-return with no output when its data source (e.g. an empty list from a stub backend) is empty, instead of still drawing its frame/header | **A passing selftest is never sufficient proof of VERIFIED.** After every "fix the wiring" change, launch the real exe, drive the exact interaction (click/toggle/select), and take an actual screenshot (PowerShell `GetWindowRect` + `CopyFromScreen`, or equivalent) — confirm by looking at the pixels that content appears, not just that a button label or a counter changed. Also check the render function itself: it must draw a visible frame/header/placeholder even when its backing data is empty, the same way other always-visible regions (e.g. a "no stream yet" placeholder) do. |
+| Two divergent implementations of "the same" component | Each screen/view was ported independently without checking whether the original shares one widget across contexts | Before porting a component that looks similar in two screens, check the original source for a single shared function/struct used in both places (e.g. `grep` the original for the widget name across all its call sites). If the original shares it, the port must too — do not let one context quietly get a simplified rewrite. |
 
 **Example — DaoMaiViewPhone FnPanel (Wave G failure):**
 `fnpanel.tg` ported, 69/69 unit tests passed, wave marked DONE.
 Result: right-side control panel completely absent in running app.
 Cause: `window_windows.tg` never imported or called `fnpanel.tg`.
 Fix: add import + render call + layout region + state init + re-verify screenshot.
+
+**Example — same FnPanel, round 2 (toggle wired, still invisible):**
+A later pass added the import, the render call, and a "Show/Hide control panel"
+toggle button; `--selftest` passed 47/47 (dialog open/close assertions, no
+pixel check). The project owner then launched the real exe, clicked the
+toggle (button label correctly flipped to "Hide control panel"), and screenshotted
+the window: the panel region was still empty black, no frame, no rows, no
+buttons. Root cause under investigation was the render function likely
+early-returning when its app-list backend (a stub) returned an empty list,
+instead of still drawing its header/frame. Lesson: wiring a toggle and
+passing selftest is still not VERIFIED — only a real screenshot is.
+
+**Example — DaoMaiViewPhone single-device control panel (divergent widget):**
+The port grew two unrelated control panels: `fnpanel.tg`'s full-featured
+`render_fn_panel` (apps, wifi/reboot/console, daomaiui-based) wired into the
+multi-device grid window, and a separate hand-painted 6-button
+`single_panel()` (`ui.paint_rrect`/`paint_text`, no daomaiui) wired into the
+single-device window — written as if the original intentionally scaled the
+panel down for the smaller window. Reading the original Rust source
+(`ui/large.rs`) showed both its grid-focus branch and its single-device
+(`is_sd`) branch call the exact same `fnpanel::functions_panel`, differing
+only in placement (docked vs. overlay-over-the-device-image), never in
+content. The simplified single-device panel was an unjustified deviation,
+not a deliberate original design choice — found only by grepping the
+original source for every call site of the shared widget.
