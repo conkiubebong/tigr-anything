@@ -7,41 +7,104 @@ description: Layout bắt buộc cho repo tigr-*, quy trình tạo/release modul
 
 ## Layout bắt buộc
 
-`daomai install` giải nén ZIP vào `modules/`. Nếu file nằm ở root của ZIP thì nhiều module sẽ **đè nhau**. Vì vậy:
+`daomai install` giải nén mỗi module vào thư mục riêng `modules/<tên-module>/`, nên file của các module không đè nhau. Layout chung:
 
 ```
 tigr-example/
 ├── update.json          ← bắt buộc ở root; bị bỏ khi đóng ZIP
-├── README.md            ← chỉ cho GitHub; bị bỏ khi đóng ZIP
+├── README.md            ← bắt buộc; CÓ trong ZIP
 ├── .gitignore
-└── tigr_example/        ← subfolder duy nhất chứa MỌI thứ sẽ được cài
+└── tigr_example/        ← subfolder chứa source và tài liệu của module
     ├── __init__.tg      ← re-export public API
     ├── _internal.tg     ← file nội bộ (prefix _)
     ├── LICENSE          ← trong subfolder, không phải root
     ├── LICENSE-UPSTREAM ← (nếu có)
-    └── MODULE_MAP.md    ← trong subfolder, không phải root
+    ├── MODULE_MAP.md    ← trong subfolder, không phải root
+    └── docs/            ← bắt buộc; tài liệu người dùng (xem mục "Tài liệu module")
+        ├── README.md    ← mục lục
+        └── <chức-năng>.md
 ```
 
-**Quy tắc (bắt buộc từ 2026-12-12):**
-- Source `.tg` phải nằm trong subfolder tên trùng import name, **không bao giờ** ở root.
-- `LICENSE*` và `MODULE_MAP.md` trong subfolder — tránh đè khi cài nhiều module.
-- `README.md`, `update.json`, `.gitignore` ở root.
-- `tests/` ở root (bị skip khi pack).
-- Nhiều import names → vẫn 1 subfolder chính, dùng `__init__.tg` re-export.
-- Tên subfolder dùng `_` không phải `-`: `tigr-process` → `tigr_process/`, `tigr-win32` → `win32/`.
-- **Tên repo/module luôn viết thường** (`tigr-<chữ-thường>`), không hoa. Tên hoa (ví dụ cũ `tigr-DaoMaiUI`) gây lệch khi `daomai install`/release vì compiler dựng URL kỳ vọng từ tên và phải trùng từng ký tự. Chỉ **URL link** của ZIP release được phép viết hoa (GitHub redirect không phân biệt hoa-thường). Repo mixed-case cũ đã đổi về thường (`tigr-daomaiui`). Xem [[module-release-mixedcase-trap]].
-
+**Quy tắc (chuẩn từ 2026-12-15):**
+- **Thư mục chính** = tên module bỏ `tigr-` (nếu có), đổi `-` thành `_`: `tigr-sha256` → `sha256/`, `tigr-single-instance` → `single_instance/`. Tên trùng thư viện chuẩn (`json`, `fs`...) thì dùng `tigr_<tên>/`. Trong đó có `__init__.tg`, `LICENSE*`, `MODULE_MAP.md`, `docs/`. Quy tắc giống nhau dù tên repo có `tigr-` hay không.
+- Import chính phải khai trong `imports` của `update.json`. Cài `<tên>` thì `from <tên> import ...`.
+- Import phụ (chỉ khi cần) nằm ở root: `<import>/__init__.tg` hoặc `<import>.tg`. Mỗi import đúng một cửa vào; kiểu `<chính>/<import>.tg` không cài được. Module mới dùng `from <tên>.<phần> import ...`, không thêm import phụ.
+- `__init__.tg`: module nhỏ viết code thẳng; vừa thì re-export API công khai; lớn hoặc đa nền tảng chỉ re-export phần lõi, không kéo phụ thuộc hay file riêng nền tảng.
+- `README.md`, `update.json`, `.gitignore` ở root. Test, benchmark, generator ở `tests/` (không vào ZIP).
+- `daomai v0.2.4` đòi license và `README.md` ở root ZIP; `pack-module.ps1` tự chép một license từ thư mục con khi root không có.
+- Tên repo viết thường. `daomai` bản đã phát hành (đến v0.2.7) chỉ nhận tên `tigr-<tên>`; bản sau thử đúng tên trước rồi mới đến `tigr-<tên>`, nên trước khi có bản đó vẫn giữ tiền tố `tigr-`. Chỉ URL link ZIP được phép viết hoa. Xem [[module-release-mixedcase-trap]].
+- `pack-module.ps1` chỉ **cảnh báo** khi sai thư mục chính; module mới hoặc module vừa sửa phải hết cảnh báo.
 **Kiểm tra layout trước khi release:**
 ```powershell
 powershell -File e:\github\Tigr\module\ci\pack-module.ps1 -Repo e:\github\tigr-example -CheckOnly
 ```
 
-`pack-module.ps1` bỏ qua `tests/`, `planning/`, `work/`, `update.json`, `.gitignore`, `.gitattributes`, `.github/`. Mọi file còn lại (kể cả `README.md`, `LICENSE*` root) đều vào ZIP — phải chuyển chúng vào subfolder.
+`pack-module.ps1` bỏ qua `tests/`, `planning/`, `work/`, `update.json`, `.gitignore`, `.gitattributes`, `.github/` và `MODULE_MAP.md` ở root. Mọi file đã commit còn lại (kể cả `README.md`, `LICENSE*` ở root) đều vào ZIP.
+
+## Tài liệu module (`<import>/docs/`)
+
+Mỗi module có `docs/` viết theo kiểu repo [scrcpy](https://github.com/Genymobile/scrcpy): học cách tổ chức, không chép nội dung hay nhận diện thương hiệu. Người dùng mới phải dùng được module mà không cần đọc source.
+
+**Vị trí:** `tigr_example/docs/`, cùng chỗ với `LICENSE` và `MODULE_MAP.md`.
+
+**README.md ở root** ngắn gọn: module làm gì, tính năng, cài đặt, quick start, một ví dụ, và link tương đối tới các trang trong `tigr_example/docs/`.
+
+**Các trang trong `docs/`:**
+- Chia theo chức năng và tình huống sử dụng, không theo file source. Không chỉ liệt kê class/hàm.
+- Có ví dụ thật; thêm nền tảng hỗ trợ, FAQ, troubleshooting khi có nội dung thật để viết.
+- GitHub Flavored Markdown, link tương đối. Sơ đồ (Mermaid) và ảnh chỉ thêm khi giúp hiểu; tái dùng asset sẵn có.
+- Mặc định tiếng Anh; bản tiếng Việt (nếu có) đặt ở `docs/vi/`.
+
+**Cây mẫu** (chỉ tạo trang và thư mục khi có nội dung thật):
+
+```
+tigr-example/
+├── README.md                  ← giới thiệu, ảnh tổng quan, quick start, mục lục
+└── tigr_example/
+    └── docs/
+        ├── README.md          ← mục lục đầy đủ
+        ├── quick-start.md
+        ├── <chức-năng>.md     ← mỗi chức năng một trang, link chéo nhau
+        ├── configuration.md
+        ├── faq.md
+        ├── troubleshooting.md
+        ├── platforms/
+        │   └── windows.md     ← chỉ nền tảng đã kiểm chứng
+        ├── developers/
+        │   ├── architecture.md
+        │   └── build.md
+        ├── images/
+        │   ├── overview.svg
+        │   └── <chức-năng>-<mô-tả>.png
+        └── vi/                ← bản tiếng Việt
+```
+
+**Ảnh mô tả** (nên có, nhất là module trung bình và phức tạp):
+- Sơ đồ (kiến trúc, luồng dữ liệu): ưu tiên Mermaid viết thẳng trong Markdown, hoặc SVG.
+- Screenshot, GIF: chỉ chụp từ lần chạy thật của module; không vẽ giả giao diện hay kết quả.
+- Đặt trong `tigr_example/docs/images/`, có alt text, link tương đối.
+- Ảnh nằm trong ZIP (không nén) nên giữ nhỏ: mỗi file ≤ 200 KB, cả thư mục ≤ 1 MB. Demo/video lớn thì đính kèm GitHub Release và link tới.
+
+**Độ dày theo độ phức tạp** (cùng phân loại với bảng test bên dưới):
+
+| Loại module | `docs/` tối thiểu |
+|---|---|
+| Đơn giản | `README.md` (mục lục) + 1 trang cách dùng |
+| Trung bình | Thêm trang cho từng nhóm chức năng |
+| Phức tạp | Thêm kiến trúc, nền tảng hỗ trợ, troubleshooting |
+
+**Đúng sự thật:**
+- Mọi tính năng, API, command, nền tảng phải đối chiếu được với source, config hoặc test.
+- Không bịa screenshot, benchmark, tính năng. Không tạo file rỗng hay placeholder.
+- Ví dụ phải chạy được với bản module hiện tại.
+- Đổi public API thì sửa trang liên quan trong cùng commit; không ghi đè phần người khác viết tay.
+
+**Trước khi release:** mọi link, anchor, asset trỏ đúng; mọi public export có trong docs. `pack-module.ps1` chưa kiểm tra các mục này nên phải tự kiểm.
 
 ## Quy trình tạo/cập nhật module
 
 1. Tạo local: `scripts/tigr_module.ps1 create tigr-<tên>` → tạo thư mục `E:\github\tigr-<tên>` và repo GitHub theo chuẩn.
-2. Áp dụng layout: subfolder `<import>/` chứa source + LICENSE + MODULE_MAP.md.
+2. Áp dụng layout: subfolder `<import>/` chứa source + LICENSE + MODULE_MAP.md + docs/.
 3. Test, commit, push.
 4. Release: `scripts/tigr_module.ps1 release tigr-<tên>` → đóng ZIP, cập nhật `update.json`, gắn tag, tạo GitHub Release, chạy `daomai install` kiểm tra.
 5. Trong dự án: `daomai install tigr-<tên>`, import thật, kiểm tra đủ API cần dùng.
