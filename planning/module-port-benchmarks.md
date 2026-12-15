@@ -14,3 +14,8 @@ are not a substitute for the platform release matrix.
 The benchmark workloads live in the module `work/` verification areas and are
 not shipped in release archives. Protocol differential vectors and additional
 Rust/Go throughput rows remain part of the active module-port audit.
+
+Differential fixture coverage now includes MQTT (`mqtt-protocol-core`), LZ4
+(`lz4_flex`), NTP (`beevik/ntp` formula), SMTP (RFC 4954/5321), gRPC (grpc-go
+wire record) and WireGuard (`wireguard-go` BLAKE2s/header invariants), under
+`tests/fixtures/module_differential/`.
