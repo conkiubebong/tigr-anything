@@ -1292,21 +1292,21 @@
     },
     {
         "name":  "tigr_darray",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.0",
         "domain":  "math-data",
-        "summary":  "Native float64 arrays with broadcasting, matrix products, histograms, strided views, stable sorting, insertion search and 1-D FFT.",
-        "use_when":  "Do numpy-style numeric array, matrix or FFT work; for image-focused ops use tigr_dvision.",
+        "summary":  "Native float64 arrays with broadcasting, axis reductions, matrices, strided views, byte histograms, stable sort and 1-D FFT.",
+        "use_when":  "Compute array reductions, matrix products or FFTs with independently installed native float64 arrays.",
         "keywords":  [
                          "numpy",
                          "array",
                          "matrix",
                          "float64",
                          "fft",
-                         "broadcasting",
+                         "reduction",
                          "sort",
                          "histogram"
                      ],
-        "description":  "Tigr DArray provides float64 arrays, matrix operations, byte histograms, Fourier transforms, sorting, and insertion search.",
+        "description":  "Tigr DArray provides native float64 array reductions, matrix operations, byte histograms, Fourier transforms, sorting and insertion search.",
         "import":  "darray",
         "imports":  [
                         "darray"
@@ -1316,7 +1316,12 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64",
+                                 "macos-x64",
+                                 "macos-arm64",
+                                 "android-arm64",
+                                 "android-armv7"
                              ],
         "api":  [
                     "ArrayF64",
@@ -1501,19 +1506,19 @@
     },
     {
         "name":  "tigr_dmiv",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.0",
         "domain":  "video-audio",
-        "summary":  "DaoMai Image and Video multimedia toolkit: media probing, G.711 A-law/mu-law WAVE conversion, RF64, and PNG/JPEG/GIF/TIFF/BMP decoding.",
-        "use_when":  "Probe media files or convert G.711 WAVE audio; for plain PNG decoding use tigr_image.",
+        "summary":  "Native Tigr toolkit for media probing, IMA ADPCM and G.711 WAVE, image codecs, and MP4, Matroska and MPEG-TS workflows.",
+        "use_when":  "Probe, decode or transform local media with the DMIV library or CLI.",
         "keywords":  [
                          "media",
+                         "adpcm",
                          "wave",
-                         "g.711",
-                         "a-law",
-                         "mu-law",
-                         "rf64",
-                         "probe",
-                         "multimedia"
+                         "g711",
+                         "mp4",
+                         "matroska",
+                         "mpegts",
+                         "codecs"
                      ],
         "description":  "Bit-exact G.711 A-law and mu-law WAVE conversion, RF64 and reusable packed byte buffers, with Tigr module and portable CLI archives.",
         "import":  "dmiv",
@@ -1525,7 +1530,12 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64",
+                                 "macos-x64",
+                                 "macos-arm64",
+                                 "android-arm64",
+                                 "android-armv7"
                              ],
         "api":  [
                     "MediaInfo",
@@ -1614,7 +1624,8 @@
                     "wav_resample",
                     "G711Codec",
                     "g711_to_wave",
-                    "wave_to_g711"
+                    "wave_to_g711",
+                    "ima_adpcm_to_wave"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_dmiv/tree/main/dmiv/docs"
     },
@@ -1685,7 +1696,7 @@
     },
     {
         "name":  "tigr_dvision",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.0",
         "domain":  "vision",
         "summary":  "Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.",
         "use_when":  "Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.",

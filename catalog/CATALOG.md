@@ -696,14 +696,14 @@ Image-plane operations: RGB color matrix, 3x3 grayscale filter, exact area downs
 
 ## math-data
 
-### tigr_darray v0.2.0
+### tigr_darray v0.3.0
 
-Native float64 arrays with broadcasting, matrix products, histograms, strided views, stable sorting, insertion search and 1-D FFT.
+Native float64 arrays with broadcasting, axis reductions, matrices, strided views, byte histograms, stable sort and 1-D FFT.
 
-- **Use when:** Do numpy-style numeric array, matrix or FFT work; for image-focused ops use tigr_dvision.
+- **Use when:** Compute array reductions, matrix products or FFTs with independently installed native float64 arrays.
 - **Install:** `daomai install tigr_darray`; **import:** `from darray import ...`
-- **Keywords:** numpy, array, matrix, float64, fft, broadcasting, sort, histogram
-- **Platforms:** windows-x64
+- **Keywords:** numpy, array, matrix, float64, fft, reduction, sort, histogram
+- **Platforms:** windows-x64, linux-x64, macos-x64, macos-arm64, android-arm64, android-armv7
 - **API:** `ArrayF64`, `add_f64`, `add_f64_into`, `array_f64`, `sum_f64`, `histogram_rank_u8`, `histogram_u8`, `MatrixF64`, `dot_f64`, `matmul_f64`, `matrix_f64`, `transpose_f64`, `MatmulWorkspaceF64`, `matmul_array_f64`, `matmul_array_f64_into`
 - **Docs:** https://github.com/conkiubebong/tigr_darray/tree/main/darray/docs
 
@@ -1164,15 +1164,15 @@ Native windows on Windows x64 via user32.dll: create and control windows, close,
 
 ## video-audio
 
-### tigr_dmiv v0.2.0
+### tigr_dmiv v0.3.0
 
-DaoMai Image and Video multimedia toolkit: media probing, G.711 A-law/mu-law WAVE conversion, RF64, and PNG/JPEG/GIF/TIFF/BMP decoding.
+Native Tigr toolkit for media probing, IMA ADPCM and G.711 WAVE, image codecs, and MP4, Matroska and MPEG-TS workflows.
 
-- **Use when:** Probe media files or convert G.711 WAVE audio; for plain PNG decoding use tigr_image.
+- **Use when:** Probe, decode or transform local media with the DMIV library or CLI.
 - **Install:** `daomai install tigr_dmiv`; **import:** `from dmiv import ...`
-- **Keywords:** media, wave, g.711, a-law, mu-law, rf64, probe, multimedia
-- **Platforms:** windows-x64
-- **API:** `MediaInfo`, `MediaTrack`, `probe_bytes`, `probe_file`, `mp4_faststart`, `mp4_track_packets`, `Mp4Packet`, `Mp4PacketIndex`, `Mp4SampleDescription`, `MatroskaInfo`, `matroska_track_packets`, `probe_matroska`, `MatroskaPacket`, `MatroskaPacketIndex`, `MatroskaTrack`, `mp4_to_matroska`, `mp4_avc_annexb`, `JpegImage`, `PngImage`, `decode_image`, `decode_png_image`, `ImageCorrelationOptions`, `ImageDetection`, `ImageDetections`, and 63 more (see catalog.json)
+- **Keywords:** media, adpcm, wave, g711, mp4, matroska, mpegts, codecs
+- **Platforms:** windows-x64, linux-x64, macos-x64, macos-arm64, android-arm64, android-armv7
+- **API:** `MediaInfo`, `MediaTrack`, `probe_bytes`, `probe_file`, `mp4_faststart`, `mp4_track_packets`, `Mp4Packet`, `Mp4PacketIndex`, `Mp4SampleDescription`, `MatroskaInfo`, `matroska_track_packets`, `probe_matroska`, `MatroskaPacket`, `MatroskaPacketIndex`, `MatroskaTrack`, `mp4_to_matroska`, `mp4_avc_annexb`, `JpegImage`, `PngImage`, `decode_image`, `decode_png_image`, `ImageCorrelationOptions`, `ImageDetection`, `ImageDetections`, and 64 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_dmiv/tree/main/dmiv/docs
 
 ### tigr_h264 v0.3.0
@@ -1199,7 +1199,7 @@ H.264 decoding for Windows x64 through Media Foundation: feed access units, pull
 
 ## vision
 
-### tigr_dvision v0.2.0
+### tigr_dvision v0.3.0
 
 Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.
 
