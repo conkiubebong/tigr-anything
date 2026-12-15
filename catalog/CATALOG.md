@@ -1008,7 +1008,7 @@ Start programs on Windows and Linux with Rust/Go argument, environment and PATH 
 - **API:** `ProcessSnapshot`, `parse_proc_status`, `parse_proc_stat`, `parse_meminfo`, `merge_snapshots`, `parse_tasklist_csv`, `parse_macos_ps`
 - **Docs:** https://github.com/conkiubebong/tigr_process/tree/main/process/docs
 
-### tigr_serial v0.2.1
+### tigr_serial v0.2.2
 
 Serial (UART/COM) ports on Windows and Linux: list, open, baud, data bits, parity, stop bits, timeouts, modem lines (port of go.bug.st/serial).
 
@@ -1137,7 +1137,7 @@ First-party DaoMai asset sets drawn as DaoMaiUI vector functions: 186 tintable l
 - **API:** `DuiPainter`, `UiFramebuffer`, `assets_icon_draw`, `assets_emoji_draw`, `assets_icon_on`, `assets_emoji_on`, `assets_icon_names`, `assets_emoji_names`, `assets_icon_has`, `assets_emoji_has`, `assets_icon_count`, `assets_emoji_count`
 - **Docs:** https://github.com/conkiubebong/tigr_assets_daomai/tree/main/assets_daomai/docs
 
-### tigr_daomaiui v0.3.0
+### tigr_daomaiui v0.3.1
 
 Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.
 

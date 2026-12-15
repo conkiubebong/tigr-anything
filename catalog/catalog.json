@@ -1243,7 +1243,7 @@
     },
     {
         "name":  "tigr_daomaiui",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "ui-desktop",
         "summary":  "Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.",
         "use_when":  "Build a desktop GUI or headless-rendered interface in Tigr; for only native file dialogs use tigr_dialog.",
@@ -4509,7 +4509,7 @@
     },
     {
         "name":  "tigr_serial",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "system-os",
         "summary":  "Serial (UART/COM) ports on Windows and Linux: list, open, baud, data bits, parity, stop bits, timeouts, modem lines (port of go.bug.st/serial).",
         "use_when":  "Use it to talk to serial devices such as microcontrollers or modems over COM or tty ports.",
