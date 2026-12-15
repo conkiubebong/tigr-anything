@@ -1,16 +1,18 @@
 ---
 name: tigr-module-layout
-description: Layout bắt buộc cho repo tigr-*, quy trình tạo/release module, và mức test theo độ phức tạp. Dùng khi tạo mới, cập nhật, hoặc release một repo tigr-*.
+description: Layout bắt buộc cho repo module tigr_*, quy trình tạo/release module, và mức test theo độ phức tạp. Dùng khi tạo mới, cập nhật, hoặc release một repo module tigr_*.
 ---
 
-# Layout và quy trình module tigr-*
+# Layout và quy trình module tigr_*
+
+Skill này chỉ áp dụng cho **module** (thư viện import được, không tự chạy). Project đứng độc lập (ứng dụng/CLI có `main`) không dùng tiền tố `tigr_` và không theo layout này — xem mục "Module vs project đứng độc lập" ở skill `tigr-ecosystem-porting`.
 
 ## Layout bắt buộc
 
 `daomai install` giải nén mỗi module vào thư mục riêng `modules/<tên-module>/`, nên file của các module không đè nhau. Layout chung:
 
 ```
-tigr-example/
+tigr_example/
 ├── update.json          ← bắt buộc ở root; bị bỏ khi đóng ZIP
 ├── README.md            ← bắt buộc; CÓ trong ZIP
 ├── .gitignore
@@ -26,17 +28,17 @@ tigr-example/
 ```
 
 **Quy tắc (chuẩn từ 2026-12-15):**
-- **Thư mục chính** = tên module bỏ `tigr-` (nếu có), đổi `-` thành `_`: `tigr-sha256` → `sha256/`, `tigr-single-instance` → `single_instance/`. Tên trùng thư viện chuẩn (`json`, `fs`...) thì dùng `tigr_<tên>/`. Trong đó có `__init__.tg`, `LICENSE*`, `MODULE_MAP.md`, `docs/`. Quy tắc giống nhau dù tên repo có `tigr-` hay không.
+- **Thư mục chính** = tên module bỏ `tigr_` (nếu có): `tigr_sha256` → `sha256/`, `tigr_single_instance` → `single_instance/`. Tên trùng thư viện chuẩn (`json`, `fs`...) thì dùng `tigr_<tên>/`. Trong đó có `__init__.tg`, `LICENSE*`, `MODULE_MAP.md`, `docs/`. Quy tắc giống nhau dù tên repo có `tigr_` hay không.
 - Import chính phải khai trong `imports` của `update.json`. Cài `<tên>` thì `from <tên> import ...`.
 - Import phụ (chỉ khi cần) nằm ở root: `<import>/__init__.tg` hoặc `<import>.tg`. Mỗi import đúng một cửa vào; kiểu `<chính>/<import>.tg` không cài được. Module mới dùng `from <tên>.<phần> import ...`, không thêm import phụ.
 - `__init__.tg`: module nhỏ viết code thẳng; vừa thì re-export API công khai; lớn hoặc đa nền tảng chỉ re-export phần lõi, không kéo phụ thuộc hay file riêng nền tảng.
 - `README.md`, `update.json`, `.gitignore` ở root. Test, benchmark, generator ở `tests/` (không vào ZIP).
 - `daomai v0.2.4` đòi license và `README.md` ở root ZIP; `pack-module.ps1` tự chép một license từ thư mục con khi root không có.
-- Tên repo viết thường. `daomai` bản đã phát hành (đến v0.2.7) chỉ nhận tên `tigr-<tên>`; bản sau thử đúng tên trước rồi mới đến `tigr-<tên>`, nên trước khi có bản đó vẫn giữ tiền tố `tigr-`. Chỉ URL link ZIP được phép viết hoa. Xem [[module-release-mixedcase-trap]].
+- **Tên repo** viết thường, dùng `_`, không dùng `-`: `tigr_<tên>` (`tigr_single_instance`); repo không tự phát triển có thể bỏ tiền tố. `daomai` từ v0.2.11 nhận tên đúng, rồi `tigr_<tên>`, rồi `tigr-<tên>`; bản cũ chỉ nhận `tigr-<tên>`. Repo cũ tên `tigr-<tên>` sẽ đổi dần; không tạo repo mới dùng `-`. Chỉ URL link ZIP được phép viết hoa. Xem [[module-release-mixedcase-trap]].
 - `pack-module.ps1` chỉ **cảnh báo** khi sai thư mục chính; module mới hoặc module vừa sửa phải hết cảnh báo.
 **Kiểm tra layout trước khi release:**
 ```powershell
-powershell -File e:\github\Tigr\module\ci\pack-module.ps1 -Repo e:\github\tigr-example -CheckOnly
+powershell -File e:\github\Tigr\module\ci\pack-module.ps1 -Repo e:\github\tigr_example -CheckOnly
 ```
 
 `pack-module.ps1` bỏ qua `tests/`, `planning/`, `work/`, `update.json`, `.gitignore`, `.gitattributes`, `.github/` và `MODULE_MAP.md` ở root. Mọi file đã commit còn lại (kể cả `README.md`, `LICENSE*` ở root) đều vào ZIP.
@@ -58,7 +60,7 @@ Mỗi module có `docs/` viết theo kiểu repo [scrcpy](https://github.com/Gen
 **Cây mẫu** (chỉ tạo trang và thư mục khi có nội dung thật):
 
 ```
-tigr-example/
+tigr_example/
 ├── README.md                  ← giới thiệu, ảnh tổng quan, quick start, mục lục
 └── tigr_example/
     └── docs/
@@ -103,11 +105,11 @@ tigr-example/
 
 ## Quy trình tạo/cập nhật module
 
-1. Tạo local: `scripts/tigr_module.ps1 create tigr-<tên>` → tạo thư mục `E:\github\tigr-<tên>` và repo GitHub theo chuẩn.
+1. Tạo local: `scripts/tigr_module.ps1 create tigr_<tên>` → tạo thư mục `E:\github\tigr_<tên>` và repo GitHub theo chuẩn.
 2. Áp dụng layout: subfolder `<import>/` chứa source + LICENSE + MODULE_MAP.md + docs/.
 3. Test, commit, push.
-4. Release: `scripts/tigr_module.ps1 release tigr-<tên>` → đóng ZIP, cập nhật `update.json`, gắn tag, tạo GitHub Release, chạy `daomai install` kiểm tra.
-5. Trong dự án: `daomai install tigr-<tên>`, import thật, kiểm tra đủ API cần dùng.
+4. Release: `scripts/tigr_module.ps1 release tigr_<tên>` → đóng ZIP, cập nhật `update.json`, gắn tag, tạo GitHub Release, chạy `daomai install` kiểm tra.
+5. Trong dự án: `daomai install tigr_<tên>`, import thật, kiểm tra đủ API cần dùng.
 6. Thiếu gì → quay lại module sửa, test, push, release, cài lại. Lặp đến khi dùng được bằng bản đã cài (không dùng `--path`).
 
 ## Mức test theo độ phức tạp
