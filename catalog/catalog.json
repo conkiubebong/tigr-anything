@@ -1,7 +1,7 @@
 [
     {
         "name":  "tigr_adb",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "android-device",
         "summary":  "Encodes and parses ADB host, shell v2 and sync protocol frames in memory; the caller supplies the transport.",
         "use_when":  "Build or parse Android Debug Bridge protocol messages; not a ready-made ADB client, since no socket transport is included.",
@@ -149,7 +149,7 @@
     },
     {
         "name":  "tigr_argon2",
-        "latest":  "v0.4.0",
+        "latest":  "v0.4.1",
         "domain":  "crypto",
         "summary":  "Argon2 (d/i/id) password hashing with PHC strings, Argon2 key derivation and BLAKE2b digests.",
         "use_when":  "Hash and verify passwords with Argon2 PHC strings or compute BLAKE2b; for /etc/shadow formats use tigr_crypt.",
@@ -358,7 +358,7 @@
     },
     {
         "name":  "tigr_base64",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "encoding",
         "summary":  "RFC 4648 Base64 and Base64url encoding and decoding with strict and lenient decoders.",
         "use_when":  "Encode or decode Base64 or URL-safe Base64 byte lists; for hexadecimal use tigr_bytesutil.",
@@ -398,7 +398,7 @@
     },
     {
         "name":  "tigr_binformat",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "data-formats",
         "summary":  "Byte-order integers, IEEE 754 conversions, UTF-8, hex and a shared value tree used by binary wire formats such as CBOR.",
         "use_when":  "Read or write big/little-endian ints, floats and hex over byte lists, or build values for tigr_cbor.",
@@ -571,7 +571,7 @@
     },
     {
         "name":  "tigr_bytes",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "encoding",
         "summary":  "Byte buffers over list[int]: growable Buffer with read cursor, big/little-endian integers, varints, searching and UTF-8.",
         "use_when":  "Build or parse binary data with a cursor-based Buffer and varints; for stateless helpers use tigr_bytesutil.",
@@ -676,7 +676,7 @@
     },
     {
         "name":  "tigr_bytesutil",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "encoding",
         "summary":  "Read integers from byte lists and convert between byte buffers, text and hexadecimal.",
         "use_when":  "Convert bytes to hex or text or read ints at an offset; other modules (adb, deflate, image) depend on it.",
@@ -730,7 +730,7 @@
     },
     {
         "name":  "tigr_cbor",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "data-formats",
         "summary":  "CBOR (RFC 8949) encoder and decoder over byte lists with deterministic encoding, canonical validation and depth and size limits.",
         "use_when":  "Encode or decode CBOR, including deterministic form; install tigr_binformat first since it supplies the value tree.",
@@ -786,7 +786,7 @@
     },
     {
         "name":  "tigr_charset",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "text",
         "summary":  "Charset detection and transcoding between UTF-8, Latin-1, UTF-16, GBK, Shift-JIS and others, ported from encoding_rs.",
         "use_when":  "Detect a text encoding from bytes or BOM or convert between legacy charsets and UTF-8.",
@@ -830,7 +830,7 @@
     },
     {
         "name":  "tigr_checksums",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "encoding",
         "summary":  "CRC-32 (IEEE) and Adler-32 checksums with one-shot, incremental and combine APIs.",
         "use_when":  "Compute CRC-32 or Adler-32 for ZIP, PNG, gzip or zlib data; not for cryptographic hashing.",
@@ -875,7 +875,7 @@
     },
     {
         "name":  "tigr_cli",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "system-os",
         "summary":  "Command-line argument parsing with subcommands, flags, options, help text and --version, a port of click/argparse.",
         "use_when":  "Parse sys.argv into options, flags and subcommands with generated help text.",
@@ -914,7 +914,7 @@
     },
     {
         "name":  "tigr_clipboard",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "system-os",
         "summary":  "Read and write clipboard text and RGBA images on Windows and Linux, with format check and clear.",
         "use_when":  "Copy or paste text or images through the system clipboard; import clipboard_win or clipboard_linux per platform.",
@@ -950,7 +950,7 @@
     },
     {
         "name":  "tigr_compression",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "compression",
         "summary":  "Gzip (RFC 1952) and zlib (RFC 1950) compression and decompression, one-shot or streaming, with CRC-32/Adler-32 checks and output caps.",
         "use_when":  "Compress or decompress gzip or zlib data safely; for raw DEFLATE without headers use tigr_deflate.",
@@ -999,7 +999,7 @@
     },
     {
         "name":  "tigr_cookie",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "http-web",
         "summary":  "RFC 6265 cookies: Set-Cookie and Cookie parsing and serialization, date parser, Public Suffix List matcher and a cookie jar.",
         "use_when":  "Parse, store or send HTTP cookies with domain and public-suffix rules; it does not make requests itself.",
@@ -1091,7 +1091,7 @@
     },
     {
         "name":  "tigr_curl",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "http-web",
         "summary":  "HTTP/HTTPS client with cookie session and TLS control, using WinHttp on Windows and libcurl on Linux.",
         "use_when":  "Make HTTPS requests quickly with system TLS; for browser TLS fingerprints use tigr_curl_impersonate.",
@@ -1292,21 +1292,21 @@
     },
     {
         "name":  "tigr_darray",
-        "latest":  "v0.3.0",
+        "latest":  "v0.2.0",
         "domain":  "math-data",
-        "summary":  "Native float64 arrays with broadcasting, axis reductions, matrices, strided views, byte histograms, stable sort and 1-D FFT.",
-        "use_when":  "Compute array reductions, matrix products or FFTs with independently installed native float64 arrays.",
+        "summary":  "Native float64 arrays with broadcasting, matrix products, histograms, strided views, stable sorting, insertion search and 1-D FFT.",
+        "use_when":  "Do numpy-style numeric array, matrix or FFT work; for image-focused ops use tigr_dvision.",
         "keywords":  [
                          "numpy",
                          "array",
                          "matrix",
                          "float64",
                          "fft",
-                         "reduction",
+                         "broadcasting",
                          "sort",
                          "histogram"
                      ],
-        "description":  "Tigr DArray provides native float64 array reductions, matrix operations, byte histograms, Fourier transforms, sorting and insertion search.",
+        "description":  "Tigr DArray provides float64 arrays, matrix operations, byte histograms, Fourier transforms, sorting, and insertion search.",
         "import":  "darray",
         "imports":  [
                         "darray"
@@ -1316,12 +1316,7 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64",
-                                 "linux-x64",
-                                 "macos-x64",
-                                 "macos-arm64",
-                                 "android-arm64",
-                                 "android-armv7"
+                                 "windows-x64"
                              ],
         "api":  [
                     "ArrayF64",
@@ -1344,7 +1339,7 @@
     },
     {
         "name":  "tigr_datetime",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "math-data",
         "summary":  "UTC dates and times: parse and format ISO 8601, convert to and from Unix time, calendar arithmetic and durations.",
         "use_when":  "Parse or format ISO 8601 and do date arithmetic in UTC; now() is a stub, so pass the current time in yourself.",
@@ -1383,7 +1378,7 @@
     },
     {
         "name":  "tigr_deeplink",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "system-os",
         "summary":  "Registers custom URI schemes for the current user and reads the launch URI from arguments (Windows Registry, Linux xdg-mime).",
         "use_when":  "Register a myapp:// scheme or read the deep link a program was launched with; Android is unsupported.",
@@ -1415,7 +1410,7 @@
     },
     {
         "name":  "tigr_deflate",
-        "latest":  "v0.3.0",
+        "latest":  "v0.4.0",
         "domain":  "compression",
         "summary":  "Raw DEFLATE (RFC 1951): streaming decoder with decompression-bomb limits and an encoder with zlib levels 0-9.",
         "use_when":  "Inflate or deflate raw streams, as in PNG or ZIP; for gzip or zlib wrappers use tigr_compression.",
@@ -1530,12 +1525,7 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64",
-                                 "linux-x64",
-                                 "macos-x64",
-                                 "macos-arm64",
-                                 "android-arm64",
-                                 "android-armv7"
+                                 "windows-x64"
                              ],
         "api":  [
                     "MediaInfo",
@@ -1631,7 +1621,7 @@
     },
     {
         "name":  "tigr_dns",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "networking",
         "summary":  "DNS message codec, stub resolver state machine, hosts and resolv.conf parsing, system config readers and a UDP/TCP adapter over tigr_net.",
         "use_when":  "Build, parse or resolve DNS queries; the core is sans-IO and only the adapter needs tigr_net.",
@@ -1768,7 +1758,7 @@
     },
     {
         "name":  "tigr_ed25519",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "crypto",
         "summary":  "Ed25519 (RFC 8032) key generation, signing and verification in pure Tigr using hex strings; not constant-time.",
         "use_when":  "Sign or verify Ed25519 signatures; use v0.1.8 or later, since earlier releases generate weak keys.",
@@ -1809,7 +1799,7 @@
     },
     {
         "name":  "tigr_elf",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "data-formats",
         "summary":  "Parses ELF32 little-endian headers and PT_LOAD program segments to load flat executables into emulated guest memory.",
         "use_when":  "Read entry point and loadable segments of ELF32 files; no ELF64, sections or dynamic linking.",
@@ -1993,7 +1983,7 @@
     },
     {
         "name":  "tigr_h264",
-        "latest":  "v0.3.0",
+        "latest":  "v0.4.0",
         "domain":  "video-audio",
         "summary":  "Pure-Tigr H.264 bitstream parser and software decoder for a documented subset of streams, with Annex B splitting.",
         "use_when":  "Parse or decode H.264 Annex B video on any platform; for hardware decoding on Windows use tigr_mfdecode.",
@@ -2164,7 +2154,7 @@
     },
     {
         "name":  "tigr_hmac",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "crypto",
         "summary":  "HMAC, HKDF and PBKDF2 message authentication and key derivation over the SHA-2 family from tigr_sha256.",
         "use_when":  "Compute or verify HMAC tags or derive keys with HKDF or PBKDF2; for memory-hard password hashing use tigr_argon2.",
@@ -2370,7 +2360,7 @@
     },
     {
         "name":  "tigr_humanize",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "text",
         "summary":  "Formats byte sizes (IEC and SI), compact durations, one-decimal floats and Rust-style float text for display.",
         "use_when":  "Show sizes like 1.0 GiB or durations like 1d1h1m1s to users; not for parsing or date formatting.",
@@ -2537,7 +2527,7 @@
     },
     {
         "name":  "tigr_image",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.0",
         "domain":  "image",
         "summary":  "Pure-Tigr image I/O: PNG decode (released v0.1.6), plus PNG and GIF read/write, APNG and TIFF pages in newer source.",
         "use_when":  "Decode PNG or GIF into pixels; install bytesutil, checksums and deflate too, and use tigr_jpeg for JPEG.",
@@ -2589,7 +2579,7 @@
     },
     {
         "name":  "tigr_jpeg",
-        "latest":  "v0.1.0",
+        "latest":  "v0.2.0",
         "domain":  "image",
         "summary":  "Native JPEG codec: decodes baseline and progressive Huffman JPEG to Gray8 or RGB8, encodes baseline JPEG and reads metadata.",
         "use_when":  "Decode or encode JPEG images with no system codec; use tigr_image for PNG and GIF.",
@@ -2663,7 +2653,7 @@
     },
     {
         "name":  "tigr_keyring",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "security-auth",
         "summary":  "Stores, reads and deletes credentials in the OS keystore: Windows Credential Manager and Linux secret-tool with file fallback.",
         "use_when":  "Keep tokens or passwords in the system credential store instead of plain files.",
@@ -2697,7 +2687,7 @@
     },
     {
         "name":  "tigr_lock",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Cross-platform advisory file locks between processes using LockFileEx on Windows and flock on Linux.",
         "use_when":  "Serialize processes or enforce a single running instance with a lock file; it does not lock threads.",
@@ -2777,7 +2767,7 @@
     },
     {
         "name":  "tigr_memprofile",
-        "latest":  "",
+        "latest":  "v0.1.0",
         "domain":  "testing-dev",
         "summary":  "TMPROF allocation snapshot format with before/after diff and text report to find leaks by call site; a library only.",
         "use_when":  "Parse and compare TMPROF snapshots to diagnose leaks; it does not instrument memory, so see tigr_resource_inspector for the CLI.",
@@ -2801,7 +2791,7 @@
 
                          ],
         "verified_targets":  [
-
+                                 "windows-x64"
                              ],
         "api":  [
                     "Site",
@@ -2825,7 +2815,7 @@
     },
     {
         "name":  "tigr_mfdecode",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.0",
         "domain":  "video-audio",
         "summary":  "H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.",
         "use_when":  "Hardware-decode H.264 on Windows x64; for portable pure-Tigr decoding use tigr_h264.",
@@ -2915,7 +2905,7 @@
     },
     {
         "name":  "tigr_minidb",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "database",
         "summary":  "In-memory relational store with a small SQL subset (CREATE, INSERT/upsert, SELECT with one join, UPDATE, DELETE); not all constraints are enforced.",
         "use_when":  "Use it for small in-memory tables queried with simple SQL; use tigr_sqlite for a real, persistent SQL database.",
@@ -3041,7 +3031,7 @@
     },
     {
         "name":  "tigr_mmdb",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "database",
         "summary":  "MaxMind DB (.mmdb) reader with ranged file reads and page cache; IPv4/IPv6 trees, record sizes 24/28/32, all data types, tolerant of damaged files.",
         "use_when":  "Use it to look up an IP address in a GeoIP or ASN .mmdb file; it cannot write or build mmdb files.",
@@ -3104,7 +3094,7 @@
     },
     {
         "name":  "tigr_msgpack",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "data-formats",
         "summary":  "MessagePack encoder and decoder over byte lists with bounded depth and sizes, using the tigr_binformat Value tree (int64, bin, ext, timestamps).",
         "use_when":  "Use it to serialize or parse MessagePack data; needs tigr_binformat installed separately.",
@@ -3161,7 +3151,7 @@
     },
     {
         "name":  "tigr_net",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "networking",
         "summary":  "IP, CIDR and socket address types, TCP, UDP, Unix domain and raw sockets, multicast, interface listing and a poll-based readiness loop for Windows and Linux.",
         "use_when":  "Use it for portable TCP/UDP socket I/O on Windows and Linux; use tigr_winsock only for Windows-only IPv4 TCP and ADB transport.",
@@ -3375,7 +3365,7 @@
     },
     {
         "name":  "tigr_otel",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "observability",
         "summary":  "OpenTelemetry traces: create spans and encode them as OTLP protobuf bytes (port of opentelemetry-rust); no metrics, logs, propagation or network export.",
         "use_when":  "Use it to build trace spans and OTLP bytes; the encoding is incomplete (no end time, status, attributes), so check limits first.",
@@ -3423,7 +3413,7 @@
     },
     {
         "name":  "tigr_p256",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "crypto",
         "summary":  "NIST P-256 (secp256r1) ECDH key agreement and ECDSA signing/verification with RFC 6979 nonces, SEC1 points and DER signatures.",
         "use_when":  "Use it for ECDSA or ECDH over P-256; for P-384 verification use tigr_p384, for Curve25519 use tigr_x25519.",
@@ -3585,7 +3575,7 @@
     },
     {
         "name":  "tigr_pixels",
-        "latest":  "v0.1.0",
+        "latest":  "v0.2.0",
         "domain":  "image",
         "summary":  "Image-plane operations: RGB color matrix, 3x3 grayscale filter, exact area downscaling, cropping, source-over compositing and red/blue swap; unreleased.",
         "use_when":  "Use it to transform raw RGB/RGBA pixel buffers; it does not decode or encode image file formats.",
@@ -3630,7 +3620,7 @@
     },
     {
         "name":  "tigr_pool",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Resource and connection pool state machine with size limits, idle timeout and max lifetime; time-injected, and the caller owns the real resources.",
         "use_when":  "Use it to decide when to reuse, create or close pooled connections or handles; it performs no I/O itself.",
@@ -3876,7 +3866,7 @@
     },
     {
         "name":  "tigr_protobuf",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "data-formats",
         "summary":  "Protocol Buffers wire format over byte lists: varints, ZigZag, fixed, length-delimited, packed fields, groups, unknown-field preservation, strict limits.",
         "use_when":  "Use it to encode or decode protobuf messages without generated code; it has no .proto compiler. Needs tigr_binformat.",
@@ -4084,7 +4074,7 @@
     },
     {
         "name":  "tigr_queue",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Bounded FIFO queue of strings with explicit backpressure for cooperative Tigr workers; no OS threads, no dependencies.",
         "use_when":  "Use it to hand work between cooperative tasks with a size limit; use tigr_task for channels and scheduling.",
@@ -4116,7 +4106,7 @@
     },
     {
         "name":  "tigr_quic",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "networking",
         "summary":  "QUIC variable-length integers and Initial-style long packet headers; no connection handling, TLS or packet protection.",
         "use_when":  "Use it to encode QUIC varints or build packet headers; it is not a working QUIC client or server.",
@@ -4190,7 +4180,7 @@
     },
     {
         "name":  "tigr_ratelimit",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Rate limiting state machines: GCRA (Rust governor), token bucket with reservations (Go x/time/rate) and escalating failure lockout; time is passed in.",
         "use_when":  "Use it to throttle requests or lock out repeated login failures; use tigr_retry for retrying calls with backoff.",
@@ -4273,7 +4263,7 @@
     },
     {
         "name":  "tigr_retry",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Retry with exponential backoff and jitter, deadlines, retry budget and circuit breaker as time-injected state machines.",
         "use_when":  "Use it to retry flaky network calls with backoff or break a failing circuit; use tigr_ratelimit to throttle instead.",
@@ -4376,7 +4366,7 @@
     },
     {
         "name":  "tigr_serial",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "system-os",
         "summary":  "Serial (UART/COM) ports on Windows and Linux: list, open, baud, data bits, parity, stop bits, timeouts, modem lines (port of go.bug.st/serial).",
         "use_when":  "Use it to talk to serial devices such as microcontrollers or modems over COM or tty ports.",
@@ -4618,7 +4608,7 @@
     },
     {
         "name":  "tigr_sqlite",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "database",
         "summary":  "SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.",
         "use_when":  "Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.",
@@ -4650,8 +4640,41 @@
         "docs":  "https://github.com/conkiubebong/tigr_sqlite/tree/main/sqlite/docs"
     },
     {
+        "name":  "tigr_sse",
+        "latest":  "v0.1.0",
+        "domain":  "http-web",
+        "summary":  "Incremental WHATWG Server-Sent Events parser with bounded lines, multiline data, IDs and retry hints.",
+        "use_when":  "Parse an SSE event stream incrementally before applying HTTP transport or reconnect policy.",
+        "keywords":  [
+                         "sse",
+                         "server-sent events",
+                         "eventsource",
+                         "streaming",
+                         "http",
+                         "parser"
+                     ],
+        "description":  "Sans-IO Server-Sent Events parser for incremental Tigr HTTP clients.",
+        "import":  "sse",
+        "imports":  [
+                        "sse"
+                    ],
+        "install":  "daomai install tigr_sse",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "SseEvent",
+                    "SseParser",
+                    "parse_sse"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_sse/tree/main/sse/docs"
+    },
+    {
         "name":  "tigr_system",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "system-os",
         "summary":  "Host information on Windows and Linux: hostname, CPUs, memory, swap, uptime, load, OS version, machine id; pure /proc, os-release and cgroup parsers.",
         "use_when":  "Use it to read machine, OS and resource stats; to launch programs use tigr_process.",
@@ -4762,7 +4785,7 @@
     },
     {
         "name":  "tigr_task",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Cooperative single-thread scheduler: tasks, timer wheel, Go-style channels and select, contexts with deadlines, wait groups, errgroup, socket readiness.",
         "use_when":  "Use it for async-style concurrency without OS threads; use tigr_queue for just a bounded queue.",
@@ -5096,7 +5119,7 @@
     },
     {
         "name":  "tigr_viewphonecore",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "android-device",
         "summary":  "Protocol codecs and stream state for DaoMaiViewPhone: audio, H.264 video, control, device messages, geometry, keyframes; callers own ADB and decoding.",
         "use_when":  "Use it to build phone-mirroring or scrcpy-like viewers; it needs your own device connection, decoder and audio output.",
@@ -5304,7 +5327,7 @@
     },
     {
         "name":  "tigr_win32",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "system-os",
         "summary":  "Thin safe Windows API bindings: last-error messages, file-backed I/O, directories, processes, environment, timers and system random bytes; Windows only.",
         "use_when":  "Use it for low-level Windows calls; use tigr_posix on Linux and tigr_process to run programs.",
@@ -5337,7 +5360,7 @@
     },
     {
         "name":  "tigr_window",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "ui-desktop",
         "summary":  "Native windows on Windows x64 via user32.dll: create and control windows, close, resize, move, key and click events, monitor listing; no drawing.",
         "use_when":  "Use it to open and manage native windows and handle events; it has no drawing, so pair it with a renderer.",
@@ -5474,7 +5497,7 @@
     },
     {
         "name":  "tigr_x509",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "security-auth",
         "summary":  "ASN.1 DER, PEM and X.509 certificates: parse, verify chains and host names, generate Ed25519 or ECDSA P-256 certificates including self-signed.",
         "use_when":  "Use it to inspect or validate certificates and make self-signed ones; needs tigr_asn1 and tigr_sha256 installed separately.",
