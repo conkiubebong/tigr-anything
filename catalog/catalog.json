@@ -3364,6 +3364,40 @@
         "docs":  "https://github.com/conkiubebong/tigr_notify/tree/main/notify/docs"
     },
     {
+        "name":  "tigr_ntp",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Sans-IO NTP and SNTPv4 packet codec with RFC 5905 offset and round-trip delay estimates.",
+        "use_when":  "Build NTP requests and validate responses before applying clock offset estimates.",
+        "keywords":  [
+                         "ntp",
+                         "sntp",
+                         "rfc 5905",
+                         "clock offset",
+                         "round trip",
+                         "udp"
+                     ],
+        "description":  "NTP and SNTP packet codec with clock offset and round-trip estimation.",
+        "import":  "ntp",
+        "imports":  [
+                        "ntp"
+                    ],
+        "install":  "daomai install tigr_ntp",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "NtpTimestamp",
+                    "NtpResult",
+                    "ntp_request",
+                    "parse_response"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_ntp/tree/main/ntp/docs"
+    },
+    {
         "name":  "tigr_otel",
         "latest":  "v0.2.1",
         "domain":  "observability",
