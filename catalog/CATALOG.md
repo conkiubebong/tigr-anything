@@ -906,13 +906,15 @@ OpenTelemetry traces: create spans and encode them as OTLP protobuf bytes (port 
 
 ## security-auth
 
-### tigr_biometric 
+### tigr_biometric v0.1.1
 
-Biometric authentication (fingerprint, face) via Windows Hello on Windows x64, with stubs elsewhere; the Windows backend is currently defective.
+Biometric authentication (fingerprint, face) via Windows Hello on Windows x64, with explicit unsupported-platform stubs.
 
-- **Use when:** Prompt for fingerprint or face verification on Windows; the Windows Hello backend is not working yet, so do not rely on it.
+- **Use when:** Prompt for Windows Hello verification and handle unavailable, canceled, or unsupported-platform results explicitly.
 - **Install:** `daomai install tigr_biometric`; **import:** `from biometric import ...`
 - **Keywords:** biometric, fingerprint, face id, windows hello, authentication, userconsentverifier
+- **Needs:** tigr_base64, tigr_process
+- **Platforms:** windows-x64
 - **API:** `BiometricResult`, `bio_win_available`, `bio_win_authenticate`, `biometric_available`, `biometric_authenticate`
 - **Docs:** https://github.com/conkiubebong/tigr_biometric/tree/main/biometric/docs
 

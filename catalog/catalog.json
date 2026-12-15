@@ -536,10 +536,10 @@
     },
     {
         "name":  "tigr_biometric",
-        "latest":  "",
+        "latest":  "v0.1.1",
         "domain":  "security-auth",
-        "summary":  "Biometric authentication (fingerprint, face) via Windows Hello on Windows x64, with stubs elsewhere; the Windows backend is currently defective.",
-        "use_when":  "Prompt for fingerprint or face verification on Windows; the Windows Hello backend is not working yet, so do not rely on it.",
+        "summary":  "Biometric authentication (fingerprint, face) via Windows Hello on Windows x64, with explicit unsupported-platform stubs.",
+        "use_when":  "Prompt for Windows Hello verification and handle unavailable, canceled, or unsupported-platform results explicitly.",
         "keywords":  [
                          "biometric",
                          "fingerprint",
@@ -555,10 +555,11 @@
                     ],
         "install":  "daomai install tigr_biometric",
         "dependencies":  [
-
+                             "tigr_base64",
+                             "tigr_process"
                          ],
         "verified_targets":  [
-
+                                 "windows-x64"
                              ],
         "api":  [
                     "BiometricResult",
