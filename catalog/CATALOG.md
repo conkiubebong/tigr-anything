@@ -94,9 +94,9 @@ Raw DEFLATE (RFC 1951): streaming decoder with decompression-bomb limits and an 
 - **API:** `hex_char_to_nibble`, `byte_to_hex`, `hex_to_byte_at`, `bytes_to_hex`, `hexval`, `hex_to_byte`, `append_n`, `State`, `next_byte`, `read_bits`, `construct`, `decode_symbol`, `process_stored`, `block_decode_loop`, `process_fixed`, `process_dynamic`, `Inflater`, `inflater`, `inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`, `inflate_into`, `inflate_all`, and 1 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_deflate/tree/main/deflate/docs
 
-### tigr_lz4 v0.1.1
+### tigr_lz4 v0.1.2
 
-LZ4 block decoder and interoperable frame helpers with bounded output and malformed-input checks.
+LZ4 block codec and interoperable frame compressor/decoder with greedy matches, bounded output and malformed-input checks.
 
 - **Use when:** Decode LZ4 blocks or frames and encode interoperable stored-block frames.
 - **Install:** `daomai install tigr_lz4`; **import:** `from lz4 import ...`
@@ -883,9 +883,9 @@ Native non-blocking IPv4 TCP sockets over ws2_32.dll with timeouts and deadlines
 
 ## networking/security
 
-### tigr_wireguard v0.1.1
+### tigr_wireguard v0.1.2
 
-Strict sans-IO WireGuard message framing for initiation, response and transport packets.
+Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.
 
 - **Use when:** Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.
 - **Install:** `daomai install tigr_wireguard`; **import:** `from wireguard import ...`

@@ -2803,9 +2803,9 @@
     },
     {
         "name":  "tigr_lz4",
-        "latest":  "v0.1.1",
+        "latest":  "v0.1.2",
         "domain":  "compression",
-        "summary":  "LZ4 block decoder and interoperable frame helpers with bounded output and malformed-input checks.",
+        "summary":  "LZ4 block codec and interoperable frame compressor/decoder with greedy matches, bounded output and malformed-input checks.",
         "use_when":  "Decode LZ4 blocks or frames and encode interoperable stored-block frames.",
         "keywords":  [
                          "lz4",
@@ -5672,9 +5672,9 @@
     },
     {
         "name":  "tigr_wireguard",
-        "latest":  "v0.1.1",
+        "latest":  "v0.1.2",
         "domain":  "networking/security",
-        "summary":  "Strict sans-IO WireGuard message framing for initiation, response and transport packets.",
+        "summary":  "Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.",
         "use_when":  "Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.",
         "keywords":  [
                          "wireguard",
