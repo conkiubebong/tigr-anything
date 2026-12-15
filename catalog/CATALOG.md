@@ -20,9 +20,8 @@ Machine-readable copy: `catalog.json` (same entries, with the full API list).
 - [image](#image) (3): tigr_image, tigr_jpeg, tigr_pixels
 - [math-data](#math-data) (2): tigr_darray, tigr_datetime
 - [networking](#networking) (11): tigr_dns, tigr_grpc, tigr_icmp, tigr_mqtt, tigr_net, tigr_ntp, tigr_proxy, tigr_quic, tigr_smtp, tigr_tls, tigr_winsock
-- [networking/security](#networking-security) (1): tigr_wireguard
 - [observability](#observability) (2): tigr_log, tigr_otel
-- [security-auth](#security-auth) (3): tigr_biometric, tigr_keyring, tigr_x509
+- [security-auth](#security-auth) (4): tigr_biometric, tigr_keyring, tigr_wireguard, tigr_x509
 - [system-os](#system-os) (13): tigr_cli, tigr_clipboard, tigr_daomaidbt, tigr_deeplink, tigr_pe, tigr_posix, tigr_process, tigr_serial, tigr_settings, tigr_single_instance, tigr_system, tigr_updater, tigr_win32
 - [testing-dev](#testing-dev) (1): tigr_memprofile
 - [text](#text) (3): tigr_charset, tigr_humanize, tigr_regex
@@ -881,20 +880,6 @@ Native non-blocking IPv4 TCP sockets over ws2_32.dll with timeouts and deadlines
 - **API:** `WsPoller`, `ws_connect`, `ws_listen`, `ws_close`, `adb_connect`
 - **Docs:** https://github.com/conkiubebong/tigr_winsock/tree/main/winsock/docs
 
-## networking/security
-
-### tigr_wireguard v0.1.3
-
-Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.
-
-- **Use when:** Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.
-- **Install:** `daomai install tigr_wireguard`; **import:** `from wireguard import ...`
-- **Keywords:** wireguard, vpn, noise, packet, udp, codec
-- **Needs:** tigr_aead, tigr_x25519
-- **Platforms:** windows-x64
-- **API:** `new_aead`, `x25519_public_key`, `x25519_shared`, `blake2s`, `WireGuardInitiation`, `WireGuardResponse`, `WireGuardInitiator`, `WireGuardResponder`, `encode_initiation`, `encode_response`, `encode_transport`, `decode_header`, `TransportFrame`, `decode_transport`
-- **Docs:** https://github.com/conkiubebong/tigr_wireguard/tree/main/wireguard/docs
-
 ## observability
 
 ### tigr_log v0.2.0
@@ -940,6 +925,18 @@ Stores, reads and deletes credentials in the OS keystore: Windows Credential Man
 - **Keywords:** keyring, keychain, credential manager, secret-tool, password store, secrets, credentials
 - **Platforms:** windows-x64
 - **Docs:** https://github.com/conkiubebong/tigr_keyring/tree/main/keyring/docs
+
+### tigr_wireguard v0.1.4
+
+Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.
+
+- **Use when:** Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.
+- **Install:** `daomai install tigr_wireguard`; **import:** `from wireguard import ...`
+- **Keywords:** wireguard, vpn, noise, packet, udp, codec
+- **Needs:** tigr_aead, tigr_x25519
+- **Platforms:** windows-x64
+- **API:** `new_aead`, `x25519_public_key`, `x25519_shared`, `blake2s`, `WireGuardInitiation`, `WireGuardResponse`, `WireGuardInitiator`, `WireGuardResponder`, `encode_initiation`, `encode_response`, `encode_transport`, `decode_header`, `TransportFrame`, `decode_transport`
+- **Docs:** https://github.com/conkiubebong/tigr_wireguard/tree/main/wireguard/docs
 
 ### tigr_x509 v0.2.1
 

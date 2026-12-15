@@ -5672,8 +5672,8 @@
     },
     {
         "name":  "tigr_wireguard",
-        "latest":  "v0.1.3",
-        "domain":  "networking/security",
+        "latest":  "v0.1.4",
+        "domain":  "security-auth",
         "summary":  "Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.",
         "use_when":  "Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.",
         "keywords":  [
