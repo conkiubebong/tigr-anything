@@ -9,6 +9,7 @@ are not a substitute for the platform release matrix.
 | `tigr_sse` | parse 100,000 identical SSE events | 120,478 events/s (`daomai build --release`) | Go `tmaxmax/go-sse`: 347,441 events/s | Interpreter baseline was 7,583 events/s |
 | `tigr_lz4` | greedy-compress 1,000 × 4 KiB `A` blocks | 20,321 blocks/s (`daomai build --release`) | Go `pierrec/lz4/v4`: 552,456 blocks/s | Interpreter baseline 197 blocks/s; table optimization raised it from 28 |
 | `tigr_noise` | complete NN handshake with fixed keys and 1-byte payload | 37 handshakes/s (`daomai build --release`) | Go `flynn/noise`: 3,015 handshakes/s | Interpreter baseline was ~0.6 handshakes/s; X25519/hash remains the hotspot |
+| `tigr_mqtt` | encode 10,000 CONNECT+PUBLISH pairs | 210,725 pairs/s (`daomai build --release`) | Rust `mqtt-protocol-core` 0.7.9: 519,696 pairs/s | CONNECT/PUBLISH/PING bytes matched byte-for-byte |
 
 The benchmark workloads live in the module `work/` verification areas and are
 not shipped in release archives. Protocol differential vectors and additional
