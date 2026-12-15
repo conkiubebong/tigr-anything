@@ -1721,7 +1721,12 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64",
+                                 "macos-x64",
+                                 "macos-arm64",
+                                 "android-arm64",
+                                 "android-armv7"
                              ],
         "api":  [
                     "DifferenceBounds",

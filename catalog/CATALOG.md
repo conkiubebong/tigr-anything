@@ -1206,7 +1206,7 @@ Computer vision and arrays: Gray8 contrast, morphology, distance transforms, con
 - **Use when:** Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.
 - **Install:** `daomai install tigr_dvision`; **import:** `from dvision import ...`
 - **Keywords:** computer vision, opencv, morphology, connected components, template matching, gray8, histogram, image processing
-- **Platforms:** windows-x64
+- **Platforms:** windows-x64, linux-x64, macos-x64, macos-arm64, android-arm64, android-armv7
 - **API:** `DifferenceBounds`, `difference_bounds_u8`, `difference_bounds_u8_packed`, `MatrixF64`, `dot_f64`, `histogram_rank_u8`, `histogram_u8`, `matmul_f64`, `matrix_f64`, `transpose_f64`, `CorrelationMatch`, `TemplateMatch`, `find_template`, `match_template_gray8`, `MaskComponent`, `MaskComponents`, `component_stats_gray8`, `component_stats_gray8_packed`, `robust_contrast_gray8`, `robust_contrast_gray8_into`, `ResizeU8Plan`, `ResizeU8Workspace`, `resize_u8_plan`, `MorphologyKernel`, and 10 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_dvision/tree/main/dvision/docs
 
