@@ -4679,6 +4679,48 @@
         "docs":  "https://github.com/conkiubebong/tigr_single_instance/tree/main/single_instance/docs"
     },
     {
+        "name":  "tigr_smtp",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Sans-IO SMTP/ESMTP reply parser and command builder with AUTH PLAIN, STARTTLS and dot-stuffed DATA.",
+        "use_when":  "Drive an SMTP submission session over a caller-owned TCP or TLS transport.",
+        "keywords":  [
+                         "smtp",
+                         "esmtp",
+                         "starttls",
+                         "auth",
+                         "email",
+                         "submission"
+                     ],
+        "description":  "SMTP and ESMTP sans-IO client commands AUTH STARTTLS and message submission.",
+        "import":  "smtp",
+        "imports":  [
+                        "smtp"
+                    ],
+        "install":  "daomai install tigr_smtp",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "SmtpReply",
+                    "smtp_reply",
+                    "ehlo",
+                    "helo",
+                    "starttls",
+                    "auth_plain",
+                    "mail_from",
+                    "rcpt_to",
+                    "data_start",
+                    "data_body",
+                    "quit",
+                    "SmtpSession"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_smtp/tree/main/smtp/docs"
+    },
+    {
         "name":  "tigr_sqlite",
         "latest":  "v0.2.1",
         "domain":  "database",
