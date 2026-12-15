@@ -2885,7 +2885,7 @@
     },
     {
         "name":  "tigr_mfdecode",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "video-audio",
         "summary":  "H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.",
         "use_when":  "Hardware-decode H.264 on Windows x64; for portable pure-Tigr decoding use tigr_h264.",

@@ -1280,7 +1280,7 @@ Pure-Tigr H.264 bitstream parser and software decoder for a documented subset of
 - **API:** `BitReader`, `br_load_bytes`, `br_bits_left`, `br_more_data`, `br_byte_aligned`, `br_align`, `br_peek16`, `br_skip`, `br_bit`, `br_u`, `br_ue`, `br_se`, `br_te`, `br_me`, `clz16`, `annexb_split`, `nal_forbidden_bit`, `nal_ref_idc`, `nal_unit_type`, `BitWriter`, `bw_reset`, `bw_bit`, `bw_u`, `bw_ue`, and 67 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_h264/tree/main/h264/docs
 
-### tigr_mfdecode v0.3.1
+### tigr_mfdecode v0.3.2
 
 H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.
 
