@@ -1221,7 +1221,7 @@ Share text, a URL or a file: Android system send intent, Windows clipboard copy,
 - **API:** `ShareContent`, `can_share`
 - **Docs:** https://github.com/conkiubebong/tigr_share/tree/main/share/docs
 
-### tigr_tray v0.1.0
+### tigr_tray v0.1.1
 
 System tray (notification area) icon with context menu and click events; Windows x64 only.
 
@@ -1292,14 +1292,14 @@ H.264 decoding for Windows x64 through Media Foundation: feed access units, pull
 
 ## vision
 
-### tigr_dvision v0.3.0
+### tigr_dvision v0.3.1
 
-Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.
+Gray8 thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.
 
-- **Use when:** Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.
+- **Use when:** Threshold or analyze Gray8 images with morphology, connected components or template matching.
 - **Install:** `daomai install tigr_dvision`; **import:** `from dvision import ...`
-- **Keywords:** computer vision, opencv, morphology, connected components, template matching, gray8, histogram, image processing
+- **Keywords:** computer vision, opencv, morphology, connected components, template matching, gray8, histogram, thresholding
 - **Platforms:** windows-x64, linux-x64, macos-x64, macos-arm64, android-arm64, android-armv7
-- **API:** `DifferenceBounds`, `difference_bounds_u8`, `difference_bounds_u8_packed`, `MatrixF64`, `dot_f64`, `histogram_rank_u8`, `histogram_u8`, `matmul_f64`, `matrix_f64`, `transpose_f64`, `CorrelationMatch`, `TemplateMatch`, `find_template`, `match_template_gray8`, `MaskComponent`, `MaskComponents`, `component_stats_gray8`, `component_stats_gray8_packed`, `robust_contrast_gray8`, `robust_contrast_gray8_into`, `ResizeU8Plan`, `ResizeU8Workspace`, `resize_u8_plan`, `MorphologyKernel`, and 10 more (see catalog.json)
+- **API:** `DifferenceBounds`, `difference_bounds_u8`, `difference_bounds_u8_packed`, `MatrixF64`, `dot_f64`, `histogram_rank_u8`, `histogram_u8`, `matmul_f64`, `matrix_f64`, `transpose_f64`, `CorrelationMatch`, `TemplateMatch`, `find_template`, `match_template_gray8`, `MaskComponent`, `MaskComponents`, `component_stats_gray8`, `component_stats_gray8_packed`, `robust_contrast_gray8`, `robust_contrast_gray8_into`, `ResizeU8Plan`, `ResizeU8Workspace`, `resize_u8_plan`, `MorphologyKernel`, and 15 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_dvision/tree/main/dvision/docs
 

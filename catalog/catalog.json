@@ -1690,10 +1690,10 @@
     },
     {
         "name":  "tigr_dvision",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "vision",
-        "summary":  "Computer vision and arrays: Gray8 contrast, morphology, distance transforms, connected components, template matching, correlation and matrices.",
-        "use_when":  "Run Gray8 image analysis such as morphology or template matching; for plain numeric arrays use tigr_darray.",
+        "summary":  "Gray8 thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.",
+        "use_when":  "Threshold or analyze Gray8 images with morphology, connected components or template matching.",
         "keywords":  [
                          "computer vision",
                          "opencv",
@@ -1702,9 +1702,9 @@
                          "template matching",
                          "gray8",
                          "histogram",
-                         "image processing"
+                         "thresholding"
                      ],
-        "description":  "TigrDaoMaiVison provides image codecs, Gray8 transforms, morphology, component statistics, template matching, correlation and matrix helpers.",
+        "description":  "TigrDaoMaiVison includes fixed and automatic Gray8 thresholding, in-place native masks, image codecs, morphology, template matching and matrix helpers.",
         "import":  "dvision",
         "imports":  [
                         "dvision",
@@ -1756,7 +1756,12 @@
                     "distance_grid_gray8",
                     "distance_grid_gray8_into",
                     "distance_transform_gray8",
-                    "distance_transform_gray8_into"
+                    "distance_transform_gray8_into",
+                    "Gray8Threshold",
+                    "threshold_gray8",
+                    "threshold_gray8_into",
+                    "threshold_gray8_packed_into",
+                    "threshold_level_gray8"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_dvision/tree/main/dvision/docs"
     },
@@ -5154,7 +5159,7 @@
     },
     {
         "name":  "tigr_tray",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "ui-desktop",
         "summary":  "System tray (notification area) icon with context menu and click events; Windows x64 only.",
         "use_when":  "Use it to add a Windows tray icon and menu to a background app; for one-off popups use tigr_notify.",
