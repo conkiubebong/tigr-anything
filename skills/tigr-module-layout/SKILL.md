@@ -115,6 +115,15 @@ tigr_example/
 5. Trong dự án: `daomai install tigr_<tên>`, import thật, kiểm tra đủ API cần dùng.
 6. Thiếu gì → quay lại module sửa, test, push, release, cài lại. Lặp đến khi dùng được bằng bản đã cài (không dùng `--path`).
 
+### Chỉ release trên nhánh `main`
+
+Mọi commit dẫn tới release (chuẩn hóa layout, tối ưu hiệu năng, sửa lỗi...) phải **commit và push thẳng lên `main`** trước khi release, không release từ một nhánh khác (`layout-release`, `perf-opt`, `wip/...`) rồi mới gộp sau. Lý do: nhiều agent/phiên có thể cùng sửa một repo; nếu mỗi bên làm trên nhánh riêng, `main` trên GitHub đổi trong lúc đó, lần push sẽ bị từ chối (non-fast-forward) và phải rebase/giải quyết xung đột thủ công.
+
+- Trước khi sửa: `git fetch`, `git checkout main`, `git merge --ff-only origin/main` (hoặc `pull --ff-only`) để chắc đang đứng trên `main` mới nhất.
+- Sửa và commit thẳng trên `main`. Nếu công việc lớn, chia nhiều commit nhỏ, nhưng vẫn trên `main`, không tạo nhánh phụ.
+- Trước khi push/release: `git fetch` lại; nếu `origin/main` đã có commit mới (người/agent khác vừa push) thì `git rebase origin/main` trước, giải quyết xung đột nếu có, rồi mới push.
+- Chỉ dùng nhánh khác `main` cho việc đang thử nghiệm dở, chưa định release; nhánh đó không bao giờ là nguồn để release — phải gộp (rebase hoặc fast-forward) vào `main` trước.
+
 ## Mức test theo độ phức tạp
 
 | Loại module | Test cần thiết |
