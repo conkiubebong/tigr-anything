@@ -19,7 +19,7 @@ Hệ sinh thái có hơn 100 module `tigr_*`. Đừng đoán và đừng viết 
 2. Mở mục lĩnh vực đó trong `CATALOG.md`, hoặc tìm từ khóa trong `catalog.json` (`keywords`, `summary`, `use_when`, tên hàm trong `api`).
 3. Có module khớp: `daomai install tigr_<tên>` (thêm `-y` trong script), đọc `<import>/docs/README.md` của module, rồi `from <import> import ...`. Đọc cột "Needs" để biết module kéo theo phụ thuộc nào.
 4. Có nhiều module gần giống: so sánh phần "Use when" và "Platforms", chọn cái đã kiểm chứng trên nền tảng của project. Module có `tigr_<tên>` và chỉ hỗ trợ một nền tảng thì ghi lại giới hạn đó trong báo cáo.
-5. Không có module khớp, hoặc module thiếu hàm: làm theo `tigr-ecosystem-porting` (bổ sung module cũ, hoặc port thư viện Rust/Go thành module mới), rồi chạy lại bước tạo danh mục.
+5. Không có module khớp, hoặc module thiếu hàm: tìm tiếp trên GitHub của người khác dùng hệ sinh thái Tigr, rồi làm theo mục "Khi dự án đang port import một thứ mà hệ sinh thái chưa có" của `tigr-ecosystem-porting` (bổ sung module cũ, hoặc port thư viện Rust/Go thành module mới), rồi chạy lại bước tạo danh mục.
 
 ## Cập nhật danh mục
 

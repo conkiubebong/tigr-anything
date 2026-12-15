@@ -13,13 +13,46 @@ Chủ repo `conkiubebong` muốn mỗi lần port thì hệ sinh thái module Ti
 - **Project đứng độc lập** (ứng dụng/CLI có `main`, tự chạy một mình): tên **không chứa `tigr_` ở đâu cả** — để nhìn tên là phân biệt được module (`tigr_<tên>`) với project (không có `tigr_`), không bắt buộc hậu tố hay kiểu viết hoa cụ thể. Ví dụ đã dùng trong hệ sinh thái: `DaoMaiVM`, `TigrResourceInspector` — chữ `Tigr` viết liền không dấu `_` vẫn hợp lệ, chỉ riêng `tigr_` (có dấu gạch dưới) mới là dấu hiệu của module. Tên project cũng phải khác tên module nó phụ thuộc, tránh trùng/giống tên module (ví dụ project import `tigr_memprofile` thì không đặt project tên quá giống `memprofile`) để không gây nhầm lẫn project với module. Nếu project cần một chức năng dùng lại được, tách thành module riêng (`tigr_<tên>`) rồi `daomai install` vào project — không nhét logic thư viện thẳng vào project.
 - Trước khi tạo repo mới, luôn xác định đây là module hay project rồi mới đặt tên; đổi tên sau khi đã push lên GitHub tốn công hơn nhiều.
 
-## Khi dự án cần một chức năng mà Tigr chưa có
+## Khi dự án đang port import một thứ mà hệ sinh thái chưa có
 
-1. **Tìm trong module đã có trước, bắt đầu từ danh mục** (skill `tigr-module-catalog`: `E:\github\tigr-anything\catalog\CATALOG.md`). Rà các repo `tigr_*` (và repo cũ `tigr-*`) trong `E:\github` và trên GitHub và `vendor/` repo Tigr. Có chức năng đó thì import, không viết lại.
-2. **Module cùng lĩnh vực nhưng thiếu hàm:** cập nhật module đó. Nếu module đã quá lớn, tách phần mới thành module riêng.
-3. **Chưa có module nào:** tìm thư viện Rust hoặc Go sẵn có và port sang Tigr. Chỉ tự viết mới khi không tìm được.
-4. **Một module là một lĩnh vực trọn vẹn**, không phải một hàm. Module JSON gồm đọc + ghi + kiểm tra + xử lý lỗi.
+Áp dụng mỗi khi port một dự án và gặp một import (crate Rust, package Go, thư viện Python...) chưa có module tương ứng. Làm đúng thứ tự, không bỏ bước, rồi **quay lại port tiếp dự án cho đến khi xong**; module thiếu chỉ là một việc chặn đường, không phải điểm dừng.
 
+### 1. Xác định cái đang thiếu là gì
+- Đọc import đó thật sự dùng những hàm nào trong dự án (liệt kê API cần, không phải cả thư viện). Một module là một lĩnh vực trọn vẹn (JSON = đọc + ghi + kiểm tra + lỗi), nên xác định lĩnh vực rồi mới tìm.
+- Ghi lại: tên thư viện gốc, lĩnh vực, API cần, nền tảng cần (Windows/Linux/Android), yêu cầu hiệu năng và độ chính xác (bit-exact? an toàn mật mã?).
+
+### 2. Tìm trong hệ sinh thái Tigr (đủ ba nơi)
+1. Danh mục: skill `tigr-module-catalog` (`E:\github\tigr-anything\catalog\CATALOG.md` và `catalog.json`), tìm theo lĩnh vực, từ khóa, tên hàm.
+2. `scripts/tigr_module.ps1 search TỪ` và các repo `tigr_*` trong `E:\github`, `vendor/` của repo Tigr.
+3. **GitHub của người khác dùng hệ sinh thái Tigr**: tìm repo có `update.json` kiểu daomai, `.tg`, topic hay từ khóa `tigr`/`daomai` (`gh search repos`, `gh search code --extension tg` hoặc `filename:update.json tigr`). Đọc license trước khi dùng. Module của người khác dùng được thì `daomai install` qua tên/URL của họ, ghi rõ nguồn; không chép vào repo mình nếu không cần.
+- Đủ thì import và dừng ở đây. Chỉ có **một phần** (thiếu hàm, thiếu nền tảng, thiếu thuật toán) thì sang bước 4 theo hướng "cập nhật module cũ".
+
+### 3. Tìm thư viện nguồn để port (Rust hoặc Go, ưu tiên hiệu năng cao)
+- Tìm mọi ứng viên Rust và Go trên GitHub/crates.io/pkg.go.dev cho lĩnh vực đó: `gh search repos`, README, benchmark, số sao, lần commit cuối, mức sẵn sàng production.
+- Chọn theo thứ tự: (a) hiệu năng và độ đúng đã được chứng minh (benchmark công khai, fuzz, test vector), (b) giấy phép cho phép (MIT, Apache-2.0, BSD, ISC, Zlib; không GPL/AGPL), (c) ít phụ thuộc, không `unsafe`/SIMD/FFI bắt buộc (backend Tigr chưa có SIMD), (d) code nhỏ đọc hiểu được.
+- **Được phép tổng hợp từ nhiều repo**: lấy thuật toán nhanh nhất ở mỗi phần (ví dụ bảng tra từ repo A, vòng lặp nóng từ repo B, test vector từ repo C). Mỗi phần ghi nguồn, giấy phép, commit đã đọc trong `LICENSE-UPSTREAM` và `MODULE_MAP.md`; giữ thông báo bản quyền. Không chép logic từ dự án private.
+- Không có ứng viên đủ tốt mới tự viết, và ghi lý do vào `MODULE_MAP.md`.
+
+### 4. Quyết định: cập nhật module cũ hay tạo module mới
+- **Đã có module cùng lĩnh vực mà thiếu một phần**: cập nhật module đó (thêm hàm, nền tảng, thuật toán nhanh hơn từ bước 3), thêm test, tăng version, release. Nếu module đã quá lớn hoặc phần mới là chức năng độc lập, tách thành module riêng và để module cũ import nó.
+- **Chưa có gì (hoặc nên tách riêng)**: tạo module mới. Tên `tigr_<tên>`, đúng layout ở skill `tigr-module-layout`.
+- Mỗi module chỉ một agent sửa: chạy `claim` trước; nếu tên đang bị agent khác giữ thì hỏi người dùng, không ghi đè.
+
+### 5. Port module
+1. `tigr_module.ps1 create tigr_<tên> --local ...` (làm local trước, xem mục dưới), điền `summary`, `domain`, `use_when`, `keywords` trong `update.json`.
+2. Port theo từng phần nhỏ, mỗi phần có test: test vector chính thức của thư viện gốc, so sánh kết quả với bản Rust/Go (differential), trường hợp biên và dữ liệu hỏng (phải báo lỗi, không crash). Mức test theo bảng ở `tigr-module-layout`.
+3. Đo hiệu năng bằng bản `--release` so với bản gốc Rust/Go (có Rust tại `F:\Android_Build\cargo-home\bin`, ffmpeg tại `F:\Android_Build\ffmpeg\bin`); tối ưu các điểm chậm nhất trước khi release (tránh `list.resize` trong vòng lặp, ghi vào list/buffer dùng lại, bỏ cấp phát trong vòng nóng). Backend ARM64 không hỗ trợ `str * n` và hàm lồng nhau; backend Linux có thể từ chối hàm có `try` ở nơi gọi, nên build thử đủ nền tảng cần.
+4. Viết `docs/` thật (ví dụ chạy được), `MODULE_MAP.md` ghi nguồn gốc và giấy phép, bỏ file rác vào `work/`.
+5. `release` (hoặc `publish-pending` nếu GitHub giới hạn tạo repo), rồi chạy `catalog\build_catalog.ps1` để danh mục có module mới.
+
+### 6. Quay lại dự án
+- Trong dự án: `daomai install -y tigr_<tên>` và import **bản đã cài** (không dùng `--path`), kiểm tra đủ API dự án cần. Thiếu gì thì quay lại module sửa, test, release, cài lại, lặp đến khi dùng được.
+- Tiếp tục port dự án. Gặp import thiếu khác thì lặp lại từ bước 1. Chỉ báo hoàn thành khi dự án chạy và test đạt với các module đã cài; báo cáo kèm danh sách module mới hoặc đã cập nhật, nguồn Rust/Go đã dùng và số đo hiệu năng.
+
+### Quy tắc chung
+- Không đưa khóa, mật khẩu, logic hay địa chỉ máy chủ từ dự án private vào module công khai.
+- Module mật mã: port đúng thuật toán, dùng test vector chuẩn, ghi rõ giới hạn (constant-time hay không).
+- Không dừng giữa chừng để hỏi những việc đã có quy tắc ở đây; chỉ hỏi khi quyết định thuộc về người dùng (tên đang bị agent khác giữ, giấy phép không rõ, nhiều hướng thiết kế khác nhau về API công khai).
 ## Làm local trước
 
 GitHub giới hạn tốc độ tạo repo. Dùng `create --local` trước, test xong rồi chạy `publish-pending` (tạo repo từng cái, cách nhau vài phút).
