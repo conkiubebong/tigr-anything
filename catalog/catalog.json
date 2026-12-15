@@ -2652,7 +2652,7 @@
     },
     {
         "name":  "tigr_json",
-        "latest":  "v0.4.0",
+        "latest":  "v0.4.1",
         "domain":  "data-formats",
         "summary":  "JSON with a bounded object/array decoder and a value tree that parses and writes like serde_json; no dependencies.",
         "use_when":  "Parse or generate JSON safely with size limits and typed field accessors.",
@@ -2802,6 +2802,40 @@
         "docs":  "https://github.com/conkiubebong/tigr_log/tree/main/log/docs"
     },
     {
+        "name":  "tigr_lz4",
+        "latest":  "v0.1.0",
+        "domain":  "compression",
+        "summary":  "LZ4 block decoder and interoperable frame helpers with bounded output and malformed-input checks.",
+        "use_when":  "Decode LZ4 blocks or frames and encode interoperable stored-block frames.",
+        "keywords":  [
+                         "lz4",
+                         "compression",
+                         "frame",
+                         "block",
+                         "streaming",
+                         "decompress"
+                     ],
+        "description":  "LZ4 block and frame encoder and decoder with streaming and XXH32 checksum.",
+        "import":  "lz4",
+        "imports":  [
+                        "lz4"
+                    ],
+        "install":  "daomai install tigr_lz4",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "block_decompress",
+                    "block_compress",
+                    "frame_compress",
+                    "frame_decompress"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_lz4/tree/main/lz4/docs"
+    },
+    {
         "name":  "tigr_memprofile",
         "latest":  "v0.1.0",
         "domain":  "testing-dev",
@@ -2851,7 +2885,7 @@
     },
     {
         "name":  "tigr_mfdecode",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "video-audio",
         "summary":  "H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.",
         "use_when":  "Hardware-decode H.264 on Windows x64; for portable pure-Tigr decoding use tigr_h264.",
@@ -3356,6 +3390,7 @@
                     "dial_ips",
                     "dial_opts",
                     "listen_opts",
+                    "listen_numeric",
                     "listen_packet_opts",
                     "ip_protocol",
                     "listen_ip",
