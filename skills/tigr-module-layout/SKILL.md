@@ -15,7 +15,8 @@ Skill này chỉ áp dụng cho **module** (thư viện import được, không 
 tigr_example/
 ├── update.json          ← bắt buộc ở root; bị bỏ khi đóng ZIP
 ├── README.md            ← bắt buộc; CÓ trong ZIP
-├── .gitignore
+├── .gitignore           ← phải có dòng `work/`
+├── work/                ← việc tạm và file rác (không commit, không vào ZIP)
 └── tigr_example/        ← subfolder chứa source và tài liệu của module
     ├── __init__.tg      ← re-export public API
     ├── _internal.tg     ← file nội bộ (prefix _)
@@ -29,12 +30,14 @@ tigr_example/
 
 **Quy tắc (chuẩn từ 2026-12-15):**
 - **Thư mục chính** = tên module bỏ `tigr_` (nếu có): `tigr_sha256` → `sha256/`, `tigr_single_instance` → `single_instance/`. Tên trùng thư viện chuẩn (`json`, `fs`...) thì dùng `tigr_<tên>/`. Trong đó có `__init__.tg`, `LICENSE*`, `MODULE_MAP.md`, `docs/`. Quy tắc giống nhau dù tên repo có `tigr_` hay không.
+- **Trường danh mục trong `update.json`** (bắt buộc, để agent tìm được module; xem skill `tigr-module-catalog`): `summary` (1 câu tiếng Anh, ≤160 ký tự), `domain` (một trong: compression, crypto, encoding, text, data-formats, database, networking, http-web, security-auth, system-os, filesystem, ui-desktop, android-device, image, video-audio, math-data, concurrency-utils, observability, testing-dev, vision), `use_when` (1 câu bắt đầu bằng động từ, ≤140 ký tự), `keywords` (4-8 từ khóa thường). Sau khi release, chạy `catalog\build_catalog.ps1` trong `tigr-anything`.
 - Import chính phải khai trong `imports` của `update.json`. Cài `<tên>` thì `from <tên> import ...`.
 - Import phụ (chỉ khi cần) nằm ở root: `<import>/__init__.tg` hoặc `<import>.tg`. Mỗi import đúng một cửa vào; kiểu `<chính>/<import>.tg` không cài được. Module mới dùng `from <tên>.<phần> import ...`, không thêm import phụ.
 - `__init__.tg`: module nhỏ viết code thẳng; vừa thì re-export API công khai; lớn hoặc đa nền tảng chỉ re-export phần lõi, không kéo phụ thuộc hay file riêng nền tảng.
+- **Thư mục `work/`** ở root, bắt buộc có trong `.gitignore`: mọi việc tạm và file rác (log, kết quả chạy thử, bản sao tạm, script dùng một lần, file build, nháp, `modules-replaced/`) để hết trong đó, không để ở root hay trong thư mục chính. Không commit gì từ `work/`.
 - `README.md`, `update.json`, `.gitignore` ở root. Test, benchmark, generator ở `tests/` (không vào ZIP).
 - `daomai v0.2.4` đòi license và `README.md` ở root ZIP; `pack-module.ps1` tự chép một license từ thư mục con khi root không có.
-- **Tên repo** viết thường, dùng `_`, không dùng `-`: `tigr_<tên>` (`tigr_single_instance`); repo không tự phát triển có thể bỏ tiền tố. `daomai` từ v0.2.11 nhận tên đúng, rồi `tigr_<tên>`, rồi `tigr-<tên>`; bản cũ chỉ nhận `tigr-<tên>`. Repo cũ tên `tigr-<tên>` sẽ đổi dần; không tạo repo mới dùng `-`. Chỉ URL link ZIP được phép viết hoa. Xem [[module-release-mixedcase-trap]].
+- **Tên repo** viết thường, dùng `_`, không dùng `-`: `tigr_<tên>` (`tigr_single_instance`); repo không tự phát triển có thể bỏ tiền tố. Từ `daomai` v0.2.11 trở đi chỉ dùng `tigr_<tên>`: mọi module, tài liệu, script, lệnh `daomai install` đều viết `tigr_`. Chỉ `tigr-anything` và `tigr-daomai` giữ dấu `-` vì là **project**, không phải module. Không tạo repo hay thư mục mới dùng `tigr-`. Chỉ URL link ZIP được phép viết hoa. Xem [[module-release-mixedcase-trap]].
 - `pack-module.ps1` chỉ **cảnh báo** khi sai thư mục chính; module mới hoặc module vừa sửa phải hết cảnh báo.
 **Kiểm tra layout trước khi release:**
 ```powershell
@@ -121,3 +124,4 @@ tigr_example/
 | Phức tạp (crypto, protocol, parser) | Đầy đủ, bao gồm error path và boundary |
 
 Smoke test tối thiểu: build được + chạy không crash + output hợp lệ ở 1 case thực tế.
+
