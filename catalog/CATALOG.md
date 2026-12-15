@@ -94,7 +94,7 @@ Raw DEFLATE (RFC 1951): streaming decoder with decompression-bomb limits and an 
 - **API:** `hex_char_to_nibble`, `byte_to_hex`, `hex_to_byte_at`, `bytes_to_hex`, `hexval`, `hex_to_byte`, `append_n`, `State`, `next_byte`, `read_bits`, `construct`, `decode_symbol`, `process_stored`, `block_decode_loop`, `process_fixed`, `process_dynamic`, `Inflater`, `inflater`, `inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`, `inflate_into`, `inflate_all`, and 1 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_deflate/tree/main/deflate/docs
 
-### tigr_lz4 v0.1.3
+### tigr_lz4 v0.1.4
 
 LZ4 block codec and interoperable frame compressor/decoder with greedy matches, bounded output and malformed-input checks.
 
