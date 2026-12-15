@@ -5671,6 +5671,42 @@
         "docs":  "https://github.com/conkiubebong/tigr_winsock/tree/main/winsock/docs"
     },
     {
+        "name":  "tigr_wireguard",
+        "latest":  "v0.1.0",
+        "domain":  "networking/security",
+        "summary":  "Strict sans-IO WireGuard message framing for initiation, response and transport packets.",
+        "use_when":  "Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.",
+        "keywords":  [
+                         "wireguard",
+                         "vpn",
+                         "noise",
+                         "packet",
+                         "udp",
+                         "codec"
+                     ],
+        "description":  "WireGuard packet codec and Noise IKpsk2 handshake primitives.",
+        "import":  "wireguard",
+        "imports":  [
+                        "wireguard"
+                    ],
+        "install":  "daomai install tigr_wireguard",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "encode_initiation",
+                    "encode_response",
+                    "encode_transport",
+                    "decode_header",
+                    "TransportFrame",
+                    "decode_transport"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_wireguard/tree/main/wireguard/docs"
+    },
+    {
         "name":  "tigr_x25519",
         "latest":  "v0.2.0",
         "domain":  "crypto",
