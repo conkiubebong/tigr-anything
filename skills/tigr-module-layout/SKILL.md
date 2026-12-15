@@ -5,7 +5,7 @@ description: Layout bắt buộc cho repo module tigr_*, quy trình tạo/releas
 
 # Layout và quy trình module tigr_*
 
-Skill này chỉ áp dụng cho **module** (thư viện import được, không tự chạy). Project đứng độc lập (ứng dụng/CLI có `main`) không dùng tiền tố `tigr_` và không theo layout này — xem mục "Module vs project đứng độc lập" ở skill `tigr-ecosystem-porting`.
+Skill này chỉ áp dụng cho **module** (thư viện import được, không tự chạy). Project đứng độc lập (ứng dụng/CLI có `main`) không theo layout này và tên không chứa `tigr_` (có dấu gạch dưới) ở đâu cả — chữ `Tigr` viết liền không gạch dưới vẫn hợp lệ cho project (vd. `TigrResourceInspector`). Xem mục "Module vs project đứng độc lập" ở skill `tigr-ecosystem-porting`.
 
 ## Layout bắt buộc
 
