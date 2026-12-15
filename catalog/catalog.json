@@ -1244,7 +1244,7 @@
     },
     {
         "name":  "tigr_daomaiui",
-        "latest":  "v0.3.3",
+        "latest":  "v0.3.4",
         "domain":  "ui-desktop",
         "summary":  "Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.",
         "use_when":  "Build a desktop GUI or headless-rendered interface in Tigr; for only native file dialogs use tigr_dialog.",

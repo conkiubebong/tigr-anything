@@ -1163,7 +1163,7 @@ First-party DaoMai asset sets drawn as DaoMaiUI vector functions: 186 tintable l
 - **API:** `DuiPainter`, `UiFramebuffer`, `assets_icon_draw`, `assets_emoji_draw`, `assets_icon_on`, `assets_emoji_on`, `assets_icon_names`, `assets_emoji_names`, `assets_icon_has`, `assets_emoji_has`, `assets_icon_count`, `assets_emoji_count`
 - **Docs:** https://github.com/conkiubebong/tigr_assets_daomai/tree/main/assets_daomai/docs
 
-### tigr_daomaiui v0.3.3
+### tigr_daomaiui v0.3.4
 
 Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.
 
