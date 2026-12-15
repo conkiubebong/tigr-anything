@@ -1982,6 +1982,42 @@
         "docs":  "https://github.com/conkiubebong/tigr_fs/tree/main/tigr_fs/docs"
     },
     {
+        "name":  "tigr_grpc",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Sans-IO gRPC record framing, bounded message decode, metadata status parsing and protobuf payload handoff.",
+        "use_when":  "Frame protobuf messages for gRPC over HTTP/2 and validate returned status metadata.",
+        "keywords":  [
+                         "grpc",
+                         "http2",
+                         "protobuf",
+                         "rpc",
+                         "framing",
+                         "metadata"
+                     ],
+        "description":  "gRPC over HTTP/2 message framing, status codes, metadata and protobuf messages.",
+        "import":  "grpc",
+        "imports":  [
+                        "grpc"
+                    ],
+        "install":  "daomai install tigr_grpc",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "GrpcFrame",
+                    "GrpcDecode",
+                    "encode_frame",
+                    "decode_frame",
+                    "GrpcStatus",
+                    "parse_status"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_grpc/tree/main/grpc/docs"
+    },
+    {
         "name":  "tigr_h264",
         "latest":  "v0.4.0",
         "domain":  "video-audio",
