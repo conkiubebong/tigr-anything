@@ -272,7 +272,7 @@ HMAC, HKDF and PBKDF2 message authentication and key derivation over the SHA-2 f
 - **API:** `Hasher`, `new_hasher`, `bytes_to_hex`, `ct_eq_bytes`, `Hmac`, `hmac`, `hmac_verify`, `hmac_sha224`, `hmac_sha256`, `hmac_sha384`, `hmac_sha512`
 - **Docs:** https://github.com/conkiubebong/tigr_hmac/tree/main/hmac/docs
 
-### tigr_noise v0.1.0
+### tigr_noise v0.1.1
 
 Sans-IO Noise NN handshake using X25519, ChaCha20-Poly1305 and SHA-256 with explicit state and errors.
 

@@ -3440,7 +3440,7 @@
     },
     {
         "name":  "tigr_noise",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "crypto",
         "summary":  "Sans-IO Noise NN handshake using X25519, ChaCha20-Poly1305 and SHA-256 with explicit state and errors.",
         "use_when":  "Run a two-message Noise NN handshake over a caller-owned reliable transport.",
