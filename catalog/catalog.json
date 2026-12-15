@@ -3093,6 +3093,44 @@
         "docs":  "https://github.com/conkiubebong/tigr_mmdb/tree/main/mmdb/docs"
     },
     {
+        "name":  "tigr_mqtt",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Sans-IO MQTT 3.1.1 and 5 packet codec with bounded decoding and a small client lifecycle state machine.",
+        "use_when":  "Encode or validate MQTT control packets before connecting them to a TCP or TLS transport.",
+        "keywords":  [
+                         "mqtt",
+                         "mqtt 3.1.1",
+                         "mqtt 5",
+                         "packet codec",
+                         "publish",
+                         "client state"
+                     ],
+        "description":  "MQTT 3.1.1 and 5.0 packet codec with a sans-IO client session state machine.",
+        "import":  "mqtt",
+        "imports":  [
+                        "mqtt"
+                    ],
+        "install":  "daomai install tigr_mqtt",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "MqttPacket",
+                    "MqttDecode",
+                    "encode_connect",
+                    "encode_ping",
+                    "encode_disconnect",
+                    "encode_publish",
+                    "decode_packet",
+                    "ClientSession"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_mqtt/tree/main/mqtt/docs"
+    },
+    {
         "name":  "tigr_msgpack",
         "latest":  "v0.2.1",
         "domain":  "data-formats",
