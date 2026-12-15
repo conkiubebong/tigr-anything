@@ -2803,7 +2803,7 @@
     },
     {
         "name":  "tigr_lz4",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "compression",
         "summary":  "LZ4 block decoder and interoperable frame helpers with bounded output and malformed-input checks.",
         "use_when":  "Decode LZ4 blocks or frames and encode interoperable stored-block frames.",
