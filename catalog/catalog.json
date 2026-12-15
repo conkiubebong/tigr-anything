@@ -3439,6 +3439,45 @@
         "docs":  "https://github.com/conkiubebong/tigr_net/tree/main/tigr_net/docs"
     },
     {
+        "name":  "tigr_noise",
+        "latest":  "v0.1.0",
+        "domain":  "crypto",
+        "summary":  "Sans-IO Noise NN handshake using X25519, ChaCha20-Poly1305 and SHA-256 with explicit state and errors.",
+        "use_when":  "Run a two-message Noise NN handshake over a caller-owned reliable transport.",
+        "keywords":  [
+                         "noise",
+                         "x25519",
+                         "chacha20-poly1305",
+                         "handshake",
+                         "hkdf",
+                         "protocol"
+                     ],
+        "description":  "Noise Protocol Framework NN handshake core with X25519, ChaChaPoly and SHA256.",
+        "import":  "noise",
+        "imports":  [
+                        "noise"
+                    ],
+        "install":  "daomai install tigr_noise",
+        "dependencies":  [
+                             "tigr_aead",
+                             "tigr_hmac",
+                             "tigr_sha256",
+                             "tigr_x25519"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "new_aead",
+                    "hmac_sha256",
+                    "sha256",
+                    "x25519_public_key",
+                    "x25519_shared",
+                    "NoiseHandshake"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_noise/tree/main/noise/docs"
+    },
+    {
         "name":  "tigr_notify",
         "latest":  "v0.1.0",
         "domain":  "ui-desktop",
