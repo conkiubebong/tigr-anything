@@ -108,10 +108,10 @@ tigr_example/
 
 ## Quy trình tạo/cập nhật module
 
-1. Tạo local: `scripts/tigr_module.ps1 create tigr_<tên>` → tạo thư mục `E:\github\tigr_<tên>` và repo GitHub theo chuẩn.
+1. Chạy [tigr_module.ps1](../tigr-ecosystem-porting/scripts/tigr_module.ps1) với `create tigr_<tên>` để tạo thư mục `E:\github\tigr_<tên>` và repo GitHub theo chuẩn.
 2. Áp dụng layout: subfolder `<import>/` chứa source + LICENSE + MODULE_MAP.md + docs/.
 3. Test, commit, push.
-4. Release: `scripts/tigr_module.ps1 release tigr_<tên>` → đóng ZIP, cập nhật `update.json`, gắn tag, tạo GitHub Release, chạy `daomai install` kiểm tra.
+4. Chạy cùng script với `release tigr_<tên>` để đóng ZIP, cập nhật `update.json`, gắn tag, tạo GitHub Release và chạy `daomai install` kiểm tra.
 5. Trong dự án: `daomai install tigr_<tên>`, import thật, kiểm tra đủ API cần dùng.
 6. Thiếu gì → quay lại module sửa, test, push, release, cài lại. Lặp đến khi dùng được bằng bản đã cài (không dùng `--path`).
 
