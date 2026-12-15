@@ -1983,7 +1983,7 @@
     },
     {
         "name":  "tigr_grpc",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "networking",
         "summary":  "Sans-IO gRPC record framing, bounded message decode, metadata status parsing and protobuf payload handoff.",
         "use_when":  "Frame protobuf messages for gRPC over HTTP/2 and validate returned status metadata.",
@@ -2803,7 +2803,7 @@
     },
     {
         "name":  "tigr_lz4",
-        "latest":  "v0.1.2",
+        "latest":  "v0.1.3",
         "domain":  "compression",
         "summary":  "LZ4 block codec and interoperable frame compressor/decoder with greedy matches, bounded output and malformed-input checks.",
         "use_when":  "Decode LZ4 blocks or frames and encode interoperable stored-block frames.",
@@ -2837,7 +2837,7 @@
     },
     {
         "name":  "tigr_memprofile",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "testing-dev",
         "summary":  "TMPROF allocation snapshot format with before/after diff and text report to find leaks by call site; a library only.",
         "use_when":  "Parse and compare TMPROF snapshots to diagnose leaks; it does not instrument memory, so see tigr_resource_inspector for the CLI.",
@@ -3164,7 +3164,7 @@
     },
     {
         "name":  "tigr_mqtt",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "networking",
         "summary":  "Sans-IO MQTT 3.1.1 and 5 packet codec with bounded decoding and a small client lifecycle state machine.",
         "use_when":  "Encode or validate MQTT control packets before connecting them to a TCP or TLS transport.",
@@ -3440,7 +3440,7 @@
     },
     {
         "name":  "tigr_noise",
-        "latest":  "v0.1.1",
+        "latest":  "v0.1.2",
         "domain":  "crypto",
         "summary":  "Sans-IO Noise NN handshake using X25519, ChaCha20-Poly1305 and SHA-256 with explicit state and errors.",
         "use_when":  "Run a two-message Noise NN handshake over a caller-owned reliable transport.",
@@ -3513,7 +3513,7 @@
     },
     {
         "name":  "tigr_ntp",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "networking",
         "summary":  "Sans-IO NTP and SNTPv4 packet codec with RFC 5905 offset and round-trip delay estimates.",
         "use_when":  "Build NTP requests and validate responses before applying clock offset estimates.",
@@ -4790,7 +4790,7 @@
     },
     {
         "name":  "tigr_smtp",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "networking",
         "summary":  "Sans-IO SMTP/ESMTP reply parser and command builder with AUTH PLAIN, STARTTLS and dot-stuffed DATA.",
         "use_when":  "Drive an SMTP submission session over a caller-owned TCP or TLS transport.",
@@ -4865,7 +4865,7 @@
     },
     {
         "name":  "tigr_sse",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "http-web",
         "summary":  "Incremental WHATWG Server-Sent Events parser with bounded lines, multiline data, IDs and retry hints.",
         "use_when":  "Parse an SSE event stream incrementally before applying HTTP transport or reconnect policy.",
@@ -5672,7 +5672,7 @@
     },
     {
         "name":  "tigr_wireguard",
-        "latest":  "v0.1.2",
+        "latest":  "v0.1.3",
         "domain":  "networking/security",
         "summary":  "Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.",
         "use_when":  "Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.",

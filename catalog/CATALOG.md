@@ -94,7 +94,7 @@ Raw DEFLATE (RFC 1951): streaming decoder with decompression-bomb limits and an 
 - **API:** `hex_char_to_nibble`, `byte_to_hex`, `hex_to_byte_at`, `bytes_to_hex`, `hexval`, `hex_to_byte`, `append_n`, `State`, `next_byte`, `read_bits`, `construct`, `decode_symbol`, `process_stored`, `block_decode_loop`, `process_fixed`, `process_dynamic`, `Inflater`, `inflater`, `inflate_bytes`, `inflate_source`, `inflate_at`, `inflate_at_window`, `inflate_into`, `inflate_all`, and 1 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_deflate/tree/main/deflate/docs
 
-### tigr_lz4 v0.1.2
+### tigr_lz4 v0.1.3
 
 LZ4 block codec and interoperable frame compressor/decoder with greedy matches, bounded output and malformed-input checks.
 
@@ -272,7 +272,7 @@ HMAC, HKDF and PBKDF2 message authentication and key derivation over the SHA-2 f
 - **API:** `Hasher`, `new_hasher`, `bytes_to_hex`, `ct_eq_bytes`, `Hmac`, `hmac`, `hmac_verify`, `hmac_sha224`, `hmac_sha256`, `hmac_sha384`, `hmac_sha512`
 - **Docs:** https://github.com/conkiubebong/tigr_hmac/tree/main/hmac/docs
 
-### tigr_noise v0.1.1
+### tigr_noise v0.1.2
 
 Sans-IO Noise NN handshake using X25519, ChaCha20-Poly1305 and SHA-256 with explicit state and errors.
 
@@ -659,7 +659,7 @@ HTTP/2 client with frame codec, HPACK, streams, flow control and fingerprint pre
 - **API:** `(`, `HpackEncoder`, `HpackDecoder`, `HpackPolicy`, `HUFFMAN_NEVER`, `HUFFMAN_SHORTER`, `HUFFMAN_ALWAYS`, `Settings`, `encode_settings`, `decode_settings`, `encode_setting_pairs`, `H2Client`, `Transport`
 - **Docs:** https://github.com/conkiubebong/tigr_http2/tree/main/http2/docs
 
-### tigr_sse v0.1.0
+### tigr_sse v0.1.1
 
 Incremental WHATWG Server-Sent Events parser with bounded lines, multiline data, IDs and retry hints.
 
@@ -767,7 +767,7 @@ DNS message codec, stub resolver state machine, hosts and resolv.conf parsing, s
 - **API:** `parse_ip`, `parse_ipv4`, `parse_ipv6`, `format_ip`, `format_ipv4`, `format_ipv6`, `reverse_name`, `split_zone`, `ZoneSplit`, `NameParse`, `NameRead`, `parse_name`, `labels_to_name`, `fqdn`, `canonical_name`, `name_equal`, `ascii_lower`, `is_valid_name`, `name_is_subdomain`, `pack_name`, `unpack_name`, `Cache`, `CacheEntry`, `CacheHit`, and 9 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_dns/tree/main/dns/docs
 
-### tigr_grpc v0.1.0
+### tigr_grpc v0.1.1
 
 Sans-IO gRPC record framing, bounded message decode, metadata status parsing and protobuf payload handoff.
 
@@ -790,7 +790,7 @@ ICMPv4 and ICMPv6 message codec, Internet checksum, ping and traceroute engine w
 - **API:** `checksum`, `checksum6`, `ipv6_pseudo_header`, `verify4`, `verify6`, `MplsLabel`, `Ext`, `EXT_RAW`, `EXT_MPLS`, `EXT_IFI`, `EXT_IDENT`, `IFI_MTU`, `IFI_NAME`, `IFI_ADDR`, `IFI_INDEX`, `IDENT_BY_NAME`, `IDENT_BY_INDEX`, `IDENT_BY_ADDRESS`, `mpls_ext`, `raw_ext`, `PROTO_ICMP4`, `PROTO_ICMP6`, `ICMP4_ECHO_REPLY`, `ICMP4_DEST_UNREACH`, and 76 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_icmp/tree/main/icmp/docs
 
-### tigr_mqtt v0.1.0
+### tigr_mqtt v0.1.1
 
 Sans-IO MQTT 3.1.1 and 5 packet codec with bounded decoding and a small client lifecycle state machine.
 
@@ -812,7 +812,7 @@ IP, CIDR and socket address types, TCP, UDP, Unix domain and raw sockets, multic
 - **API:** `NET_E_WOULDBLOCK`, `NET_E_TIMEOUT`, `NET_E_EOF`, `NET_E_CLOSED`, `NET_E_REFUSED`, `NET_E_RESET`, `NET_E_ABORTED`, `NET_E_ADDRINUSE`, `NET_E_ADDRNOTAVAIL`, `NET_E_NETUNREACH`, `NET_E_HOSTUNREACH`, `NET_E_NOTCONN`, `NET_E_PIPE`, `NET_E_INVAL`, `NET_E_ACCESS`, `NET_E_MFILE`, `NET_E_NOBUFS`, `NET_E_MSGSIZE`, `NET_E_BADADDR`, `NET_E_NOHOST`, `NET_E_UNSUPPORTED`, `NET_E_INTR`, `NET_E_AGAIN`, `NET_E_NOENT`, and 123 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_net/tree/main/tigr_net/docs
 
-### tigr_ntp v0.1.0
+### tigr_ntp v0.1.1
 
 Sans-IO NTP and SNTPv4 packet codec with RFC 5905 offset and round-trip delay estimates.
 
@@ -846,7 +846,7 @@ QUIC variable-length integers and Initial-style long packet headers; no connecti
 - **API:** `VARINT_MAX`, `quic_decode_varint`, `quic_encode_varint`, `varint_len_from_prefix`, `build_long_header`, `parse_long_header`
 - **Docs:** https://github.com/conkiubebong/tigr_quic/tree/main/tigr_quic/docs
 
-### tigr_smtp v0.1.0
+### tigr_smtp v0.1.1
 
 Sans-IO SMTP/ESMTP reply parser and command builder with AUTH PLAIN, STARTTLS and dot-stuffed DATA.
 
@@ -883,7 +883,7 @@ Native non-blocking IPv4 TCP sockets over ws2_32.dll with timeouts and deadlines
 
 ## networking/security
 
-### tigr_wireguard v0.1.2
+### tigr_wireguard v0.1.3
 
 Strict WireGuard framing plus sans-IO Noise IKpsk2 handshake core with BLAKE2s, X25519 and ChaCha20-Poly1305.
 
@@ -1104,7 +1104,7 @@ Thin safe Windows API bindings: last-error messages, file-backed I/O, directorie
 
 ## testing-dev
 
-### tigr_memprofile v0.1.0
+### tigr_memprofile v0.1.1
 
 TMPROF allocation snapshot format with before/after diff and text report to find leaks by call site; a library only.
 
