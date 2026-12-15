@@ -5672,7 +5672,7 @@
     },
     {
         "name":  "tigr_wireguard",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "networking/security",
         "summary":  "Strict sans-IO WireGuard message framing for initiation, response and transport packets.",
         "use_when":  "Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.",
@@ -5691,12 +5691,21 @@
                     ],
         "install":  "daomai install tigr_wireguard",
         "dependencies":  [
-
+                             "tigr_aead",
+                             "tigr_x25519"
                          ],
         "verified_targets":  [
                                  "windows-x64"
                              ],
         "api":  [
+                    "new_aead",
+                    "x25519_public_key",
+                    "x25519_shared",
+                    "blake2s",
+                    "WireGuardInitiation",
+                    "WireGuardResponse",
+                    "WireGuardInitiator",
+                    "WireGuardResponder",
                     "encode_initiation",
                     "encode_response",
                     "encode_transport",

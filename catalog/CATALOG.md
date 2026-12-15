@@ -883,15 +883,16 @@ Native non-blocking IPv4 TCP sockets over ws2_32.dll with timeouts and deadlines
 
 ## networking/security
 
-### tigr_wireguard v0.1.0
+### tigr_wireguard v0.1.1
 
 Strict sans-IO WireGuard message framing for initiation, response and transport packets.
 
 - **Use when:** Validate and assemble WireGuard wire messages around a caller-owned cryptographic session.
 - **Install:** `daomai install tigr_wireguard`; **import:** `from wireguard import ...`
 - **Keywords:** wireguard, vpn, noise, packet, udp, codec
+- **Needs:** tigr_aead, tigr_x25519
 - **Platforms:** windows-x64
-- **API:** `encode_initiation`, `encode_response`, `encode_transport`, `decode_header`, `TransportFrame`, `decode_transport`
+- **API:** `new_aead`, `x25519_public_key`, `x25519_shared`, `blake2s`, `WireGuardInitiation`, `WireGuardResponse`, `WireGuardInitiator`, `WireGuardResponder`, `encode_initiation`, `encode_response`, `encode_transport`, `decode_header`, `TransportFrame`, `decode_transport`
 - **Docs:** https://github.com/conkiubebong/tigr_wireguard/tree/main/wireguard/docs
 
 ## observability
