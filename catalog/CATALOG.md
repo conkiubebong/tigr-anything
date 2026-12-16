@@ -658,7 +658,7 @@ curl_cffi-style HTTP client that impersonates real browser TLS and HTTP/2 finger
 - **API:** `Backend`, `BackendFactory`, `WireRequest`, `WireResponse`, `set_library_path`, `library_path`, `RequestException`, `Timeout`, `ConnectError`, `SSLError`, `ProxyError`, `InvalidURL`, `TooManyRedirects`, `ImpersonateError`, `BackendError`, `HTTPError`, `Session`, `set_backend_factory`, `request`, `get`, `head`, `options`, `delete`, `post`, and 6 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_curl_impersonate/tree/main/curl_impersonate/docs
 
-### tigr_http v0.4.2
+### tigr_http v0.4.3
 
 HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.
 

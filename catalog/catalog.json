@@ -2377,7 +2377,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.2",
+        "latest":  "v0.4.3",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
