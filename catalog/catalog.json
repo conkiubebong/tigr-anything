@@ -2377,7 +2377,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.1",
+        "latest":  "v0.4.2",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
@@ -3363,7 +3363,7 @@
     },
     {
         "name":  "tigr_net",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "networking",
         "summary":  "IP, CIDR and socket address types, TCP, UDP, Unix domain and raw sockets, multicast, interface listing and a poll-based readiness loop for Windows and Linux.",
         "use_when":  "Use it for portable TCP/UDP socket I/O on Windows and Linux; use tigr_winsock only for Windows-only IPv4 TCP and ADB transport.",
@@ -3389,7 +3389,8 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64"
                              ],
         "api":  [
                     "NET_E_WOULDBLOCK",

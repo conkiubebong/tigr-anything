@@ -658,7 +658,7 @@ curl_cffi-style HTTP client that impersonates real browser TLS and HTTP/2 finger
 - **API:** `Backend`, `BackendFactory`, `WireRequest`, `WireResponse`, `set_library_path`, `library_path`, `RequestException`, `Timeout`, `ConnectError`, `SSLError`, `ProxyError`, `InvalidURL`, `TooManyRedirects`, `ImpersonateError`, `BackendError`, `HTTPError`, `Session`, `set_backend_factory`, `request`, `get`, `head`, `options`, `delete`, `post`, and 6 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_curl_impersonate/tree/main/curl_impersonate/docs
 
-### tigr_http v0.4.1
+### tigr_http v0.4.2
 
 HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.
 
@@ -824,14 +824,14 @@ Sans-IO MQTT 3.1.1 and 5 packet codec with bounded decoding and a small client l
 - **API:** `MqttPacket`, `MqttDecode`, `encode_connect`, `encode_ping`, `encode_disconnect`, `encode_publish`, `decode_packet`, `ClientSession`
 - **Docs:** https://github.com/conkiubebong/tigr_mqtt/tree/main/mqtt/docs
 
-### tigr_net v0.3.1
+### tigr_net v0.3.2
 
 IP, CIDR and socket address types, TCP, UDP, Unix domain and raw sockets, multicast, interface listing and a poll-based readiness loop for Windows and Linux.
 
 - **Use when:** Use it for portable TCP/UDP socket I/O on Windows and Linux; use tigr_winsock only for Windows-only IPv4 TCP and ADB transport.
 - **Install:** `daomai install tigr_net`; **import:** `from tigr_net import ...`
 - **Keywords:** socket, tcp, udp, ip, cidr, unix socket, poll, multicast, listener
-- **Platforms:** windows-x64
+- **Platforms:** windows-x64, linux-x64
 - **API:** `NET_E_WOULDBLOCK`, `NET_E_TIMEOUT`, `NET_E_EOF`, `NET_E_CLOSED`, `NET_E_REFUSED`, `NET_E_RESET`, `NET_E_ABORTED`, `NET_E_ADDRINUSE`, `NET_E_ADDRNOTAVAIL`, `NET_E_NETUNREACH`, `NET_E_HOSTUNREACH`, `NET_E_NOTCONN`, `NET_E_PIPE`, `NET_E_INVAL`, `NET_E_ACCESS`, `NET_E_MFILE`, `NET_E_NOBUFS`, `NET_E_MSGSIZE`, `NET_E_BADADDR`, `NET_E_NOHOST`, `NET_E_UNSUPPORTED`, `NET_E_INTR`, `NET_E_AGAIN`, `NET_E_NOENT`, and 123 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_net/tree/main/tigr_net/docs
 
