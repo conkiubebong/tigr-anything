@@ -1734,10 +1734,10 @@
     },
     {
         "name":  "tigr_dvision",
-        "latest":  "v0.3.4",
+        "latest":  "v0.3.6",
         "domain":  "vision",
-        "summary":  "Gray8 Canny, thresholding, morphology, connected components, distance transforms, template matching, image codecs and matrix helpers.",
-        "use_when":  "Threshold or analyze Gray8 images with morphology, connected components or template matching.",
+        "summary":  "Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
+        "use_when":  "Measure Gray8 contours or analyze images with morphology, connected components or template matching.",
         "keywords":  [
                          "computer vision",
                          "opencv",
@@ -1746,9 +1746,9 @@
                          "template matching",
                          "gray8",
                          "histogram",
-                         "thresholding"
+                         "contours"
                      ],
-        "description":  "TigrDaoMaiVison adds single-channel Gray8 Canny, including apertures 3, 5 and 7, L1 and L2 gradients, and reusable native buffers.",
+        "description":  "TigrDaoMaiVison accelerates Gray8 contour scans and retains four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
         "import":  "dvision",
         "imports":  [
                         "dvision",
@@ -1811,7 +1811,19 @@
                     "CannyWorkspace",
                     "canny_gray8",
                     "canny_gray8_into",
-                    "canny_gray8_packed_into"
+                    "canny_gray8_packed_into",
+                    "CHAIN_NONE",
+                    "CHAIN_SIMPLE",
+                    "CONTOUR_CCOMP",
+                    "CONTOUR_EXTERNAL",
+                    "CONTOUR_LIST",
+                    "CONTOUR_TREE",
+                    "ContourBounds",
+                    "Gray8Contours",
+                    "ContourWorkspace",
+                    "find_contours_gray8",
+                    "find_contours_gray8_into",
+                    "find_contours_gray8_packed_into"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_dvision/tree/main/dvision/docs"
     },
@@ -2377,7 +2389,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.3",
+        "latest":  "v0.4.4",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
@@ -2497,6 +2509,83 @@
                     "Transport"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_http2/tree/main/http2/docs"
+    },
+    {
+        "name":  "tigr_http",
+        "latest":  "v0.4.3",
+        "domain":  "http-web",
+        "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
+        "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
+        "keywords":  [
+                         "http",
+                         "http/1.1",
+                         "server",
+                         "client",
+                         "multipart",
+                         "routing",
+                         "static files",
+                         "web server"
+                     ],
+        "description":  "HTTP/1.1 for Tigr: sans-IO parser and serializer, streaming bodies, multipart/form-data, ranges and conditional requests, a tigr-net server and client with limits and graceful shutdown, static files, gzip, cookies, routing, handlers.",
+        "import":  "tigr_http",
+        "imports":  [
+                        "tigr_http"
+                    ],
+        "install":  "daomai install tigr_http",
+        "dependencies":  [
+                             "tigr_compression",
+                             "tigr_cookie",
+                             "tigr_fs",
+                             "tigr_net"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "JsonField",
+                    "json_array",
+                    "json_bool",
+                    "json_int",
+                    "json_null",
+                    "json_object",
+                    "json_string",
+                    "RouteMatch",
+                    "Router",
+                    "receive_request",
+                    "request_once",
+                    "send_response",
+                    "serve_once",
+                    "serve_routed_n",
+                    "serve_routed_once",
+                    "HttpRequest",
+                    "HttpResponse",
+                    "build_request",
+                    "parse_request",
+                    "parse_response",
+                    "serialize_response",
+                    "Headers",
+                    "canonical_key",
+                    "Limits",
+                    "Request",
+                    "Response",
+                    "bytes_response",
+                    "reason_phrase",
+                    "text_response",
+                    "ClientConn",
+                    "Event",
+                    "ServerConn",
+                    "PullSession",
+                    "ClientSession",
+                    "split_url",
+                    "FetchResult",
+                    "exchange_socket",
+                    "fetch",
+                    "post",
+                    "socket_read",
+                    "socket_write"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_http/tree/main/tigr_http/docs"
     },
     {
         "name":  "tigr_humanize",
