@@ -60,6 +60,14 @@ cannot compile; its failures are pairing errors, not proof of a port or RAM
 regression. Record both source revision and compiler package revision in the
 test result.
 
+When UI inspection or allocation tracing is enabled, treat the instrumented
+binary as a separate timing profile. Inspector startup, snapshots, and debug
+logging can delay the first painted view enough to trip a fixed readiness
+timeout even when the uninstrumented binary passes. Run the same scenario with
+and without instrumentation, record the timing budget and first-paint result,
+and either provision a justified bounded budget or fix the instrumentation
+overhead; never hide the timeout by dropping the scenario.
+
 Before declaring visual parity, inventory the original's font and icon assets
 as first-class dependencies. A generic text-letter placeholder for an icon can
 keep semantic tests green while producing a large raster mismatch in headers,
