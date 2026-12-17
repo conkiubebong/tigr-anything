@@ -53,6 +53,13 @@ versioned toolchain, record their hashes, and run a minimal module smoke test
 before building the full UI. A diagnostic build that cannot compile the
 unchanged baseline is not evidence for a UI or memory conclusion.
 
+When validating a released compiler, run the test harness from the exact
+source tag and lockfile used to produce that release. A later `main` branch
+may add tests, runtime helpers, or ownership rules that an older compiler
+cannot compile; its failures are pairing errors, not proof of a port or RAM
+regression. Record both source revision and compiler package revision in the
+test result.
+
 Before declaring visual parity, inventory the original's font and icon assets
 as first-class dependencies. A generic text-letter placeholder for an icon can
 keep semantic tests green while producing a large raster mismatch in headers,
