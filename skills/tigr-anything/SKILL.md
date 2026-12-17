@@ -60,6 +60,16 @@ Record device count, process lifetime, build hash, and cache-clearing command
 with every screenshot/MCP transcript. Verify the smallest, largest, and
 reconnect states before marking a responsive view ported.
 
+### UI-porting pitfall: source version is not a released dependency
+
+Do not pin an application to a module version merely because the local
+checkout or source manifest advertises that version. Before a clean build,
+resolve the public release entry, archive URL, `update.json`, and SHA-256;
+download and install that archive by its public package name in an isolated
+tree. If any of those disagree (for example, a tag exists but its release
+asset returns 404), keep the older verified package and record the mismatch as
+an OPEN release gate instead of using `--path` or a local checkout as evidence.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
