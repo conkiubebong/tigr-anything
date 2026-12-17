@@ -43,6 +43,13 @@ unknown mutating calls. Record the exact module version and transcript. A
 failure such as `expected one MCP tool` can indicate a stale app test against a
 newer valid module rather than a UI-port regression.
 
+Before declaring visual parity, inventory the original's font and icon assets
+as first-class dependencies. A generic text-letter placeholder for an icon can
+keep semantic tests green while producing a large raster mismatch in headers,
+tiles, menus, and quick controls. If the target framework lacks an icon-font
+loader, record the gap and add/release that generic API before replacing
+application icons; do not hide the missing asset behind a visual-pass claim.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
