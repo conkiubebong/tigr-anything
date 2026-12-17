@@ -32,6 +32,17 @@ Read `README.md` in the toolkit root (the source repository's README is the full
 
 Use the **tigr-ui-porting** skill (`skills/tigr-ui-porting/SKILL.md`): status gates (PORTED→TESTED→WIRED→BUILT→VERIFIED→DONE), execution chain grep, native build rule, screenshot comparison, wave checklist, common mistakes.
 
+### UI-porting pitfall: evolving MCP tool lists
+
+When a DaoMaiUI release documents compatibility aliases, do not make an
+application inspector test require an exact `tools/list` count. Newer native
+releases may advertise `ui.inspect_tree`, the legacy `ui_snapshot` alias, and
+`ui.accessibility_tree` together. Discover the advertised array, assert the
+required compatibility tool and its `readOnlyHint`, and separately reject
+unknown mutating calls. Record the exact module version and transcript. A
+failure such as `expected one MCP tool` can indicate a stale app test against a
+newer valid module rather than a UI-port regression.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
