@@ -43,6 +43,16 @@ unknown mutating calls. Record the exact module version and transcript. A
 failure such as `expected one MCP tool` can indicate a stale app test against a
 newer valid module rather than a UI-port regression.
 
+### UI-porting pitfall: diagnostic compiler and module ABI must match
+
+An instrumented compiler may expose a useful flag such as `--profile-alloc`
+while carrying an older runtime ABI. Do not attribute errors such as an
+unknown runtime helper to the application port. Rebuild or install the
+compiler, runtime payload, module lock, and public package set as one
+versioned toolchain, record their hashes, and run a minimal module smoke test
+before building the full UI. A diagnostic build that cannot compile the
+unchanged baseline is not evidence for a UI or memory conclusion.
+
 Before declaring visual parity, inventory the original's font and icon assets
 as first-class dependencies. A generic text-letter placeholder for an icon can
 keep semantic tests green while producing a large raster mismatch in headers,
