@@ -70,6 +70,15 @@ tree. If any of those disagree (for example, a tag exists but its release
 asset returns 404), keep the older verified package and record the mismatch as
 an OPEN release gate instead of using `--path` or a local checkout as evidence.
 
+### UI-porting pitfall: parent hitboxes can steal child events
+
+When a panel uses a parent drag-selection region around tag chips, headers, or
+other controls, verify event priority explicitly. A broad parent hitbox can
+turn a child click, right-click, or double-click into selection clearing or
+another parent action while the visual state still looks correct. Add native
+regression cases for each nested control and confirm the child handler wins
+without disabling the parent's drag behavior elsewhere.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
