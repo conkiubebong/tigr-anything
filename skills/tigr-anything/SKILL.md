@@ -50,6 +50,16 @@ tiles, menus, and quick controls. If the target framework lacks an icon-font
 loader, record the gap and add/release that generic API before replacing
 application icons; do not hide the missing asset behind a visual-pass claim.
 
+### UI-porting pitfall: state/cache is part of the evidence
+
+When a view changes its layout for device count, zoom, selection, or reconnect,
+run the same case in a fresh process and after a clean rebuild. A cached view
+tree, stale native process, or reused model can make a 3-device capture match
+while the 120-device capture still has old panel geometry (or the reverse).
+Record device count, process lifetime, build hash, and cache-clearing command
+with every screenshot/MCP transcript. Verify the smallest, largest, and
+reconnect states before marking a responsive view ported.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
