@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from queue import Queue
 import shutil
+import struct
 import subprocess
 import sys
 from threading import Thread
@@ -15,6 +16,20 @@ def messages(stream, output):
     for line in stream:
         output.put(json.loads(line))
     output.put(None)
+
+
+def write_cli_recording(path, stdout):
+    """Write the small version-1 fixture used by the diff MCP checks."""
+    data = bytearray(struct.pack("<II", 0x01434154, 1))
+    name = "fixed"
+    data += struct.pack("<I", len(name))
+    data += b"".join(struct.pack("<I", ord(char)) for char in name)
+    data += struct.pack("<I", 0)  # argv count
+    data += struct.pack("<I", 0)  # stdin length
+    data += struct.pack("<I", 0)  # exit status
+    data += struct.pack("<I", len(stdout)) + bytes(stdout)
+    data += struct.pack("<I", 0)  # stderr length
+    path.write_bytes(data)
 
 
 def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False, go_oracle=None):
@@ -68,12 +83,22 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"]
         assert tools[1]["inputSchema"]["required"] == ["root", "files"]
         assert tools[1]["annotations"]["readOnlyHint"] is True
         assert tools[2]["inputSchema"]["required"] == ["root", "files"]
         assert tools[3]["inputSchema"]["required"] == ["root", "files", "profile"]
         assert tools[3]["annotations"]["readOnlyHint"] is True
+        compiler_caps = result(4, "compiler_capabilities", {})["structuredContent"]
+        assert compiler_caps == {
+            "compiler_probe": "daomai mcp --json",
+            "mcp": True,
+            "transport": "stdio",
+            "feature": "mcp",
+            "implies": ["ui-debug"],
+            "ui_inspector": True,
+            "server": "daomaiui.debug.mcp",
+        }
         if go_oracle is not None:
             verify_go_tools(cli, fixture.parent / "go_project", scratch, go_oracle, result, env)
 
@@ -168,6 +193,9 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
         assert result(55, "rank_python_profile", profile_args)["structuredContent"] == expected_profile
         print("PASS MCP profile report matches CLI, preserves saved stats and rejects invalid profile inputs")
 
+        write_cli_recording(scratch / "reference.tac", [17, 0, 255])
+        write_cli_recording(scratch / "matching.tac", [17, 0, 255])
+        write_cli_recording(scratch / "regressed.tac", [17, 1, 255])
         for candidate, expected in (("matching.tac", 0), ("regressed.tac", 1)):
             native = subprocess.run([cli, "diff", "reference.tac", candidate], cwd=scratch, env=env, capture_output=True)
             assert native.returncode == expected, native

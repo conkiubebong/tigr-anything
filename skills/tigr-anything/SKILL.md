@@ -24,13 +24,35 @@ To replace one Python, Go or Rust function inside an application, run `tigr-unit
 
 Go and Rust units take integers of any width, floats, bool, strings, slices or vectors and string-keyed maps. A returned `error` or `Err(String)` is observed as `ValueError` with the same text. Methods, generics, structs, interfaces and UI types are not supported: port those by hand and verify at a boundary you can record. The enabled port runs on Windows x64 (other builds keep the original); rebuild the program after `enable`. Go needs the `go` command (or `GO`), Rust needs `cargo` (or `CARGO`). Calls to one Rust or Go unit are serialized, so do not port a function whose speed depends on running in parallel, and measure before keeping a small one: crossing the boundary costs more than a trivial function saves.
 
-When MCP is available, call `analyze_rust`, `analyze_go`, `analyze_python`, `diff_recordings` or `diff_library_recordings` with the equivalent paths. Use the Python tool's `groups` and `units` fields to read dependency waves and blockers programmatically. The tool response includes the report and, for comparison, a `matched` boolean.
+When MCP is available, call `compiler_capabilities` to read the compiler contract, then use `analyze_rust`, `analyze_go`, `analyze_python`, `diff_recordings` or `diff_library_recordings` with the equivalent paths. Use the Python tool's `groups` and `units` fields to read dependency waves and blockers programmatically. The tool response includes the report and, for comparison, a `matched` boolean.
 
 Read `README.md` in the toolkit root (the source repository's README is the full reference) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzers use lexical source facts. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.
 
 ## UI application porting
 
 Use the **tigr-ui-porting** skill (`skills/tigr-ui-porting/SKILL.md`): status gates (PORTED→TESTED→WIRED→BUILT→VERIFIED→DONE), execution chain grep, native build rule, screenshot comparison, wave checklist, common mistakes.
+
+For DaoMaiUI testing, verify the release ZIP against the published SHA-256
+and record the compiler version. DaoMai v0.2.29 and DaoMaiUI v0.3.22 are the
+current verified Windows baseline. The v0.3.22 ZIP may embed older metadata, so
+pin it from the published release entry and asset digest rather than trusting
+embedded metadata. Run `daomai mcp --json`,
+build the app test target with `--features mcp` (which implies `ui-debug`), and
+use the UI adapter's `tools/list` to discover its capabilities. The published DaoMaiUI native stdio adapter reads
+the widget and accessibility trees of a token-protected loopback inspector.
+Use hidden pointer tests for input coverage when that adapter is read-only.
+Smoke-test a separate production build with the inspector feature omitted.
+
+### UI-porting pitfall: evolving MCP tool lists
+
+Do not make an application inspector test require an exact `tools/list` count
+when the DaoMaiUI release documents compatibility aliases. Newer native
+releases may advertise `ui.inspect_tree`, the legacy `ui_snapshot` alias, and
+`ui.accessibility_tree` together. Discover the advertised array, assert the
+required compatibility tool and its `readOnlyHint`, and separately reject
+unknown mutating calls. Record the exact module version and transcript. A
+failure such as `expected one MCP tool` can therefore indicate a stale app
+test against a newer, valid module rather than a UI-port regression.
 
 ## Project layout
 

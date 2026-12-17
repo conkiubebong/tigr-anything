@@ -36,6 +36,9 @@ _TOOL_CATALOG: str = '{"tools":[' + (
     '"annotations":{"readOnlyHint":true}},' +
     '{"name":"diff_library_recordings","description":"Compare saved library result, mutation, stdout and stderr observations.",' +
     '"inputSchema":{"type":"object","properties":{"reference":{"type":"string"},"candidate":{"type":"string"}},"required":["reference","candidate"],"additionalProperties":false},' +
+    '"annotations":{"readOnlyHint":true}},' +
+    '{"name":"compiler_capabilities","description":"Report the Daomai compiler MCP and DaomaiUI inspector capability contract.",' +
+    '"inputSchema":{"type":"object","properties":{},"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}}]}'
 )
 
@@ -65,6 +68,11 @@ def _tool_result(text: str, fields: str, failed: bool) -> str:
 
 def _tool(name: str, args: JsonObject) -> str:
     try:
+        if name == "compiler_capabilities":
+            if len(args.values) != 0:
+                raise ValueError("compiler_capabilities takes no arguments")
+            detail: str = "Daomai compiler MCP support: daomai mcp --json; feature mcp implies ui-debug; DaomaiUI inspector server: daomaiui.debug.mcp; transport: stdio"
+            return _tool_result(detail, '"compiler_probe":"daomai mcp --json","mcp":true,"transport":"stdio","feature":"mcp","implies":["ui-debug"],"ui_inspector":true,"server":"daomaiui.debug.mcp"', False)
         if name == "analyze_rust":
             if len(args.values) != 1 + int(args.has("entry")):
                 raise ValueError("expected root and optional entry")
@@ -205,7 +213,7 @@ class McpSession:
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings"]:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"]:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

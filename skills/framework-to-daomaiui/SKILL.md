@@ -85,29 +85,23 @@ reinventing any clip/z-order workaround, grep `core/context.tg` for
 headers, sorting) + `containers/` (grid/splitter/dock/flow/form/frame/tabs/
 status_bar/…) + `inputs/` (line_edit/text_area/spin/date/pin/tag w/ undo+clipboard).
 
-### 4. DaoMaiUI standing gaps (the real ones — same regardless of source)
+### 4. DaoMaiUI v0.3.22 assets and test coverage
 
-These are genuine absences worth fixing **in DaoMaiUI itself** (not hacking per
-app — see tigr-ui-porting "fix framework gaps at the framework level"):
+- Load a Lucide face with `dui_icon_font_load` or a licensed face with the font
+  registry. For mixed scripts, use `dui_font_family_add` to build the ordered
+  fallback chain, then verify representative glyphs at the app's actual DPI.
+- Use `dui_image_load_png` from `daomaiui.render.images_png` to register PNG
+  images with `UiImages`. The decoder comes from `tigr_image`.
+- Use the compiler's `daomai mcp --json` probe and a debug build compiled with
+  `--features mcp`. For the published Windows adapter, verify
+  `ui.inspect_tree` and `ui.accessibility_tree` on the rendered app, exercise
+  input with hidden DaoMaiUI pointer tests and check the production build
+  with the feature omitted. Query the actual adapter before using replay,
+  pixel capture or Web tools.
 
-1. **External icon-font atlas slot** — load an arbitrary icon TTF (e.g. Lucide)
-   and paint named glyphs by PUA codepoint. Without it, non-kit icons fall back
-   to a single capital letter. (Highest impact: blocks nearly every screen.)
-2. **Automatic multi-font fallback chain** — egui-style "first registered font
-   that has the glyph wins" per logical family. Without it, a primary font
-   missing a glyph can't fall back, and an icon font can't be mixed into text
-   runs. Needed for robust Vietnamese/CJK/Thai coverage.
-3. **Image-file decode path** (PNG at least) feeding `UiImages`. Reuse the
-   existing **`tigr-image`** module (`decode_png`/`decode_png_file` → `PngImage`
-   → register RGBA into `UiImages`); do not reimplement PNG.
-4. **Fuller CSS Flexbox/Grid** (vs web/`egui_taffy`) — current `containers/grid`
-   + flex weights cover track grids; complex flexbox must be re-expressed. The
-   DSS stylesheet engine is the natural target for web/Tauri sources.
-5. **Arbitrary multi-format galley / colored-vertex mesh** — minor; gradients and
-   rounded images are already first-class, so most mesh uses are covered.
-
-When you hit one, upgrade the DaoMaiUI repo (bump version, update MODULE_MAP,
-add tests), get it verified, then release + reinstall and rebuild the app.
+Full CSS Flexbox/Grid, arbitrary rich text layout and colored-vertex meshes
+still need app-specific mapping. Check the installed module's API before
+changing the framework and verify any real gap with a focused test.
 
 ### 5. Theme-token transfer
 
@@ -161,11 +155,10 @@ circle/image`→`Ui.paint_rrect[4]/paint_text/paint_line/paint_circle/paint_imag
 (DaoMaiUI richer); `ScrollArea`→`begin_scroll`; `Window/Area`→`begin_window/area/
 begin_overlay`; `TableBuilder`→`views/table`; `egui_virtual_list`→`views/` virt;
 TextEdit→`inputs/line_edit`+`text_area`; gradients/shadows→first-class in DaoMaiUI.
-**GAPs** (the standing ones above): lucide **icon font** (load the app's own
-`lucide.ttf`, ISC; map the ~120 names from the source's `icons.rs` → PUA
-codepoints), **font fallback chain** (for icon-in-text + Vietnamese), **PNG
-decode** (→ `tigr-image`), **`egui_taffy` flexbox** (→ track grid + flex weights,
-partial), **`LayoutJob` rich text** (→ `widgets/rich_label`, simple markup only).
+Load the app's licensed Lucide font and map icon names to code points. Reuse the
+font-family registry for mixed scripts and the PNG loader for image assets.
+Map `egui_taffy` layouts onto track grids and flex weights. For `LayoutJob`,
+check whether `widgets/rich_label` covers the required runs and styling.
 
 ### egui gotchas
 
@@ -174,9 +167,8 @@ partial), **`LayoutJob` rich text** (→ `widgets/rich_label`, simple markup onl
   rather than using `SidePanel`/`CentralPanel`. Reproduce that with DaoMaiUI
   child-UI + clip; don't assume panel widgets.
 - egui's one-frame-late `Response` is already how DaoMaiUI works — no adapter.
-- Icon-in-text relies on the font fallback chain; if DaoMaiUI paints icons via a
-  direct icon-font handle instead, you don't need the chain for icons (only for
-  Latin/CJK coverage).
+- For icon-in-text, add the icon face to the family chain. A separately painted
+  icon can use its own face handle.
 
 ---
 
