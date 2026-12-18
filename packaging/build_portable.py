@@ -94,6 +94,9 @@ def _bundle(args, target, platform_dir, suffix, work):
     compiler_version = subprocess.check_output(
         [args.daomai, "--version"], cwd=work, text=True, encoding="utf-8"
     ).strip()
+    source_commit = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=SOURCE, text=True, encoding="utf-8"
+    ).strip()
     cli = work / f"tigr-anything{suffix}"
     mcp = work / f"tigr-anything-mcp{suffix}"
     _build(args.daomai, src, args.runtime, "cli/native.tg", f"cli/{platform_dir}", cli)
@@ -124,6 +127,7 @@ def _bundle(args, target, platform_dir, suffix, work):
         "name": "tigr-anything",
         "version": args.version,
         "target": target,
+        "source_commit": source_commit,
         "compiler": compiler_version,
         "json_source_sha256": hashlib.sha256(json_source).hexdigest(),
         "files": {name: hashlib.sha256(content).hexdigest() for name, content in members.items()},
