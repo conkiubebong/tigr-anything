@@ -127,6 +127,18 @@ freeze or mask dynamic regions before using the image as a layout/raster
 comparison. A changing whole-image diff is evidence of an uncontrolled test
 state, not permission to tune panel spacing.
 
+### UI-porting pitfall: capture provenance must identify the running binary
+
+Never trust an image or MCP transcript solely because it came from an `out/`
+directory. A previous build can have the same executable name while omitting
+new controls, using different defaults, or carrying stale resources. Before a
+visual or interaction claim, record the absolute executable path, file hash,
+build commit/toolchain, process start time and the profile/state used for the
+capture. Start that exact binary in a fresh process and temporary profile, then
+verify the process image path (and, where available, its hash) before sending
+events. If the provenance cannot be proved, discard the artifact and rerun it;
+do not tune the port to match a stale executable.
+
 ### UI-porting pitfall: verify font units before tuning layout
 
 When a raster diff is concentrated in text-heavy panels, inspect the target
