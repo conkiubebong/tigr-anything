@@ -68,6 +68,14 @@ and without instrumentation, record the timing budget and first-paint result,
 and either provision a justified bounded budget or fix the instrumentation
 overhead; never hide the timeout by dropping the scenario.
 
+Do not use a `--mem-debug`/quarantine build's private-bytes slope as a
+production leak measurement. That diagnostic mode intentionally poisons and
+retains destroyed blocks so use-after-free can be detected, so a tight
+allocation probe can grow the process dramatically even when normal
+`HeapFree`/`free` behavior is bounded. Pair logical `alloc/free/live` counters
+with a release-like build (for example `--mem-stats` without quarantine), and
+label the allocator mode in every RAM report.
+
 For Linux native replay under a private X server, validate the harness contract
 before blaming the port: pass the X11/XKB roots in the wrapper's documented
 order, let the wrapper append its XKB argument exactly once, and check for
