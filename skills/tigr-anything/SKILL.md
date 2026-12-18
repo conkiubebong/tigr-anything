@@ -103,6 +103,18 @@ region matches but text, icons, or a panel region does not, keep the visual gate
 OPEN and inspect font/icon assets, clipping, DPI and state before changing
 spacing blindly. Never reuse a stale PNG/PPM beside a newer build as evidence.
 
+### UI-porting pitfall: verify font units before tuning layout
+
+When a raster diff is concentrated in text-heavy panels, inspect the target
+font loader and sizing API before changing application spacing or font sizes.
+Confirm whether the API expects CSS-like pixels, points, logical units, or
+device pixels, and prove where DPI scaling is applied. A correct port must
+apply the conversion exactly once; a second px/pt/DPI conversion can make every
+label look wrong while semantic bounds and interaction tests still pass. If
+font paths, weights, sizes, and one-time scaling match the source, keep the
+gate open for renderer antialiasing or state evidence instead of committing a
+blind typography workaround.
+
 ### UI-porting pitfall: source version is not a released dependency
 
 Do not pin an application to a module version merely because the local
