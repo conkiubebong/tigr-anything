@@ -12,11 +12,11 @@ Machine-readable copy: `catalog.json` (same entries, with the full API list).
 - [compression](#compression) (6): tigr_compression, tigr_deflate, tigr_lz4, tigr_tar, tigr_zip, tigr_zstd
 - [concurrency-utils](#concurrency-utils) (7): tigr_lock, tigr_pool, tigr_queue, tigr_ratelimit, tigr_retry, tigr_task, tigr_thread
 - [crypto](#crypto) (16): tigr_aead, tigr_aead, tigr_argon2, tigr_crypt, tigr_ed25519, tigr_hmac, tigr_hmac, tigr_noise, tigr_p256, tigr_p384, tigr_random, tigr_rsa, tigr_sha256, tigr_x25519, tigr_xxhash, tigr_yescrypt
-- [database](#database) (4): tigr_minidb, tigr_mmdb, tigr_postgres, tigr_sqlite
 - [data-formats](#data-formats) (8): tigr_binformat, tigr_cbor, tigr_elf, tigr_json, tigr_mime, tigr_msgpack, tigr_protobuf, tigr_uuid
+- [database](#database) (4): tigr_minidb, tigr_mmdb, tigr_postgres, tigr_sqlite
 - [encoding](#encoding) (5): tigr_asn1, tigr_base64, tigr_bytes, tigr_bytesutil, tigr_checksums
 - [filesystem](#filesystem) (3): tigr_filewatcher, tigr_fs, tigr_fs
-- [http-web](#http-web) (9): tigr_cookie, tigr_curl, tigr_curl_impersonate, tigr_http, tigr_http2, tigr_http, tigr_sse, tigr_url, tigr_websocket
+- [http-web](#http-web) (9): tigr_cookie, tigr_curl, tigr_curl_impersonate, tigr_http, tigr_http, tigr_http2, tigr_sse, tigr_url, tigr_websocket
 - [image](#image) (3): tigr_image, tigr_jpeg, tigr_pixels
 - [math-data](#math-data) (2): tigr_darray, tigr_datetime
 - [networking](#networking) (14): tigr_dns, tigr_grpc, tigr_icmp, tigr_mqtt, tigr_net, tigr_net, tigr_ntp, tigr_proxy, tigr_quic, tigr_quic, tigr_smtp, tigr_tls, tigr_tls, tigr_winsock
@@ -420,53 +420,6 @@ Create and verify yescrypt $y$ password hashes as used in Linux /etc/shadow; der
 - **API:** `yescrypt_kdf`, `yescrypt_hash_password`, `yescrypt_verify`
 - **Docs:** https://github.com/conkiubebong/tigr_yescrypt/tree/main/yescrypt_lib/docs
 
-## database
-
-### tigr_minidb v0.2.1
-
-In-memory relational store with a small SQL subset (CREATE, INSERT/upsert, SELECT with one join, UPDATE, DELETE); not all constraints are enforced.
-
-- **Use when:** Use it for small in-memory tables queried with simple SQL; use tigr_sqlite for a real, persistent SQL database.
-- **Install:** `daomai install tigr_minidb`; **import:** `from minidb import ...`
-- **Keywords:** in-memory, sql, relational, table, upsert, join, embedded database
-- **Needs:** tigr_bytesutil
-- **Platforms:** windows-x64
-- **API:** `byte_to_hex`, `hex_encode`, `hex_decode`, `parse_int`, `is_digit_str`, `is_ident_start`, `is_ident_char`, `Lexer`, `lex_fail`, `tokenize`, `lex_ntok`, `at_end`, `cur_kind`, `cur_val`, `is_kw`, `is_op`, `is_ident`, `advance`, `eat_kw`, `eat_op`, `eat_ident`, `Store`, `set_last_error`, `get_last_error`, and 71 more (see catalog.json)
-- **Docs:** https://github.com/conkiubebong/tigr_minidb/tree/main/minidb/docs
-
-### tigr_mmdb v0.3.1
-
-MaxMind DB (.mmdb) reader with ranged file reads and page cache; IPv4/IPv6 trees, record sizes 24/28/32, all data types, tolerant of damaged files.
-
-- **Use when:** Use it to look up an IP address in a GeoIP or ASN .mmdb file; it cannot write or build mmdb files.
-- **Install:** `daomai install tigr_mmdb`; **import:** `from mmdb import ...`
-- **Keywords:** mmdb, maxmind, geoip, geolite2, ip lookup, asn, country
-- **Needs:** tigr_bytesutil
-- **Platforms:** windows-x64
-- **API:** `byte_to_hex`, `hex_byte_len`, `mmdb_hex_digit_value`, `mmdb_hex_byte_at`, `mmdb_hex_to_str`, `json_escape`, `str_contains`, `parse_decimal_int`, `decimal_str`, `find_char`, `tag_next_pos`, `tag_payload`, `mmdb_make_tag`, `payload_type`, `payload_size`, `table_add`, `read_hex`, `read_node24`, `walk_v6`, `ipv4_start_node`, `parse_ipv4_to_hex`, `lookup_ipv4_data_offset`, `lookup_v6_data_offset`, `read_size_and_type`, and 8 more (see catalog.json)
-- **Docs:** https://github.com/conkiubebong/tigr_mmdb/tree/main/mmdb/docs
-
-### tigr_postgres v0.2.0
-
-Encode PostgreSQL v3 extended queries and find complete protocol frames in pure Tigr; does no I/O and you bring your own TCP connection.
-
-- **Use when:** Use it to speak the PostgreSQL wire protocol over your own socket; it is not a full client and has no connection handling.
-- **Install:** `daomai install tigr_postgres`; **import:** `from postgres import ...`
-- **Keywords:** postgres, postgresql, wire protocol, extended query, sql, frame, libpq
-- **Platforms:** windows-x64
-- **API:** `Parameter`, `extended_query`, `frame_size`
-- **Docs:** https://github.com/conkiubebong/tigr_postgres/tree/main/postgres/docs
-
-### tigr_sqlite v0.2.3
-
-SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.
-
-- **Use when:** Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.
-- **Install:** `daomai install tigr_sqlite`; **import:** `from sqlite import ...`
-- **Keywords:** sqlite, sqlite3, sql, database, prepared statement, transaction, pragma, embedded
-- **Platforms:** windows-x64
-- **Docs:** https://github.com/conkiubebong/tigr_sqlite/tree/main/sqlite/docs
-
 ## data-formats
 
 ### tigr_binformat v0.3.1
@@ -559,6 +512,53 @@ UUID version 4 (RFC 4122) generation, formatting and validation, with random byt
 - **Platforms:** windows-x64
 - **API:** `BCryptGenRandom`, `uuid4`, `uuid4_from_bytes`, `uuid4_from_seed`, `validate_uuid4_format`, `validate_many_uuid4`
 - **Docs:** https://github.com/conkiubebong/tigr_uuid/tree/main/uuid/docs
+
+## database
+
+### tigr_minidb v0.2.1
+
+In-memory relational store with a small SQL subset (CREATE, INSERT/upsert, SELECT with one join, UPDATE, DELETE); not all constraints are enforced.
+
+- **Use when:** Use it for small in-memory tables queried with simple SQL; use tigr_sqlite for a real, persistent SQL database.
+- **Install:** `daomai install tigr_minidb`; **import:** `from minidb import ...`
+- **Keywords:** in-memory, sql, relational, table, upsert, join, embedded database
+- **Needs:** tigr_bytesutil
+- **Platforms:** windows-x64
+- **API:** `byte_to_hex`, `hex_encode`, `hex_decode`, `parse_int`, `is_digit_str`, `is_ident_start`, `is_ident_char`, `Lexer`, `lex_fail`, `tokenize`, `lex_ntok`, `at_end`, `cur_kind`, `cur_val`, `is_kw`, `is_op`, `is_ident`, `advance`, `eat_kw`, `eat_op`, `eat_ident`, `Store`, `set_last_error`, `get_last_error`, and 71 more (see catalog.json)
+- **Docs:** https://github.com/conkiubebong/tigr_minidb/tree/main/minidb/docs
+
+### tigr_mmdb v0.3.1
+
+MaxMind DB (.mmdb) reader with ranged file reads and page cache; IPv4/IPv6 trees, record sizes 24/28/32, all data types, tolerant of damaged files.
+
+- **Use when:** Use it to look up an IP address in a GeoIP or ASN .mmdb file; it cannot write or build mmdb files.
+- **Install:** `daomai install tigr_mmdb`; **import:** `from mmdb import ...`
+- **Keywords:** mmdb, maxmind, geoip, geolite2, ip lookup, asn, country
+- **Needs:** tigr_bytesutil
+- **Platforms:** windows-x64
+- **API:** `byte_to_hex`, `hex_byte_len`, `mmdb_hex_digit_value`, `mmdb_hex_byte_at`, `mmdb_hex_to_str`, `json_escape`, `str_contains`, `parse_decimal_int`, `decimal_str`, `find_char`, `tag_next_pos`, `tag_payload`, `mmdb_make_tag`, `payload_type`, `payload_size`, `table_add`, `read_hex`, `read_node24`, `walk_v6`, `ipv4_start_node`, `parse_ipv4_to_hex`, `lookup_ipv4_data_offset`, `lookup_v6_data_offset`, `read_size_and_type`, and 8 more (see catalog.json)
+- **Docs:** https://github.com/conkiubebong/tigr_mmdb/tree/main/mmdb/docs
+
+### tigr_postgres v0.2.0
+
+Encode PostgreSQL v3 extended queries and find complete protocol frames in pure Tigr; does no I/O and you bring your own TCP connection.
+
+- **Use when:** Use it to speak the PostgreSQL wire protocol over your own socket; it is not a full client and has no connection handling.
+- **Install:** `daomai install tigr_postgres`; **import:** `from postgres import ...`
+- **Keywords:** postgres, postgresql, wire protocol, extended query, sql, frame, libpq
+- **Platforms:** windows-x64
+- **API:** `Parameter`, `extended_query`, `frame_size`
+- **Docs:** https://github.com/conkiubebong/tigr_postgres/tree/main/postgres/docs
+
+### tigr_sqlite v0.2.3
+
+SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.
+
+- **Use when:** Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.
+- **Install:** `daomai install tigr_sqlite`; **import:** `from sqlite import ...`
+- **Keywords:** sqlite, sqlite3, sql, database, prepared statement, transaction, pragma, embedded
+- **Platforms:** windows-x64
+- **Docs:** https://github.com/conkiubebong/tigr_sqlite/tree/main/sqlite/docs
 
 ## encoding
 
@@ -692,13 +692,25 @@ curl_cffi-style HTTP client that impersonates real browser TLS and HTTP/2 finger
 - **API:** `Backend`, `BackendFactory`, `WireRequest`, `WireResponse`, `set_library_path`, `library_path`, `RequestException`, `Timeout`, `ConnectError`, `SSLError`, `ProxyError`, `InvalidURL`, `TooManyRedirects`, `ImpersonateError`, `BackendError`, `HTTPError`, `Session`, `set_backend_factory`, `request`, `get`, `head`, `options`, `delete`, `post`, and 6 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_curl_impersonate/tree/main/curl_impersonate/docs
 
-### tigr_http v0.4.16
+### tigr_http v0.4.17
 
 HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.
 
 - **Use when:** Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.
 - **Install:** `daomai install tigr_http`; **import:** `from tigr_http import ...`
 - **Keywords:** http, http/1.1, server, client, multipart, routing, static files, web server
+- **Platforms:** windows-x64, linux-x64
+- **API:** `JsonField`, `json_array`, `json_bool`, `json_int`, `json_null`, `json_object`, `json_string`, `RouteMatch`, `Router`, `receive_request`, `request_once`, `send_response`, `serve_once`, `serve_routed_n`, `serve_routed_once`, `HttpRequest`, `HttpResponse`, `build_request`, `parse_request`, `parse_response`, `serialize_response`, `Headers`, `canonical_key`, `Limits`, and 17 more (see catalog.json)
+- **Docs:** https://github.com/conkiubebong/tigr_http/tree/main/tigr_http/docs
+
+### tigr_http v0.4.5
+
+HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.
+
+- **Use when:** Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.
+- **Install:** `daomai install tigr_http`; **import:** `from tigr_http import ...`
+- **Keywords:** http, http/1.1, server, client, multipart, routing, static files, web server
+- **Needs:** tigr_json, tigr_net
 - **Platforms:** windows-x64, linux-x64
 - **API:** `JsonField`, `json_array`, `json_bool`, `json_int`, `json_null`, `json_object`, `json_string`, `RouteMatch`, `Router`, `receive_request`, `request_once`, `send_response`, `serve_once`, `serve_routed_n`, `serve_routed_once`, `HttpRequest`, `HttpResponse`, `build_request`, `parse_request`, `parse_response`, `serialize_response`, `Headers`, `canonical_key`, `Limits`, and 17 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_http/tree/main/tigr_http/docs
@@ -714,18 +726,6 @@ HTTP/2 client with frame codec, HPACK, streams, flow control and fingerprint pre
 - **Platforms:** windows-x64
 - **API:** `(`, `HpackEncoder`, `HpackDecoder`, `HpackPolicy`, `HUFFMAN_NEVER`, `HUFFMAN_SHORTER`, `HUFFMAN_ALWAYS`, `Settings`, `encode_settings`, `decode_settings`, `encode_setting_pairs`, `H2Client`, `Transport`
 - **Docs:** https://github.com/conkiubebong/tigr_http2/tree/main/http2/docs
-
-### tigr_http v0.4.5
-
-HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.
-
-- **Use when:** Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.
-- **Install:** `daomai install tigr_http`; **import:** `from tigr_http import ...`
-- **Keywords:** http, http/1.1, server, client, multipart, routing, static files, web server
-- **Needs:** tigr_json, tigr_net
-- **Platforms:** windows-x64, linux-x64
-- **API:** `JsonField`, `json_array`, `json_bool`, `json_int`, `json_null`, `json_object`, `json_string`, `RouteMatch`, `Router`, `receive_request`, `request_once`, `send_response`, `serve_once`, `serve_routed_n`, `serve_routed_once`, `HttpRequest`, `HttpResponse`, `build_request`, `parse_request`, `parse_response`, `serialize_response`, `Headers`, `canonical_key`, `Limits`, and 17 more (see catalog.json)
-- **Docs:** https://github.com/conkiubebong/tigr_http/tree/main/tigr_http/docs
 
 ### tigr_sse v0.1.1
 
