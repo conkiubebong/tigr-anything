@@ -142,6 +142,17 @@ another parent action while the visual state still looks correct. Add native
 regression cases for each nested control and confirm the child handler wins
 without disabling the parent's drag behavior elsewhere.
 
+### UI-porting pitfall: a simulator is not a live registry
+
+A native self-test can prove layout and interaction while the production view
+still reads a synthetic device list. Trace the source of every row and action
+back to the live registry/session owner; then exercise device listing, metadata,
+tier/quality requests, IDR requests, statistics and reconnect through the real
+transport. If a port has a parallel `AppCore` or test fleet, mark the live
+registry gate OPEN until those mutations reach the actual stream/encoder and
+the endpoint responses are tested. A thin adapter that only copies rows or tags
+is not feature parity.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
