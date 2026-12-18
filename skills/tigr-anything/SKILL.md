@@ -169,6 +169,13 @@ registry gate OPEN until those mutations reach the actual stream/encoder and
 the endpoint responses are tested. A thin adapter that only copies rows or tags
 is not feature parity.
 
+Also distinguish an internal “needs IDR” counter from an IDR request that
+reaches the encoder/control transport. Likewise, a UI-side tier value is not a
+real tier mutation unless it updates the active stream configuration. Trace
+the command queue, stable session/connection identity, reconnect replacement,
+and response payload together; otherwise `/idr` or `/tiers` can look green in
+tests while changing no live stream.
+
 ## Project layout
 
 Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
