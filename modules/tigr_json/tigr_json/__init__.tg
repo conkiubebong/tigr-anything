@@ -1,0 +1,382 @@
+"""Bounded JSON object and array decoder for local Tigr applications."""
+
+
+class JsonObject:
+    """Decoded JSON members stored as raw JSON tokens."""
+
+    values: dict[str, str]
+    error_code: int
+
+    def __init__(self) -> None:
+        """Initialize an empty successful object result."""
+        self.values = {}
+        self.error_code = 0
+
+    def has(self, key: str) -> bool:
+        """Return true when a member exists and parsing succeeded."""
+        return self.error_code == 0 and key in self.values
+
+    def raw(self, key: str, fallback: str) -> str:
+        """Return a raw JSON token or the fallback."""
+        if self.has(key):
+            return self.values[key]
+        return fallback
+
+    def text(self, key: str, fallback: str) -> str:
+        """Decode a JSON string member, otherwise return the fallback."""
+        token: str = self.raw(key, "")
+        if token == "" or len(token) < 2 or token[0] != '"' or token[len(token) - 1] != '"':
+            return fallback
+        return _decode_string(token, fallback)
+
+    def integer(self, key: str, fallback: int) -> int:
+        """Decode a signed decimal integer member, otherwise return fallback."""
+        token: str = self.raw(key, "")
+        if token == "":
+            return fallback
+        negative: bool = token[0] == "-"
+        start: int = 1 if negative else 0
+        if start == len(token):
+            return fallback
+        # Accumulate negatively so the minimum signed integer fits as well.
+        value: int = 0
+        max_digit: int = 8 if negative else 7
+        for index in range(start, len(token)):
+            digit: int = ord(token[index]) - 48
+            if digit < 0 or digit > 9:
+                return fallback
+            if value < -922337203685477580 or (value == -922337203685477580 and digit > max_digit):
+                return fallback
+            value = value * 10 - digit
+        return value if negative else -value
+
+    def boolean(self, key: str, fallback: bool) -> bool:
+        """Decode a JSON boolean member, otherwise return fallback."""
+        token: str = self.raw(key, "")
+        if token == "true":
+            return True
+        if token == "false":
+            return False
+        return fallback
+
+
+class JsonArray:
+    """Decoded JSON array represented as bounded raw JSON tokens."""
+
+    values: list[str]
+    error_code: int
+
+    def __init__(self) -> None:
+        """Initialize an empty successful array result."""
+        self.values = []
+        self.error_code = 0
+
+    def size(self) -> int:
+        """Return the number of elements when parsing succeeded."""
+        if self.error_code != 0:
+            return 0
+        return len(self.values)
+
+    def raw(self, index: int, fallback: str) -> str:
+        """Return an element token or the fallback for an invalid index."""
+        if self.error_code == 0 and index >= 0 and index < len(self.values):
+            return self.values[index]
+        return fallback
+
+
+def _skip_space(source: str, index: int) -> int:
+    while index < len(source) and source[index] in " \t\r\n":
+        index += 1
+    return index
+
+
+def _fits_utf8(source: str, max_bytes: int) -> bool:
+    characters: int = len(source)
+    if max_bytes <= 0 or characters > max_bytes:
+        return False
+    if characters <= max_bytes // 4:
+        return True
+    remaining: int = max_bytes
+    for char in source:
+        code: int = ord(char)
+        remaining -= 1
+        if code >= 128:
+            remaining -= 1
+            if code >= 2048:
+                remaining -= 1
+                if code >= 65536:
+                    remaining -= 1
+        if remaining < 0:
+            return False
+    return True
+
+
+def _hex_value(char: str) -> int:
+    code: int = ord(char)
+    if code >= 48 and code <= 57:
+        return code - 48
+    if code >= 65 and code <= 70:
+        return code - 55
+    if code >= 97 and code <= 102:
+        return code - 87
+    return -1
+
+
+def _hex4(source: str, start: int) -> int:
+    if len(source) - start < 4:
+        return -1
+    value: int = 0
+    for index in range(start, start + 4):
+        digit: int = _hex_value(source[index])
+        if digit < 0:
+            return -1
+        value = value * 16 + digit
+    return value
+
+
+def _unicode_escape(source: str, marker: int) -> int:
+    value: int = _hex4(source, marker + 1)
+    if 55296 <= value <= 56319:
+        following: int = marker + 5
+        if source[following:following + 2] != "\\u":
+            return -1
+        tail: int = _hex4(source, following + 2)
+        if tail < 56320 or tail > 57343:
+            return -1
+        return 65536 + (value - 55296) * 1024 + tail - 56320
+    if 56320 <= value <= 57343:
+        return -1
+    return value
+
+
+def _scan_string(source: str, start: int) -> int:
+    index: int = start + 1
+    while index < len(source):
+        char: str = source[index]
+        if char == '"':
+            return index + 1
+        code: int = ord(char)
+        if code < 32 or 55296 <= code <= 57343:
+            return -1
+        if char == "\\":
+            index += 1
+            if index >= len(source):
+                return -1
+            escaped: str = source[index]
+            if escaped == "u":
+                value: int = _unicode_escape(source, index)
+                if value < 0:
+                    return -1
+                index += 10 if value >= 65536 else 4
+            elif escaped not in '"\\/bfnrt':
+                return -1
+        index += 1
+    return -1
+
+
+def _scan_value(source: str, start: int, depth: int, max_depth: int) -> int:
+    if depth > max_depth or start >= len(source):
+        return -1
+    char: str = source[start]
+    if char == '"':
+        return _scan_string(source, start)
+    if char == "{" or char == "[":
+        close: str = "}" if char == "{" else "]"
+        index: int = _skip_space(source, start + 1)
+        if index < len(source) and source[index] == close:
+            return index + 1
+        while index < len(source):
+            if char == "{":
+                if source[index] != '"':
+                    return -1
+                index = _scan_string(source, index)
+                if index < 0:
+                    return -1
+                index = _skip_space(source, index)
+                if index >= len(source) or source[index] != ":":
+                    return -1
+                index = _skip_space(source, index + 1)
+            value_end: int = _scan_value(source, index, depth + 1, max_depth)
+            if value_end < 0:
+                return -1
+            index = _skip_space(source, value_end)
+            if index < len(source) and source[index] == close:
+                return index + 1
+            if index >= len(source) or source[index] != ",":
+                return -1
+            index = _skip_space(source, index + 1)
+        return -1
+    index: int = start
+    while index < len(source) and source[index] not in ",}] \t\r\n":
+        index += 1
+    token: str = source[start:index]
+    if token == "true" or token == "false" or token == "null":
+        return index
+    if token == "":
+        return -1
+    return index if _valid_number(token) else -1
+
+
+def _valid_number(token: str) -> bool:
+    """Validate the JSON number grammar without converting to floating point."""
+    index: int = 0
+    if token == "":
+        return False
+    if token[0] == "-":
+        index = 1
+    if index >= len(token):
+        return False
+    if token[index] == "0":
+        index += 1
+        if index < len(token) and token[index] >= "0" and token[index] <= "9":
+            return False
+    else:
+        if token[index] < "1" or token[index] > "9":
+            return False
+        while index < len(token) and token[index] >= "0" and token[index] <= "9":
+            index += 1
+    if index < len(token) and token[index] == ".":
+        index += 1
+        begin: int = index
+        while index < len(token) and token[index] >= "0" and token[index] <= "9":
+            index += 1
+        if begin == index:
+            return False
+    if index < len(token) and (token[index] == "e" or token[index] == "E"):
+        index += 1
+        if index < len(token) and (token[index] == "+" or token[index] == "-"):
+            index += 1
+        begin = index
+        while index < len(token) and token[index] >= "0" and token[index] <= "9":
+            index += 1
+        if begin == index:
+            return False
+    return index == len(token)
+
+
+def _decode_string(token: str, fallback: str) -> str:
+    result: list[str] = []
+    index: int = 1
+    end: int = len(token) - 1
+    while index < end:
+        char: str = token[index]
+        if char != "\\":
+            result.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= end:
+            return fallback
+        escaped: str = token[index]
+        if escaped == "n":
+            result.append("\n")
+        elif escaped == "r":
+            result.append("\r")
+        elif escaped == "t":
+            result.append("\t")
+        elif escaped == "b":
+            result.append(chr(8))
+        elif escaped == "f":
+            result.append(chr(12))
+        elif escaped == "u":
+            value: int = _unicode_escape(token, index)
+            if value < 0:
+                return fallback
+            result.append(chr(value))
+            index += 10 if value >= 65536 else 4
+        else:
+            result.append(escaped)
+        index += 1
+    return "".join(result)
+
+
+def parse_object(source: str, max_bytes: int = 1048576, max_depth: int = 32) -> JsonObject:
+    """Parse a bounded top-level JSON object; error_code is non-zero on failure."""
+    result: JsonObject = JsonObject()
+    if max_depth < 1 or not _fits_utf8(source, max_bytes):
+        result.error_code = 1
+    else:
+        index: int = _skip_space(source, 0)
+        if index >= len(source) or source[index] != "{":
+            result.error_code = 2
+        else:
+            index = _skip_space(source, index + 1)
+            if index < len(source) and source[index] == "}":
+                if _skip_space(source, index + 1) != len(source):
+                    result.error_code = 10
+            else:
+                closed: bool = False
+                while index < len(source) and result.error_code == 0 and not closed:
+                    if source[index] != '"':
+                        result.error_code = 3
+                    else:
+                        key_end: int = _scan_string(source, index)
+                        if key_end < 0:
+                            result.error_code = 4
+                        else:
+                            raw_key: str = source[index:key_end]
+                            key: str = _decode_string(raw_key, "")
+                            del raw_key
+                            if key in result.values:
+                                result.error_code = 5
+                            else:
+                                index = _skip_space(source, key_end)
+                                if index >= len(source) or source[index] != ":":
+                                    result.error_code = 6
+                                else:
+                                    value_start: int = _skip_space(source, index + 1)
+                                    value_end: int = _scan_value(source, value_start, 1, max_depth)
+                                    if value_end < 0:
+                                        result.error_code = 7
+                                    else:
+                                        token: str = source[value_start:value_end] + ""
+                                        result.values[key] = token
+                                        del token
+                                        del key
+                                        index = _skip_space(source, value_end)
+                                        if index < len(source) and source[index] == "}":
+                                            if _skip_space(source, index + 1) != len(source):
+                                                result.error_code = 10
+                                            closed = True
+                                        elif index >= len(source) or source[index] != ",":
+                                            result.error_code = 8
+                                        else:
+                                            index = _skip_space(source, index + 1)
+                if result.error_code == 0 and not closed:
+                    result.error_code = 9
+    return result
+
+
+def _array_values(source: str, start: int, max_depth: int) -> tuple[list[str], int]:
+    values: list[str] = []
+    index: int = _skip_space(source, start)
+    if index < len(source) and source[index] == "]":
+        return values, 0 if _skip_space(source, index + 1) == len(source) else 6
+    while index < len(source):
+        value_end: int = _scan_value(source, index, 1, max_depth)
+        if value_end < 0:
+            return values, 3
+        values.append(source[index:value_end])
+        index = _skip_space(source, value_end)
+        if index < len(source) and source[index] == "]":
+            return values, 0 if _skip_space(source, index + 1) == len(source) else 6
+        if index >= len(source) or source[index] != ",":
+            return values, 4
+        index = _skip_space(source, index + 1)
+    return values, 5
+
+
+def parse_array(source: str, max_bytes: int = 1048576, max_depth: int = 32) -> JsonArray:
+    """Parse a bounded top-level JSON array into raw element tokens."""
+    result: JsonArray = JsonArray()
+    if max_depth < 1 or not _fits_utf8(source, max_bytes):
+        result.error_code = 1
+        return result
+    index: int = _skip_space(source, 0)
+    if index >= len(source) or source[index] != "[":
+        result.error_code = 2
+        return result
+    values: tuple[list[str], int] = _array_values(source, index + 1, max_depth)
+    result.values = values[0]
+    result.error_code = values[1]
+    return result

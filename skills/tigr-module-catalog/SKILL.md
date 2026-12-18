@@ -38,3 +38,9 @@ description: Tra và cập nhật catalog module Tigr.
 - Giữ mục lớn và bullet ngắn khi sửa skill.
 - Cập nhật mục lục nếu thêm mục mới.
 - Xóa nội dung obsolete hoặc trùng lặp.
+
+## 6. Build provenance / toolchain
+
+- Ghi module commit, compiler commit, target và toolchain.
+- Test/helper Tigr dùng `.tg` và `daomai run`.
+- Không catalog artifact thiếu provenance.

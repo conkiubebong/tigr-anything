@@ -191,6 +191,43 @@
         "docs":  "https://github.com/conkiubebong/tigr_aead/tree/main/aead/docs"
     },
     {
+        "name":  "tigr_android_lpd",
+        "latest":  "v0.1.0",
+        "domain":  "android-device",
+        "summary":  "Read Android super-image logical partition metadata with bounded byte-range validation.",
+        "use_when":  "Inspect Android super images and map logical partition extents before launching a guest.",
+        "keywords":  [
+                         "android",
+                         "dynamic partitions",
+                         "super image",
+                         "liblp",
+                         "logical partitions",
+                         "extents"
+                     ],
+        "description":  "Bounded Android dynamic-partition metadata reader for super images.",
+        "import":  "android_lpd",
+        "imports":  [
+                        "android_lpd",
+                        "tigr_android_lpd"
+                    ],
+        "install":  "daomai install tigr_android_lpd",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "LogicalExtent",
+                    "LogicalPartition",
+                    "MetadataReport",
+                    "parse_metadata",
+                    "LP_HEADER_MAGIC",
+                    "LP_MAJOR_VERSION"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_android_lpd/tree/main/android_lpd/docs"
+    },
+    {
         "name":  "tigr_argon2",
         "latest":  "v0.4.1",
         "domain":  "crypto",
@@ -401,7 +438,7 @@
     },
     {
         "name":  "tigr_base64",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "encoding",
         "summary":  "RFC 4648 Base64 and Base64url encoding and decoding with strict and lenient decoders.",
         "use_when":  "Encode or decode Base64 or URL-safe Base64 byte lists; for hexadecimal use tigr_bytesutil.",
@@ -429,6 +466,8 @@
                     "b64_encode",
                     "b64_encode_raw",
                     "b64_decode",
+                    "b64encode",
+                    "b64decode",
                     "b64url_encode",
                     "b64url_encode_padded",
                     "b64url_decode",
@@ -1287,7 +1326,7 @@
     },
     {
         "name":  "tigr_daomaiui",
-        "latest":  "v0.3.6",
+        "latest":  "v0.3.24",
         "domain":  "ui-desktop",
         "summary":  "Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.",
         "use_when":  "Build a desktop GUI or headless-rendered interface in Tigr; for only native file dialogs use tigr_dialog.",
@@ -1308,9 +1347,7 @@
                     ],
         "install":  "daomai install tigr_daomaiui",
         "dependencies":  [
-                             "tigr_image",
-                             "tigr_json",
-                             "tigr_net"
+
                          ],
         "verified_targets":  [
                                  "windows-x64"
@@ -1334,7 +1371,40 @@
                     "dui_icon_font_load",
                     "dui_icon_name",
                     "dui_icon_glyph",
-                    "dui_lucide_cp"
+                    "dui_lucide_cp",
+                    "WebDocument",
+                    "WebStyle",
+                    "WEB_MODE_SERVER",
+                    "WEB_MODE_ENHANCED",
+                    "web_escape_text",
+                    "web_escape_attr",
+                    "web_safe_url",
+                    "web_csp_header",
+                    "web_security_headers",
+                    "web_write_assets",
+                    "WebStateStore",
+                    "WebRouter",
+                    "web_enhancement_js",
+                    "DuiViewNode",
+                    "view_page",
+                    "view_group",
+                    "view_text",
+                    "view_link",
+                    "view_form",
+                    "view_input",
+                    "view_button",
+                    "view_checkbox",
+                    "view_textarea",
+                    "view_select",
+                    "view_tabs",
+                    "view_slider",
+                    "view_progress",
+                    "view_add",
+                    "view_set_id",
+                    "view_set_role",
+                    "view_style",
+                    "view_render_web",
+                    "view_render_native"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_daomaiui/tree/main/daomaiui/docs"
     },
@@ -1549,21 +1619,22 @@
     },
     {
         "name":  "tigr_dmiv",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.14",
         "domain":  "video-audio",
-        "summary":  "Native Tigr toolkit for media probing, IMA ADPCM and G.711 WAVE, image codecs, and MP4, Matroska and MPEG-TS workflows.",
+        "summary":  "Native Tigr toolkit for H.264, MS ADPCM, ALAC, WAVE, AIFF, Ogg Opus, image codecs, and MP4, Matroska and MPEG-TS workflows.",
         "use_when":  "Probe, decode or transform local media with the DMIV library or CLI.",
         "keywords":  [
                          "media",
-                         "adpcm",
+                         "h264",
+                         "ms adpcm",
+                         "alac",
+                         "ogg opus",
                          "wave",
-                         "g711",
                          "mp4",
                          "matroska",
-                         "mpegts",
-                         "codecs"
+                         "mpegts"
                      ],
-        "description":  "Bit-exact G.711 A-law and mu-law WAVE conversion, RF64 and reusable packed byte buffers, with Tigr module and portable CLI archives.",
+        "description":  "Adds native CABAC I/P decoding for progressive 8-bit H.264, including skip, motion partitions and weighted references. Includes the DMIV module and six native CLI bundles.",
         "import":  "dmiv",
         "imports":  [
                         "dmiv"
@@ -1573,7 +1644,12 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64",
+                                 "macos-x64",
+                                 "macos-arm64",
+                                 "android-arm64",
+                                 "android-armv7"
                              ],
         "api":  [
                     "MediaInfo",
@@ -1663,7 +1739,16 @@
                     "G711Codec",
                     "g711_to_wave",
                     "wave_to_g711",
-                    "ima_adpcm_to_wave"
+                    "ima_adpcm_to_wave",
+                    "ms_adpcm_to_wave",
+                    "wave_to_ms_adpcm",
+                    "aiff_to_wave",
+                    "OggOpusClock",
+                    "OggOpusFormat",
+                    "OggOpusInfo",
+                    "probe_ogg_opus",
+                    "ogg_opus_to_matroska",
+                    "mp4_alac_to_wave"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_dmiv/tree/main/dmiv/docs"
     },
@@ -1942,7 +2027,119 @@
     },
     {
         "name":  "tigr_fs",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.3",
+        "domain":  "filesystem",
+        "summary":  "Portable file system access for Windows and Linux: stat, directories, walk, whole-file and range I/O, atomic write, temp files, symlinks, paths.",
+        "use_when":  "Read, write, walk or atomically save files and manage paths; to observe changes use tigr_filewatcher.",
+        "keywords":  [
+                         "filesystem",
+                         "file io",
+                         "directory",
+                         "walk",
+                         "atomic write",
+                         "temp file",
+                         "path",
+                         "symlink"
+                     ],
+        "description":  "Portable file system for Tigr on Windows and Linux: stat, directories, walk, whole-file and range I/O, atomic write, temp files, symlinks, paths.",
+        "import":  "tigr_fs",
+        "imports":  [
+                        "tigr_fs",
+                        "tigrfs",
+                        "tigrfs_windows",
+                        "tigrfs_linux"
+                    ],
+        "install":  "daomai install tigr_fs",
+        "dependencies":  [
+                             "tigr_win32"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "FsError",
+                    "FileInfo",
+                    "DirEntry",
+                    "WalkEntry",
+                    "KIND_OTHER",
+                    "KIND_NOT_FOUND",
+                    "KIND_EXISTS",
+                    "KIND_PERMISSION",
+                    "KIND_NOT_EMPTY",
+                    "KIND_IS_DIR",
+                    "KIND_NOT_DIR",
+                    "KIND_INVALID",
+                    "KIND_BUSY",
+                    "KIND_CROSS_DEVICE",
+                    "KIND_LOOP",
+                    "KIND_NO_SPACE",
+                    "KIND_NAME_TOO_LONG",
+                    "KIND_UNSUPPORTED",
+                    "FILE_NONE",
+                    "FILE_REGULAR",
+                    "FILE_DIR",
+                    "FILE_SYMLINK",
+                    "FILE_OTHER",
+                    "kind_of_errno",
+                    "kind_of_win32",
+                    "sort_entries",
+                    "temp_name",
+                    "utf8_bytes",
+                    "Walker",
+                    "sep",
+                    "is_sep",
+                    "same_word",
+                    "volume_len",
+                    "volume_name",
+                    "to_slash",
+                    "from_slash",
+                    "is_abs",
+                    "clean",
+                    "split_dir",
+                    "split_file",
+                    "ext",
+                    "base",
+                    "dir",
+                    "join_list",
+                    "join",
+                    "split_list",
+                    "rel",
+                    "match",
+                    "is_local",
+                    "is_reserved_name",
+                    "Components",
+                    "COMP_PREFIX",
+                    "COMP_ROOT",
+                    "COMP_CUR",
+                    "COMP_PARENT",
+                    "COMP_NORMAL",
+                    "PREFIX_NONE",
+                    "PREFIX_DISK",
+                    "PREFIX_OTHER",
+                    "prefix_len",
+                    "prefix_kind",
+                    "components",
+                    "file_name",
+                    "has_file_name",
+                    "has_parent",
+                    "parent",
+                    "file_stem",
+                    "extension",
+                    "has_extension",
+                    "with_extension",
+                    "with_file_name",
+                    "push",
+                    "is_absolute",
+                    "has_root",
+                    "starts_with",
+                    "ends_with",
+                    "strip_prefix"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_fs/tree/main/tigr_fs/docs"
+    },
+    {
+        "name":  "tigr_fs",
+        "latest":  "v0.2.2",
         "domain":  "filesystem",
         "summary":  "Portable file system access for Windows and Linux: stat, directories, walk, whole-file and range I/O, atomic write, temp files, symlinks, paths.",
         "use_when":  "Read, write, walk or atomically save files and manage paths; to observe changes use tigr_filewatcher.",
@@ -2201,6 +2398,7 @@
                     "UNSUP_PIC_SIZE",
                     "h264_init",
                     "h264_decode_nal",
+                    "h264_release_frames",
                     "h264_reset",
                     "MATRIX_BT601",
                     "MATRIX_BT709",
@@ -2389,7 +2587,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.4",
+        "latest":  "v0.4.16",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
@@ -2410,10 +2608,7 @@
                     ],
         "install":  "daomai install tigr_http",
         "dependencies":  [
-                             "tigr_compression",
-                             "tigr_cookie",
-                             "tigr_fs",
-                             "tigr_net"
+
                          ],
         "verified_targets":  [
                                  "windows-x64",
@@ -2512,7 +2707,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.3",
+        "latest":  "v0.4.5",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
@@ -2533,9 +2728,7 @@
                     ],
         "install":  "daomai install tigr_http",
         "dependencies":  [
-                             "tigr_compression",
-                             "tigr_cookie",
-                             "tigr_fs",
+                             "tigr_json",
                              "tigr_net"
                          ],
         "verified_targets":  [
@@ -2845,7 +3038,7 @@
     },
     {
         "name":  "tigr_json",
-        "latest":  "v0.4.1",
+        "latest":  "v0.4.4",
         "domain":  "data-formats",
         "summary":  "JSON with a bounded object/array decoder and a value tree that parses and writes like serde_json; no dependencies.",
         "use_when":  "Parse or generate JSON safely with size limits and typed field accessors.",
@@ -2870,7 +3063,8 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64"
                              ],
         "api":  [
                     "JsonObject",
@@ -3452,7 +3646,7 @@
     },
     {
         "name":  "tigr_net",
-        "latest":  "v0.3.2",
+        "latest":  "v0.3.7",
         "domain":  "networking",
         "summary":  "IP, CIDR and socket address types, TCP, UDP, Unix domain and raw sockets, multicast, interface listing and a poll-based readiness loop for Windows and Linux.",
         "use_when":  "Use it for portable TCP/UDP socket I/O on Windows and Linux; use tigr_winsock only for Windows-only IPv4 TCP and ADB transport.",
@@ -4566,7 +4760,7 @@
     },
     {
         "name":  "tigr_proxy",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "networking",
         "summary":  "Sans-IO SOCKS5 (RFC 1928/1929) and HTTP CONNECT proxy handshake state machines for both client and server sides.",
         "use_when":  "Use it to tunnel connections through a SOCKS5 or HTTP CONNECT proxy, or to build one; you supply the socket I/O.",
@@ -5246,7 +5440,7 @@
     },
     {
         "name":  "tigr_sqlite",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.3",
         "domain":  "database",
         "summary":  "SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.",
         "use_when":  "Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.",
@@ -5477,6 +5671,41 @@
                     "run_virtual"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_task/tree/main/task/docs"
+    },
+    {
+        "name":  "tigr_thread",
+        "latest":  "v0.2.0",
+        "domain":  "concurrency-utils",
+        "summary":  "Joinable native OS-thread handles with deterministic cleanup over Windows threads or Linux pthreads.",
+        "use_when":  "Use it for CPU-bound or blocking native work that must run on a verified OS thread.",
+        "keywords":  [
+                         "thread",
+                         "concurrency",
+                         "join",
+                         "native",
+                         "windows",
+                         "linux",
+                         "pthread"
+                     ],
+        "description":  "Deterministic OS-thread handles over native Tigr backends; Windows and Linux x64.",
+        "import":  "tigr_thread",
+        "imports":  [
+                        "tigr_thread"
+                    ],
+        "install":  "daomai install tigr_thread",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "Thread",
+                    "spawn",
+                    "join"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_thread/tree/main/tigr_thread/docs"
     },
     {
         "name":  "tigr_tls",
@@ -5893,7 +6122,7 @@
     },
     {
         "name":  "tigr_websocket",
-        "latest":  "v0.6.4",
+        "latest":  "v0.6.11",
         "domain":  "http-web",
         "summary":  "WebSocket (RFC 6455) and permessage-deflate (RFC 7692): sans-IO frame codec and state machine plus client and server socket adapters on tigr-net.",
         "use_when":  "Use it for WebSocket clients or servers; the core is sans-IO and compression and sockets need extra modules.",
@@ -5923,7 +6152,8 @@
                              "tigr_task"
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64"
                              ],
         "api":  [
                     "FrameHeader",
@@ -6051,7 +6281,7 @@
     },
     {
         "name":  "tigr_win32",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "system-os",
         "summary":  "Thin safe Windows API bindings: last-error messages, file-backed I/O, directories, processes, environment, timers and system random bytes; Windows only.",
         "use_when":  "Use it for low-level Windows calls; use tigr_posix on Linux and tigr_process to run programs.",
@@ -6437,7 +6667,7 @@
     },
     {
         "name":  "tigr_zip",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "compression",
         "summary":  "ZIP archives: writer (stored, DEFLATE, descriptors, UTF-8, ZIP64), file-backed reader, streaming extraction with zip-slip protection, in-memory reader.",
         "use_when":  "Use it to create or extract .zip files; for tar archives use tigr_tar. Depends on tigr_deflate, tigr_checksums, tigr_bytesutil.",

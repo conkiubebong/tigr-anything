@@ -1,0 +1,1093 @@
+# tigr_json / tigr_json_value.tg
+#
+# A serde_json::Value work-alike: a JSON tree, a parser that accepts and
+# rejects what serde_json::from_str / from_slice does, writers that print what to_vec /
+# to_vec_pretty print, and typed accessors that mirror serde's derive(Deserialize) rules
+# (missing field, wrong type, `#[serde(default)]`, `deny_unknown_fields`).
+#
+# Format facts callers depend on (each is checked against serde_json 1.0 in tests/golden_json.tg):
+#   - Value objects are BTreeMaps: keys print in sorted order, a repeated key keeps the last value.
+#     Struct objects (derive(Serialize)) print their fields in declaration order: build them with
+#     sj_struct() and add the fields in that order.
+#   - Compact output has no spaces; pretty output indents by two spaces, writes `"key": value`, and
+#     prints empty arrays and objects as `[]` / `{}`.
+#   - Strings escape `"` `\` and the control characters (\b \t \n \f \r, others as \u00xx in lower
+#     case); everything else, including U+007F and non-ASCII, is written as is.
+#   - Integers print as written; other numbers (and integers outside the u64 / i64 range) print as
+#     the shortest text that reads back to the same f64, as serde_json does: 1.5, 100.0, 1e+21,
+#     1.234e-7. A number that overflows f64 (1e999) is a parse error.
+#   - Nesting deeper than 127 levels is rejected (serde_json's recursion limit of 128).
+#   - Not supported: a struct read from a JSON array (serde's positional form); such input reads as invalid.
+
+SJ_NULL: int = 0
+SJ_BOOL: int = 1
+SJ_INT: int = 2
+SJ_FLOAT: int = 3
+SJ_STR: int = 4
+SJ_ARR: int = 5
+SJ_OBJ: int = 6
+
+SJ_MAX_DEPTH: int = 127
+
+# A binary32 number built with sj_f32(): written as serde_json prints an f32 (shortest text that reads
+# back to the same f32). Never produced by the parser, which reads every float as f64.
+SJ_F32: int = 7
+
+
+class SjVal:
+    kind: int
+    b: bool
+    num: str
+    s: str
+    items: list[SjVal]
+    keys: list[str]
+    ordered: bool
+    dups: list[str]
+
+    def __init__(self, kind: int) -> None:
+        self.kind = kind
+        self.b = False
+        self.num = ""
+        self.s = ""
+        self.items = []
+        self.keys = []
+        self.ordered = False
+        self.dups = []
+
+
+def sj_null() -> SjVal:
+    return SjVal(SJ_NULL)
+
+
+def sj_bool(b: bool) -> SjVal:
+    v: SjVal = SjVal(SJ_BOOL)
+    v.b = b
+    return v
+
+
+def sj_int(i: int) -> SjVal:
+    v: SjVal = SjVal(SJ_INT)
+    v.num = str(i)
+    return v
+
+
+def sj_str(s: str) -> SjVal:
+    v: SjVal = SjVal(SJ_STR)
+    v.s = s
+    return v
+
+
+def sj_arr() -> SjVal:
+    return SjVal(SJ_ARR)
+
+
+def sj_map() -> SjVal:
+    """A serde_json::Map object: keys print sorted."""
+    return SjVal(SJ_OBJ)
+
+
+def sj_struct() -> SjVal:
+    """An object that prints its keys in insertion order (a derive(Serialize) struct)."""
+    v: SjVal = SjVal(SJ_OBJ)
+    v.ordered = True
+    return v
+
+
+def sj_push(arr: SjVal, v: SjVal) -> None:
+    arr.items.append(v)
+
+
+def sj_find(obj: SjVal, key: str) -> int:
+    """Index of `key` in an object, -1 when absent."""
+    i: int = 0
+    n: int = len(obj.keys)
+    while i < n:
+        if obj.keys[i] == key:
+            return i
+        i += 1
+    return -1
+
+
+def sj_set(obj: SjVal, key: str, v: SjVal) -> None:
+    """Map insert (a repeated key replaces the value) / struct field (appended)."""
+    i: int = sj_find(obj, key)
+    if i >= 0:
+        obj.items[i] = v
+        return
+    obj.keys.append(key)
+    obj.items.append(v)
+
+
+def sj_get(obj: SjVal, key: str) -> SjVal:
+    """The member `key`, or a JSON null when absent (check sj_has to tell them apart)."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        return sj_null()
+    return obj.items[i]
+
+
+def sj_has(obj: SjVal, key: str) -> bool:
+    return obj.kind == SJ_OBJ and sj_find(obj, key) >= 0
+
+
+# ---------------------------------------------------------------- parse ---
+
+class SjParser:
+    text: str
+    n: int
+    pos: int
+    ok: bool
+    depth: int
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.n = len(text)
+        self.pos = 0
+        self.ok = True
+        self.depth = 0
+
+    def fail(self) -> SjVal:
+        self.ok = False
+        return sj_null()
+
+    def skip_ws(self) -> None:
+        while self.pos < self.n:
+            c: int = ord(self.text[self.pos])
+            if c == 32 or c == 9 or c == 10 or c == 13:
+                self.pos += 1
+            else:
+                return
+
+    def parse_value(self) -> SjVal:
+        self.skip_ws()
+        if self.pos >= self.n:
+            return self.fail()
+        c: int = ord(self.text[self.pos])
+        if c == 123:
+            return self.parse_object()
+        if c == 91:
+            return self.parse_array()
+        if c == 34:
+            s: str = self.parse_string()
+            if not self.ok:
+                return sj_null()
+            return sj_str(s)
+        if c == 116:
+            return self.parse_word("true", sj_bool(True))
+        if c == 102:
+            return self.parse_word("false", sj_bool(False))
+        if c == 110:
+            return self.parse_word("null", sj_null())
+        if c == 45 or (c >= 48 and c <= 57):
+            return self.parse_number()
+        return self.fail()
+
+    def parse_word(self, word: str, v: SjVal) -> SjVal:
+        k: int = len(word)
+        if self.pos + k > self.n or self.text[self.pos:self.pos + k] != word:
+            return self.fail()
+        self.pos += k
+        return v
+
+    def digit_at(self, i: int) -> bool:
+        if i >= self.n:
+            return False
+        c: int = ord(self.text[i])
+        return c >= 48 and c <= 57
+
+    def parse_number(self) -> SjVal:
+        start: int = self.pos
+        i: int = start
+        if ord(self.text[i]) == 45:
+            i += 1
+        if i >= self.n:
+            return self.fail()
+        if ord(self.text[i]) == 48:
+            i += 1
+            if self.digit_at(i):
+                return self.fail()
+        elif self.digit_at(i):
+            while self.digit_at(i):
+                i += 1
+        else:
+            return self.fail()
+        is_float: bool = False
+        if i < self.n and ord(self.text[i]) == 46:
+            i += 1
+            if not self.digit_at(i):
+                return self.fail()
+            while self.digit_at(i):
+                i += 1
+            is_float = True
+        if i < self.n and (ord(self.text[i]) == 101 or ord(self.text[i]) == 69):
+            i += 1
+            if i < self.n and (ord(self.text[i]) == 43 or ord(self.text[i]) == 45):
+                i += 1
+            if not self.digit_at(i):
+                return self.fail()
+            while self.digit_at(i):
+                i += 1
+            is_float = True
+        tok: str = self.text[start:i]
+        self.pos = i
+        if not is_float:
+            if tok == "-0":
+                is_float = True
+            elif not sj_int_fits(tok):
+                is_float = True
+        if is_float:
+            shown: str = str(float(tok))
+            if shown.find("inf") >= 0 or shown.find("nan") >= 0:
+                return self.fail()
+            v: SjVal = SjVal(SJ_FLOAT)
+            v.num = tok
+            return v
+        v2: SjVal = SjVal(SJ_INT)
+        v2.num = tok
+        return v2
+
+    def hex4(self, at: int) -> int:
+        if at + 4 > self.n:
+            return -1
+        v: int = 0
+        k: int = 0
+        while k < 4:
+            c: int = ord(self.text[at + k])
+            d: int = -1
+            if c >= 48 and c <= 57:
+                d = c - 48
+            elif c >= 97 and c <= 102:
+                d = c - 87
+            elif c >= 65 and c <= 70:
+                d = c - 55
+            if d < 0:
+                return -1
+            v = v * 16 + d
+            k += 1
+        return v
+
+    def parse_string(self) -> str:
+        self.pos += 1
+        start: int = self.pos
+        parts: list[str] = []
+        while True:
+            if self.pos >= self.n:
+                self.ok = False
+                return ""
+            c: int = ord(self.text[self.pos])
+            if c == 34:
+                parts.append(self.text[start:self.pos])
+                self.pos += 1
+                return "".join(parts)
+            if c < 32:
+                self.ok = False
+                return ""
+            if c == 92:
+                parts.append(self.text[start:self.pos])
+                self.pos += 1
+                if self.pos >= self.n:
+                    self.ok = False
+                    return ""
+                e: int = ord(self.text[self.pos])
+                self.pos += 1
+                if e == 34:
+                    parts.append("\"")
+                elif e == 92:
+                    parts.append("\\")
+                elif e == 47:
+                    parts.append("/")
+                elif e == 98:
+                    parts.append(chr(8))
+                elif e == 102:
+                    parts.append(chr(12))
+                elif e == 110:
+                    parts.append("\n")
+                elif e == 114:
+                    parts.append("\r")
+                elif e == 116:
+                    parts.append("\t")
+                elif e == 117:
+                    cp: int = self.hex4(self.pos)
+                    if cp < 0:
+                        self.ok = False
+                        return ""
+                    self.pos += 4
+                    if cp >= 55296 and cp <= 56319:
+                        if self.pos + 6 > self.n or ord(self.text[self.pos]) != 92 or ord(self.text[self.pos + 1]) != 117:
+                            self.ok = False
+                            return ""
+                        lo: int = self.hex4(self.pos + 2)
+                        if lo < 56320 or lo > 57343:
+                            self.ok = False
+                            return ""
+                        self.pos += 6
+                        cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                    elif cp >= 56320 and cp <= 57343:
+                        self.ok = False
+                        return ""
+                    parts.append(chr(cp))
+                else:
+                    self.ok = False
+                    return ""
+                start = self.pos
+            else:
+                self.pos += 1
+        return ""
+
+    def parse_array(self) -> SjVal:
+        self.depth += 1
+        if self.depth > SJ_MAX_DEPTH:
+            return self.fail()
+        self.pos += 1
+        arr: SjVal = SjVal(SJ_ARR)
+        self.skip_ws()
+        if self.pos < self.n and ord(self.text[self.pos]) == 93:
+            self.pos += 1
+            self.depth -= 1
+            return arr
+        while True:
+            v: SjVal = self.parse_value()
+            if not self.ok:
+                return sj_null()
+            arr.items.append(v)
+            self.skip_ws()
+            if self.pos >= self.n:
+                return self.fail()
+            c: int = ord(self.text[self.pos])
+            self.pos += 1
+            if c == 93:
+                self.depth -= 1
+                return arr
+            if c != 44:
+                return self.fail()
+        return arr
+
+    def parse_object(self) -> SjVal:
+        self.depth += 1
+        if self.depth > SJ_MAX_DEPTH:
+            return self.fail()
+        self.pos += 1
+        obj: SjVal = SjVal(SJ_OBJ)
+        self.skip_ws()
+        if self.pos < self.n and ord(self.text[self.pos]) == 125:
+            self.pos += 1
+            self.depth -= 1
+            return obj
+        while True:
+            self.skip_ws()
+            if self.pos >= self.n or ord(self.text[self.pos]) != 34:
+                return self.fail()
+            key: str = self.parse_string()
+            if not self.ok:
+                return sj_null()
+            self.skip_ws()
+            if self.pos >= self.n or ord(self.text[self.pos]) != 58:
+                return self.fail()
+            self.pos += 1
+            v: SjVal = self.parse_value()
+            if not self.ok:
+                return sj_null()
+            if sj_find(obj, key) >= 0:
+                obj.dups.append(key)
+            sj_set(obj, key, v)
+            self.skip_ws()
+            if self.pos >= self.n:
+                return self.fail()
+            c: int = ord(self.text[self.pos])
+            self.pos += 1
+            if c == 125:
+                self.depth -= 1
+                sj_sort_keys(obj)
+                return obj
+            if c != 44:
+                return self.fail()
+        return obj
+
+
+def sj_int_fits(tok: str) -> bool:
+    """An integer token that serde_json keeps as an integer: 0 .. 2^64-1, or -2^63 .. -1."""
+    neg: bool = len(tok) > 0 and tok[0] == "-"
+    digits: str = tok[1:len(tok)] if neg else tok
+    if len(digits) < 19:
+        return True
+    if len(digits) > 20:
+        return False
+    limit: str = "18446744073709551615"
+    if neg:
+        limit = "9223372036854775808"
+    if len(digits) < len(limit):
+        return True
+    if len(digits) > len(limit):
+        return False
+    return digits <= limit
+
+
+def sj_sort_keys(obj: SjVal) -> None:
+    """Sorts a parsed (Map) object by key; a repeated key was already collapsed by sj_set."""
+    n: int = len(obj.keys)
+    if n < 2:
+        return
+    # insertion sort: objects are small
+    i: int = 1
+    while i < n:
+        k: str = obj.keys[i]
+        v: SjVal = obj.items[i]
+        j: int = i - 1
+        while j >= 0 and obj.keys[j] > k:
+            obj.keys[j + 1] = obj.keys[j]
+            obj.items[j + 1] = obj.items[j]
+            j -= 1
+        obj.keys[j + 1] = k
+        obj.items[j + 1] = v
+        i += 1
+
+
+class SjResult:
+    ok: bool
+    val: SjVal
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.val = sj_null()
+
+
+def sj_parse(text: str) -> SjResult:
+    """serde_json::from_str::<Value>: one value, surrounded by optional white space."""
+    r: SjResult = SjResult()
+    p: SjParser = SjParser(text)
+    v: SjVal = p.parse_value()
+    if not p.ok:
+        return r
+    p.skip_ws()
+    if p.pos != p.n:
+        return r
+    r.ok = True
+    r.val = v
+    return r
+
+
+def sj_parse_bytes(data: list[u8]) -> SjResult:
+    """serde_json::from_slice::<Value>: invalid UTF-8 and NUL bytes are errors."""
+    r: SjResult = SjResult()
+    n: int = len(data)
+    i: int = 0
+    while i < n:
+        if int(data[i]) == 0:
+            return r
+        i += 1
+    if not sj_utf8_valid(data):
+        return r
+    text: str = data.decode_utf8()
+    return sj_parse(text)
+
+
+def sj_utf8_valid(data: list[u8]) -> bool:
+    i: int = 0
+    n: int = len(data)
+    while i < n:
+        b: int = int(data[i])
+        if b < 128:
+            i += 1
+        elif b >= 194 and b <= 223:
+            if i + 1 >= n or (int(data[i + 1]) & 192) != 128:
+                return False
+            i += 2
+        elif b >= 224 and b <= 239:
+            if i + 2 >= n:
+                return False
+            b1: int = int(data[i + 1])
+            b2: int = int(data[i + 2])
+            if (b1 & 192) != 128 or (b2 & 192) != 128:
+                return False
+            if b == 224 and b1 < 160:
+                return False
+            if b == 237 and b1 > 159:
+                return False
+            i += 3
+        elif b >= 240 and b <= 244:
+            if i + 3 >= n:
+                return False
+            c1: int = int(data[i + 1])
+            c2: int = int(data[i + 2])
+            c3: int = int(data[i + 3])
+            if (c1 & 192) != 128 or (c2 & 192) != 128 or (c3 & 192) != 128:
+                return False
+            if b == 240 and c1 < 144:
+                return False
+            if b == 244 and c1 > 143:
+                return False
+            i += 4
+        else:
+            return False
+    return True
+
+
+# ---------------------------------------------------------------- write ---
+
+SJ_HEX: str = "0123456789abcdef"
+
+
+def sj_quote(s: str) -> str:
+    """The JSON string literal of `s`."""
+    parts: list[str] = ["\""]
+    n: int = len(s)
+    start: int = 0
+    i: int = 0
+    while i < n:
+        c: int = ord(s[i])
+        if c == 34 or c == 92 or c < 32:
+            if i > start:
+                parts.append(s[start:i])
+            if c == 34:
+                parts.append("\\\"")
+            elif c == 92:
+                parts.append("\\\\")
+            elif c == 10:
+                parts.append("\\n")
+            elif c == 13:
+                parts.append("\\r")
+            elif c == 9:
+                parts.append("\\t")
+            elif c == 8:
+                parts.append("\\b")
+            elif c == 12:
+                parts.append("\\f")
+            else:
+                parts.append("\\u00" + SJ_HEX[c // 16] + SJ_HEX[c % 16])
+            start = i + 1
+        i += 1
+    if n > start:
+        parts.append(s[start:n])
+    parts.append("\"")
+    return "".join(parts)
+
+
+def sj_float_text(tok: str) -> str:
+    """The text serde_json (ryu) prints for the f64 that the JSON number `tok` reads as, built from
+    the digits of the token (exact for any token of at most 17 significant digits that is already
+    the shortest text of its value)."""
+    shortest: str = str(float(tok))
+    neg: bool = len(shortest) > 0 and shortest[0] == "-"
+    t: str = shortest[1:len(shortest)] if neg else shortest
+    exp10: int = 0
+    mant: str = t
+    e_at: int = -1
+    k: int = 0
+    while k < len(t):
+        if t[k] == "e" or t[k] == "E":
+            e_at = k
+            break
+        k += 1
+    if e_at >= 0:
+        mant = t[0:e_at]
+        es: str = t[e_at + 1:len(t)]
+        eneg: bool = len(es) > 0 and es[0] == "-"
+        if len(es) > 0 and (es[0] == "-" or es[0] == "+"):
+            es = es[1:len(es)]
+        ev: int = 0
+        if len(es) > 6:
+            ev = 999999
+        else:
+            ev = int(es)
+        exp10 = -ev if eneg else ev
+    int_part: str = mant
+    frac_part: str = ""
+    dot: int = -1
+    k = 0
+    while k < len(mant):
+        if mant[k] == ".":
+            dot = k
+            break
+        k += 1
+    if dot >= 0:
+        int_part = mant[0:dot]
+        frac_part = mant[dot + 1:len(mant)]
+    digits: str = int_part + frac_part
+    point: int = len(int_part) + exp10
+    # strip leading zeros (each one moves the point left)
+    lead: int = 0
+    while lead < len(digits) and digits[lead] == "0":
+        lead += 1
+    digits = digits[lead:len(digits)]
+    point -= lead
+    # strip trailing zeros
+    end: int = len(digits)
+    while end > 0 and digits[end - 1] == "0":
+        end -= 1
+    digits = digits[0:end]
+    sign: str = "-" if neg else ""
+    if len(digits) == 0:
+        return sign + "0.0"
+    length: int = len(digits)
+    kk: int = point
+    out: str = ""
+    if length <= kk and kk <= 16:
+        out = digits + "0" * (kk - length) + ".0"
+    elif 0 < kk and kk <= 16:
+        out = digits[0:kk] + "." + digits[kk:length]
+    elif -5 < kk and kk <= 0:
+        out = "0." + "0" * (0 - kk) + digits
+    else:
+        e: int = kk - 1
+        es2: str = str(e) if e < 0 else "+" + str(e)
+        if length == 1:
+            out = digits + "e" + es2
+        else:
+            out = digits[0:1] + "." + digits[1:length] + "e" + es2
+    return sign + out
+
+
+def sj_write(v: SjVal, parts: list[str]) -> None:
+    """Compact form (serde_json::to_string)."""
+    k: int = v.kind
+    if k == SJ_NULL:
+        parts.append("null")
+    elif k == SJ_BOOL:
+        parts.append("true" if v.b else "false")
+    elif k == SJ_INT:
+        parts.append(v.num)
+    elif k == SJ_FLOAT:
+        parts.append(sj_float_text(v.num))
+    elif k == SJ_F32:
+        parts.append(v.num)
+    elif k == SJ_STR:
+        parts.append(sj_quote(v.s))
+    elif k == SJ_ARR:
+        parts.append("[")
+        i: int = 0
+        n: int = len(v.items)
+        while i < n:
+            if i > 0:
+                parts.append(",")
+            sj_write(v.items[i], parts)
+            i += 1
+        parts.append("]")
+    else:
+        parts.append("{")
+        order: list[int] = sj_order(v)
+        j: int = 0
+        m: int = len(order)
+        while j < m:
+            if j > 0:
+                parts.append(",")
+            idx: int = order[j]
+            parts.append(sj_quote(v.keys[idx]))
+            parts.append(":")
+            sj_write(v.items[idx], parts)
+            j += 1
+        parts.append("}")
+
+
+def sj_order(v: SjVal) -> list[int]:
+    """Member indexes in print order: insertion order for a struct, sorted by key for a Map."""
+    order: list[int] = []
+    n: int = len(v.keys)
+    i: int = 0
+    while i < n:
+        order.append(i)
+        i += 1
+    if v.ordered or n < 2:
+        return order
+    a: int = 1
+    while a < n:
+        cur: int = order[a]
+        b: int = a - 1
+        while b >= 0 and v.keys[order[b]] > v.keys[cur]:
+            order[b + 1] = order[b]
+            b -= 1
+        order[b + 1] = cur
+        a += 1
+    return order
+
+
+def sj_dumps(v: SjVal) -> str:
+    parts: list[str] = []
+    sj_write(v, parts)
+    return "".join(parts)
+
+
+def sj_write_pretty(v: SjVal, parts: list[str], level: int) -> None:
+    """Pretty form (serde_json::to_string_pretty): two-space indent."""
+    k: int = v.kind
+    if k == SJ_ARR:
+        if len(v.items) == 0:
+            parts.append("[]")
+            return
+        pad: str = "  " * (level + 1)
+        parts.append("[\n")
+        i: int = 0
+        n: int = len(v.items)
+        while i < n:
+            parts.append(pad)
+            sj_write_pretty(v.items[i], parts, level + 1)
+            if i + 1 < n:
+                parts.append(",\n")
+            else:
+                parts.append("\n")
+            i += 1
+        parts.append("  " * level)
+        parts.append("]")
+    elif k == SJ_OBJ:
+        if len(v.keys) == 0:
+            parts.append("{}")
+            return
+        pad2: str = "  " * (level + 1)
+        parts.append("{\n")
+        order: list[int] = sj_order(v)
+        j: int = 0
+        m: int = len(order)
+        while j < m:
+            idx: int = order[j]
+            parts.append(pad2)
+            parts.append(sj_quote(v.keys[idx]))
+            parts.append(": ")
+            sj_write_pretty(v.items[idx], parts, level + 1)
+            if j + 1 < m:
+                parts.append(",\n")
+            else:
+                parts.append("\n")
+            j += 1
+        parts.append("  " * level)
+        parts.append("}")
+    else:
+        sj_write(v, parts)
+
+
+def sj_dumps_pretty(v: SjVal) -> str:
+    parts: list[str] = []
+    sj_write_pretty(v, parts, 0)
+    return "".join(parts)
+
+
+def sj_size(v: SjVal) -> int:
+    """Bytes of the compact serialization (serde_json::to_vec(v).len())."""
+    return len(sj_dumps(v).encode_utf8z()) - 1
+
+
+# ------------------------------------------------------- typed decode ---
+
+class SjDec:
+    """Accumulates the first decode failure, like the `?` of a derive(Deserialize) impl."""
+    ok: bool
+
+    def __init__(self) -> None:
+        self.ok = True
+
+
+def sj_dec_str(d: SjDec, obj: SjVal, key: str, required: bool, default: str) -> str:
+    """A String field: absent -> default (or failure when required); present but not a string ->
+    failure (null included)."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return default
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_STR:
+        d.ok = False
+        return default
+    return v.s
+
+
+def sj_dec_bool(d: SjDec, obj: SjVal, key: str, required: bool, default: bool) -> bool:
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return default
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_BOOL:
+        d.ok = False
+        return default
+    return v.b
+
+
+def sj_dec_uint(d: SjDec, obj: SjVal, key: str, required: bool, default: int, max_value: int) -> int:
+    """An unsigned integer field (u32: max 4294967295; u64: pass 9223372036854775807, the largest
+    value an int holds: a larger u64 in a file reads as invalid here)."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return default
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_INT or len(v.num) == 0 or v.num[0] == "-" or len(v.num) > 19:
+        d.ok = False
+        return default
+    n: int = int(v.num)
+    if n > max_value:
+        d.ok = False
+        return default
+    return n
+
+
+def sj_dec_u64(d: SjDec, obj: SjVal, key: str, required: bool, default: int) -> int:
+    return sj_dec_uint(d, obj, key, required, default, 9223372036854775807)
+
+
+def sj_dec_u32(d: SjDec, obj: SjVal, key: str, required: bool, default: int) -> int:
+    return sj_dec_uint(d, obj, key, required, default, 4294967295)
+
+
+def sj_dec_strlist(d: SjDec, obj: SjVal, key: str, required: bool) -> list[str]:
+    out: list[str] = []
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return out
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_ARR:
+        d.ok = False
+        return out
+    items: list[SjVal] = v.items
+    for e in items:
+        if e.kind != SJ_STR:
+            d.ok = False
+            return out
+        out.append(e.s)
+    return out
+
+
+def sj_dec_member(d: SjDec, obj: SjVal, key: str, required: bool, kind: int) -> SjVal:
+    """A nested value of the given kind (SJ_OBJ / SJ_ARR); an absent optional member comes back as
+    a JSON null (check .kind)."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return sj_null()
+    v: SjVal = obj.items[i]
+    if v.kind != kind:
+        d.ok = False
+        return sj_null()
+    return v
+
+
+def sj_dec_only(d: SjDec, obj: SjVal, allowed: list[str]) -> None:
+    """deny_unknown_fields: every key of the object must be one of `allowed`."""
+    keys: list[str] = obj.keys
+    for k in keys:
+        found: bool = False
+        for a in allowed:
+            if a == k:
+                found = True
+        if not found:
+            d.ok = False
+
+
+# ---- binary32 numbers and more typed readers (added in v0.3.0) ------------------------------
+
+def _sj_f32_digits(x: float) -> list[str]:
+    """Shortest decimal digits of a positive double as [digits, exp10]: the value is
+    `int(digits) * 10 ** exp10`. Reads the text of `str(x)` (the shortest f64 text)."""
+    s: str = str(x)
+    exp: int = 0
+    mant: str = s
+    epos: int = s.find("e")
+    if epos >= 0:
+        mant = s[0:epos]
+        exp = int(s[epos + 1:])
+    dot: int = mant.find(".")
+    digits: str = mant
+    if dot >= 0:
+        digits = mant[0:dot] + mant[dot + 1:]
+        exp -= len(mant) - dot - 1
+    a: int = 0
+    while a < len(digits) - 1 and digits[a] == "0":
+        a += 1
+    digits = digits[a:]
+    b: int = len(digits)
+    while b > 1 and digits[b - 1] == "0":
+        b -= 1
+        exp += 1
+    digits = digits[0:b]
+    return [digits, str(exp)]
+
+
+def _sj_round_digits(digits: str, exp: int, nd: int) -> list[str]:
+    """Round a digit string to `nd` digits, ties to even; the value stays `digits * 10 ** exp`."""
+    if len(digits) <= nd:
+        return [digits, str(exp)]
+    head: str = digits[0:nd]
+    rest: str = digits[nd:]
+    up: bool = False
+    first: int = ord(rest[0]) - 48
+    if first > 5:
+        up = True
+    elif first == 5:
+        tail_nonzero: bool = False
+        for i in range(1, len(rest)):
+            if rest[i] != "0":
+                tail_nonzero = True
+        if tail_nonzero:
+            up = True
+        else:
+            up = (ord(head[nd - 1]) - 48) % 2 == 1
+    e: int = exp + len(rest)
+    if up:
+        n: int = int(head) + 1
+        head = str(n)
+        if len(head) > nd:
+            head = head[0:nd]
+            e += 1
+    return [head, str(e)]
+
+
+def _sj_f32_layout(digits: str, k: int, hi: int) -> str:
+    """Lay out `digits * 10 ** k` as serde_json 1.0.157 prints an f32: plain notation while the
+    decimal exponent is at most `hi` (13) and down to 1e-6, else `1e-7` / `1.5e+30`."""
+    length: int = len(digits)
+    kk: int = length + k
+    if k >= 0 and kk <= hi:
+        return digits + "0" * k + ".0"
+    if kk > 0 and kk <= hi:
+        return digits[0:kk] + "." + digits[kk:]
+    if kk > -6 and kk <= 0:
+        return "0." + "0" * (0 - kk) + digits
+    e: int = kk - 1
+    es: str = str(e)
+    if e >= 0:
+        es = "+" + es
+    if length == 1:
+        return digits + "e" + es
+    return digits[0:1] + "." + digits[1:] + "e" + es
+
+
+def sj_f32_text(x: float) -> str:
+    """The text serde_json prints for an `f32` whose value is held in `x` (a float that is
+    exactly a binary32 value): the shortest decimal that reads back as the same f32, laid out
+    (`1.7`, `100.0`, `1e-7`, `1.5e+30`). NaN and infinities print `null`."""
+    if x != x:
+        return "null"
+    if x > 3.4028234663852886e38 or x < -3.4028234663852886e38:
+        return "null"
+    sign: str = ""
+    v: float = x
+    if f32_bits(x) >= 2147483648:
+        sign = "-"
+        v = -x
+    if v == 0.0:
+        return sign + "0.0"
+    target: int = f32_bits(v)
+    base: list[str] = _sj_f32_digits(v)
+    digits: str = ""
+    exp: int = 0
+    nd: int = 1
+    while nd <= 9:
+        r: list[str] = _sj_round_digits(base[0], int(base[1]), nd)
+        if f32_bits(float(r[0] + "e" + r[1])) == target:
+            digits = r[0]
+            exp = int(r[1])
+            break
+        up: int = int(r[0]) + 1
+        down: int = int(r[0]) - 1
+        found: bool = False
+        if up > 0 and f32_bits(float(str(up) + "e" + r[1])) == target:
+            digits = str(up)
+            exp = int(r[1])
+            found = True
+        if not found and down > 0 and f32_bits(float(str(down) + "e" + r[1])) == target:
+            digits = str(down)
+            exp = int(r[1])
+            found = True
+        if found:
+            break
+        nd += 1
+    if digits == "":
+        digits = base[0]
+        exp = int(base[1])
+    while len(digits) > 1 and digits[len(digits) - 1] == "0":
+        digits = digits[0:len(digits) - 1]
+        exp += 1
+    return sign + _sj_f32_layout(digits, exp, 13)
+
+
+def sj_f32(x: float) -> SjVal:
+    """A JSON number from an `f32` value (held in a float). Written with `sj_f32_text`; NaN and
+    infinities become null like serde_json does."""
+    if x != x or x > 3.4028234663852886e38 or x < -3.4028234663852886e38:
+        return sj_null()
+    v: SjVal = SjVal(SJ_F32)
+    v.num = sj_f32_text(x)
+    return v
+
+
+def sj_f64(x: float) -> SjVal:
+    """A JSON number from an `f64` (shortest round-trip text); NaN and infinities become null."""
+    if x != x or x > 1.7976931348623157e308 or x < -1.7976931348623157e308:
+        return sj_null()
+    v: SjVal = SjVal(SJ_FLOAT)
+    v.num = str(x)
+    return v
+
+
+def sj_dec_float(d: SjDec, obj: SjVal, key: str, required: bool, default: float) -> float:
+    """An `f64` field: any JSON number (integers included) reads as a float; absent -> default
+    (or failure when required); null or another type -> failure."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        if required:
+            d.ok = False
+        return default
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_INT and v.kind != SJ_FLOAT:
+        d.ok = False
+        return default
+    return float(v.num)
+
+
+def sj_dec_f32(d: SjDec, obj: SjVal, key: str, required: bool, default: float) -> float:
+    """An `f32` field: any JSON number, rounded to binary32 (serde_json reads it as f64 and casts)."""
+    x: float = sj_dec_float(d, obj, key, required, default)
+    return f32_from_bits(f32_bits(x))
+
+
+def sj_dec_u16(d: SjDec, obj: SjVal, key: str, required: bool, default: int) -> int:
+    """A `u16` field."""
+    return sj_dec_uint(d, obj, key, required, default, 65535)
+
+
+def sj_dec_u8(d: SjDec, obj: SjVal, key: str, required: bool, default: int) -> int:
+    """A `u8` field."""
+    return sj_dec_uint(d, obj, key, required, default, 255)
+
+
+def sj_dec_usize(d: SjDec, obj: SjVal, key: str, required: bool, default: int) -> int:
+    """A `usize` field (same range as `sj_dec_u64`)."""
+    return sj_dec_u64(d, obj, key, required, default)
+
+
+def sj_dec_enum(d: SjDec, obj: SjVal, key: str, default: str, allowed: list[str], other: str) -> str:
+    """A unit-variant enum written as a string. Absent -> default. A string in `allowed` is
+    returned; any other string is a failure unless `other` is non-empty (the variant marked
+    `#[serde(other)]`), which is then returned. A non-string is a failure."""
+    i: int = sj_find(obj, key)
+    if i < 0:
+        return default
+    v: SjVal = obj.items[i]
+    if v.kind != SJ_STR:
+        d.ok = False
+        return default
+    for a in allowed:
+        if a == v.s:
+            return v.s
+    if other != "":
+        return other
+    d.ok = False
+    return default
+
+
+def sj_is_null(obj: SjVal, key: str) -> bool:
+    """True when the member is present and JSON null (an `Option` field reading `None`)."""
+    i: int = sj_find(obj, key)
+    return i >= 0 and obj.items[i].kind == SJ_NULL
+
+def sj_dec_no_dups(d: SjDec, obj: SjVal, known: list[str]) -> None:
+    """serde rejects a field that appears twice ("duplicate field"); the parser keeps the last value
+    of a repeated key like serde_json's Map and records the repeated names in obj.dups. Fail when
+    one of the known fields was repeated; repeated unknown keys are ignored like serde does."""
+    for k in obj.dups:
+        for a in known:
+            if a == k:
+                d.ok = False

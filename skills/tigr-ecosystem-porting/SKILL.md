@@ -55,3 +55,10 @@ description: Checklist port project và xây module Tigr.
 - Giữ mục lớn → mục con → bullet ngắn.
 - Xóa hướng dẫn cũ hoặc trùng khi cập nhật.
 - Không thêm lịch sử, version baseline hoặc ví dụ dài.
+
+## 8. Build provenance / toolchain
+
+- Ghi source commit, compiler commit, target và toolchain cho mỗi build.
+- Dùng `.tg` và `daomai run` cho code/test/helper của Tigr.
+- Python chỉ là oracle/host tool khi gate bắt buộc.
+- Compiler cũ hoặc commit không rõ: rebuild trước.

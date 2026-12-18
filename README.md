@@ -12,7 +12,7 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
 | Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, C and C++ include graphs, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
-| Native MCP server | Stdio tools for Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
+| Native MCP server | Stdio tools for compiler capability discovery, Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
 | Shared Tigr core | The reusable API behind the tools. Tigr consumers install the published core with `daomai install tigr-anything` and use `import anything`. See [the core API](#api-reference). |
 
@@ -181,8 +181,13 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | `rank_python_profile` | `root`, `files`, `profile`, optional `sourceRoot` and `entries` | Reads an existing CPython `.pstats` file and returns the same structured hotspot and candidate report as CLI `profile-python`. |
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
 | `diff_library_recordings` | `reference`, `candidate` | Match boolean and the same library-call mismatch report as CLI `diff-library`. |
+| `compiler_capabilities` | none | The compiler MCP contract: stdio transport, `mcp` feature, `ui-debug` implication and DaomaiUI inspector server. |
 
-The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
+The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. `compiler_capabilities` identifies the paired compiler through `daomai mcp --json`; the compiler-wide feature `mcp` implies `ui-debug`, including manifest builds. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
+
+For a direct compiler check, run `daomai mcp --json`. For an MCP-selected
+DaomaiUI build, pass `--features mcp`; the compiler accepts this built-in
+feature for standalone and manifest builds and activates `ui-debug`.
 
 ## Install and use the Tigr core
 

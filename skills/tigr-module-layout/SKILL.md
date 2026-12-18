@@ -68,3 +68,10 @@ tigr_example/
 - Giữ cấu trúc mục → mục con → bullet ngắn.
 - Xóa hướng dẫn cũ, trùng hoặc obsolete.
 - Không thêm lịch sử dài hoặc version baseline.
+
+## 8. Build provenance / toolchain
+
+- Artifact ghi module/project commit, compiler commit, target và toolchain.
+- Dùng `.tg` và `daomai run` thay cho Python trong workflow Tigr.
+- Python chỉ dùng khi gate ngoài cần oracle/host tool.
+- Source mới hơn compiler: rebuild trước khi test/release.

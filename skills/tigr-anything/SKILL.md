@@ -70,3 +70,12 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Giữ cấu trúc mục lớn → mục con → bullet ngắn.
 - Cập nhật mục lục khi thêm mục.
 - Xóa nội dung cũ, trùng hoặc obsolete.
+
+## 10. Build provenance / toolchain
+
+- `--version` hoặc help phải hiện version, source commit và dirty/clean.
+- Artifact ghi commit, target, toolchain và thời điểm build.
+- Source mới hơn compiler: rebuild compiler trước.
+- Dùng source/test/helper `.tg` và chạy bằng `daomai run`.
+- Python chỉ dùng khi gate ngoài bắt buộc làm oracle/host tool.
+- Không dùng binary, cache hoặc seed không rõ commit.
