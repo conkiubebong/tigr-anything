@@ -139,6 +139,15 @@ verify the process image path (and, where available, its hash) before sending
 events. If the provenance cannot be proved, discard the artifact and rerun it;
 do not tune the port to match a stale executable.
 
+### UI-porting pitfall: displayed metadata is part of UI state
+
+Version, model, serial, connection and status strings can occupy enough pixels
+to dominate a raster diff even when every widget bound is correct. Before
+changing layout or typography, compare the source and port's metadata inputs
+and build them from the same fixture. If a value is intentionally dynamic,
+freeze it in the fixture or mask only that documented region; never replace a
+real value with a hard-coded string merely to improve a screenshot score.
+
 ### UI-porting pitfall: verify font units before tuning layout
 
 When a raster diff is concentrated in text-heavy panels, inspect the target
