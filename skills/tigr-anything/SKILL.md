@@ -101,6 +101,14 @@ Record device count, process lifetime, build hash, and cache-clearing command
 with every screenshot/MCP transcript. Verify the smallest, largest, and
 reconnect states before marking a responsive view ported.
 
+When comparing two fresh profiles, copy every source preference that changes
+the visible control tree, not only tile sizes. In particular, preserve pinned
+quick-button order and visibility (`panelPins`, search/speed toggles), theme,
+locale, filters, and panel-collapse state. Otherwise a missing button can be
+mistaken for a renderer/layout regression, and a passing 3-device capture can
+hide a state mismatch. Record the preference keys and effective values in the
+capture manifest.
+
 ### UI-porting pitfall: semantic parity is not raster parity
 
 A passing self-test, inspector tree, or hit-test replay does not prove that the
