@@ -330,3 +330,15 @@ only in placement (docked vs. overlay-over-the-device-image), never in
 content. The simplified single-device panel was an unjustified deviation,
 not a deliberate original design choice — found only by grepping the
 original source for every call site of the shared widget.
+
+**Example — Control Zoom must own the scrcpy tier path:**
+The Windows Tigr port initially changed only `large_idx`, so the large picture
+grew on the desktop while the scrcpy encoder stayed at its launch
+`max_size/max_fps`. The Rust path is `LargeViewerGuard → Device::large_open /
+apply_tier → TYPE_CHANGE_VIDEO_SETTINGS`; a UI-only size change is not a port.
+Keep tier state beside the live socket, serialize type-100/102 packets through
+the same single writer as touch/key input, snapshot the socket and reconnect
+generation, and retry settings deferred until the first media packet. A zoom
+selftest is insufficient until a native build and an observed control packet
+prove the encoder path is live; never write control bytes directly from the UI
+or use `wm size` as a substitute for scrcpy tier settings.
