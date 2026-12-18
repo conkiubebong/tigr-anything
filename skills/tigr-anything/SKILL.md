@@ -193,6 +193,17 @@ headroom); a valid 18 MB package must not fail because the client is capped at
 16 MiB. A downloaded ZIP is not clean-install evidence until the same public
 CLI installs it in an empty tree.
 
+### UI-porting pitfall: physical-device smoke needs an action and stop ledger
+
+For ADB or hardware-backed UI checks, record each endpoint's transport/state
+(USB, emulator, Recovery/TWRP), whether every command was read-only, the exact
+binary/profile, sample timestamps and the harness stop reason. Do not combine a
+Recovery inventory probe with reboot, wipe or other mutating actions unless the
+test explicitly requires them and has a rollback plan. A process exit caused by
+the measurement harness stopping its child is not an application crash; classify
+it separately from a native fault. A short physical smoke supplements but does
+not replace the long, multi-device acceptance run.
+
 ### UI-porting pitfall: parent hitboxes can steal child events
 
 When a panel uses a parent drag-selection region around tag chips, headers, or
