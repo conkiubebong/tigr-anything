@@ -93,6 +93,16 @@ Record device count, process lifetime, build hash, and cache-clearing command
 with every screenshot/MCP transcript. Verify the smallest, largest, and
 reconnect states before marking a responsive view ported.
 
+### UI-porting pitfall: semantic parity is not raster parity
+
+A passing self-test, inspector tree, or hit-test replay does not prove that the
+pixels match the source. Feed fresh same-state captures directly to a comparator
+and report dimensions, exact-pixel rate, mean/p95 channel error, and regional
+error (for example Wall, large-view, and control-panel crops). If a large-view
+region matches but text, icons, or a panel region does not, keep the visual gate
+OPEN and inspect font/icon assets, clipping, DPI and state before changing
+spacing blindly. Never reuse a stale PNG/PPM beside a newer build as evidence.
+
 ### UI-porting pitfall: source version is not a released dependency
 
 Do not pin an application to a module version merely because the local
