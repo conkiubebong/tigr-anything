@@ -183,6 +183,16 @@ valid manifest. Record the exact compiler version, repository alias, HTTP
 route used, and final error; do not call a direct ZIP download a clean-install
 pass.
 
+Also verify the immutable tag manifest itself. A release tag may contain an
+older `update.json` whose `latest` points at a newer version but whose
+`versions` object does not contain that version yet. The installer must resolve
+that exact version from the public `main/update.json` only after confirming the
+module name, while still enforcing the canonical release URL and SHA-256. Keep
+the archive-size limit above the largest published module (with a bounded
+headroom); a valid 18 MB package must not fail because the client is capped at
+16 MiB. A downloaded ZIP is not clean-install evidence until the same public
+CLI installs it in an empty tree.
+
 ### UI-porting pitfall: parent hitboxes can steal child events
 
 When a panel uses a parent drag-selection region around tag chips, headers, or
