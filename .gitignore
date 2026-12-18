@@ -4,3 +4,4 @@ __tgcache__/
 __pycache__/
 *.exe
 *.zip
+out/
