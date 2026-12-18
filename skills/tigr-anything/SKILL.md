@@ -38,6 +38,10 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 
 - Chạy gate đúng target: Windows, Linux, Android, Web.
 - UI debug: build → inspect → screenshot → replay → stress.
+- UI test source lives under the project root `test/<feature>/`; do not scatter UI test `.tg` files under `app/`, `src/`, or feature implementation directories. Keep one feature/action per subdirectory and put dumps, screenshots, logs and temporary binaries under ignored `work/`.
+- Run each UI case with `daomai run` from its `.tg` entrypoint. A UI case must launch or attach to the real app, perform the requested click/touch/key action, then collect a bounded UI tree/accessibility dump and screenshot before asserting the result.
+- Prefer the DaomaiUI inspector MCP for native tree/screenshot evidence. Use `ui.click`/scenario only when the connected inspector exposes interaction; otherwise drive the native window through the real input harness and record that limitation instead of claiming MCP click coverage.
+- Store the exact executable path/hash, compiler/module commit, test command and dump paths in the test result; never treat a static import check as a UI runtime test.
 - Production: build không debug → smoke → scan.
 - Ghi command, version, artifact, checksum, kết quả.
 - Không gọi structural check là runtime test.

@@ -42,3 +42,12 @@ Agent không được:
 Agent chỉ được:
 - Build pass + commit → 1 dòng: `✅ tigr_xxx committed (N tests pass)`
 - Fail → 2 dòng: lý do ngắn + lệnh fix cần chạy.
+
+## UI test ownership
+
+- Agent port UI phải đặt case `.tg` trong `test/<feature>/`, không tạo test rải
+  trong thư mục source. Mỗi agent sở hữu một feature folder và một focused case.
+- Báo cáo phải kèm `daomai run` command, native build/hash, UI dump/screenshot
+  path dưới `work/ui-tests/`, và phân biệt rõ inspector-only với real click/input.
+- Agent chính review/import wiring rồi chạy lại case từ project root; không merge
+  chỉ vì agent test một helper thuần hoặc dump cây mà chưa có hành động UI.

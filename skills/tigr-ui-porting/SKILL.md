@@ -226,6 +226,32 @@ mistakes below):
    mark a screen DONE/VERIFIED without runtime screenshot evidence — mark it
    BLOCKED or UNVERIFIED instead if a real build/screenshot could not be taken.
 
+## Central UI test layout and DaomaiUI MCP
+
+Keep UI interaction cases out of implementation trees. Use this layout:
+
+```text
+test/
+└── <feature-name>/
+    ├── test_<case>.tg
+    └── README.md              # optional: fixture/state and expected dump
+work/ui-tests/<feature-name>/  # ignored screenshots, trees, logs and binaries
+```
+
+- Each `.tg` case is runnable with `daomai run`; it must exercise the native app or
+  an explicitly named native test harness, not only call a pure helper.
+- Reproduce the real interaction (`ui.click`, touch, key, drag or the native
+  input equivalent), wait for the render/update boundary, then dump the bounded
+  inspector tree/accessibility tree and screenshot. Assert both the state change
+  and the visible result.
+- The native DaomaiUI MCP may expose read-only `ui.inspect_tree`,
+  `ui.accessibility_tree` and `ui.screenshot`; the Web bridge additionally exposes
+  `ui.click`/`ui.scenario`. Do not claim native `ui.click` evidence when the
+  connected server only provides read-only tools; use real native input injection
+  and record the capability set.
+- Keep test fixtures and output under `test/` and ignored `work/` respectively;
+  never create ad-hoc test files beside production `.tg` modules.
+
 ## Runtime performance parity
 
 A faithful port also preserves runtime behavior, not just appearance. Where
