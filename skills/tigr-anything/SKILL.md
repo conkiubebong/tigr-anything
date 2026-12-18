@@ -68,6 +68,14 @@ and without instrumentation, record the timing budget and first-paint result,
 and either provision a justified bounded budget or fix the instrumentation
 overhead; never hide the timeout by dropping the scenario.
 
+For Linux native replay under a private X server, validate the harness contract
+before blaming the port: pass the X11/XKB roots in the wrapper's documented
+order, let the wrapper append its XKB argument exactly once, and check for
+stale `/tmp/.X11-unix`/Xvfb processes or sockets. A runner that exits before
+the Python scenario emits output is an incomplete environment check, not a
+candidate UI failure; preserve the command, exit code, and clean-environment
+state, then rerun before assigning a port gap.
+
 Before declaring visual parity, inventory the original's font and icon assets
 as first-class dependencies. A generic text-letter placeholder for an icon can
 keep semantic tests green while producing a large raster mismatch in headers,
