@@ -155,6 +155,13 @@ hashed yet still be un-installable by the public CLI. Verify the canonical
 repository/name/tag/ZIP URL and the API digest with a fresh `daomai install`
 in an empty project before promoting the lockfile.
 
+Repeat that check with the released compiler after an API-rate-limit response:
+the CLI may fall back from GitHub Releases to raw `update.json`, and renamed
+underscore/hyphen repositories can make that fallback reject an otherwise
+valid manifest. Record the exact compiler version, repository alias, HTTP
+route used, and final error; do not call a direct ZIP download a clean-install
+pass.
+
 ### UI-porting pitfall: parent hitboxes can steal child events
 
 When a panel uses a parent drag-selection region around tag chips, headers, or
