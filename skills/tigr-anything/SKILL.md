@@ -149,6 +149,12 @@ tree. If any of those disagree (for example, a tag exists but its release
 asset returns 404), keep the older verified package and record the mismatch as
 an OPEN release gate instead of using `--path` or a local checkout as evidence.
 
+Check the installer’s exact asset contract as well: a raw `releases/` ZIP or
+an API asset without a `sha256:` digest may be downloadable and correctly
+hashed yet still be un-installable by the public CLI. Verify the canonical
+repository/name/tag/ZIP URL and the API digest with a fresh `daomai install`
+in an empty project before promoting the lockfile.
+
 ### UI-porting pitfall: parent hitboxes can steal child events
 
 When a panel uses a parent drag-selection region around tag chips, headers, or
