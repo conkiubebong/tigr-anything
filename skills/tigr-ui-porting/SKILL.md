@@ -342,3 +342,12 @@ generation, and retry settings deferred until the first media packet. A zoom
 selftest is insufficient until a native build and an observed control packet
 prove the encoder path is live; never write control bytes directly from the UI
 or use `wm size` as a substitute for scrcpy tier settings.
+
+**Example — edge controls need inverse geometry and hit-test parity:**
+When a control is positioned by a persisted fractional edge coordinate, port both
+the forward and inverse geometry. A button that draws at the saved position but
+still hit-tests its old corner is not equivalent. Drag state must be visible
+while moving and committed only on release; adjacent SpeedUD badges must share
+the same edge layout and disappear with the zoom-hidden preference. Build the
+real Windows target after adding these helpers because a selftest that only
+checks `large` state will not catch a stale or overlapping hit box.
