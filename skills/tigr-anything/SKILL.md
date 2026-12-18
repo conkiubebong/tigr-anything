@@ -1,59 +1,72 @@
 ---
 name: tigr-anything
-description: Plan a port of a library or application to standalone Tigr, inspect Rust, Go and Python sources, and check the candidate against recorded original behavior. Use when the requested deliverable is a Tigr port or verified migration plan.
+description: Checklist port project/module Tigr và DaoMaiUI.
 ---
 
-# Tigr Anything
+# Tigr-anything
 
-The toolkit root is two folders above this skill's folder. Its `bin/` holds the `tigr-anything` CLI (`tigr-anything.exe` on Windows); call it by full path when the steps below say `tigr-anything`. An installed toolkit also has `bin/tigr-unit` (`tigr-unit.cmd` on Windows) and its own compiler in `daomai/`. When the root is a source checkout, run `python adapters/python/tigr_unit.py` in place of `tigr-unit` and build the CLI as the README describes.
+## 1. Project
 
-1. Identify the original's public boundary and obtain repeatable behavior observations. For a closed-source original, look for a license-compatible open-source implementation of the same feature and check the required behavior before using it as a source.
-2. For a Rust crate, run `tigr-anything analyze-rust PROJECT_ROOT [ENTRY.rs]`. Port dependencies in wave order, group cycles together, and inspect unresolved paths and review notes before trusting the order. Use an explicit entry for a nonstandard Cargo target. For Python, run `tigr-anything analyze-python PROJECT_ROOT [--source-root DIR] [--entry FILE]... FILE...` with the source inventory. Check its recognized entries, external imports and test references. For Go, use `tigr-anything analyze-go PROJECT_ROOT --target GOOS GOARCH FILE...` with an explicit inventory. Supply additional tags with `--tag`, including applicable version and feature tags. Review excluded files, unresolved module imports and build constraints against the original package loader.
-   If an unresolved import has no installed Tigr equivalent, hand it to
-   `tigr-ecosystem-porting`: search the Tigr catalog and other Tigr GitHub
-   repos first, then evaluate compatible Rust/Go implementations (or a
-   documented multi-source synthesis), create/update and release the module,
-   install the released package, and resume this dependency wave. Do not mark
-   the application complete with a local `--path` dependency or an unresolved
-   import.
-3. Write the implementation in Tigr. Test that the consumer runs independently with the original implementation and its runtime absent. Keep the original as a verification oracle.
-4. For a library, call the Tigr API via its import and compare exact results, errors, supported post-call arguments and observed output. For signed-integer library calls, use a TAU1 native harness and `record-library` to save a stable suite. Run `verify-library` against the saved reference, or use `diff-library` for two completed suites. For CLI ports, use the native CLI to `record` the original, `replay` the candidate, and `gate` the pair against the saved reference. When both recordings already exist, `diff` compares them directly. Exit 1 signals a mismatch or measured regression. Exit 2 signals an incomplete check.
-5. When choosing a Python hotspot, use the native CLI `profile-python` with a fresh stats path, the static file inventory, and a representative workload. If a `.pstats` file already exists, use MCP `rank_python_profile` with the same inventory. Use `candidates` to prioritize investigation. Check behavior before accepting a performance result. Choose a representative workload, compare on the same host with declared build settings, and report measured counters and their scope. Keep correctness and safety guarantees intact.
+- Xác định source, target, base SHA, owner.
+- Tạo `codex/<project-slug>` hoặc fork.
+- Ghi compiler, lock, target matrix, port gaps.
+- Không trộn fix compiler/module vào project.
 
-To replace one Python, Go or Rust function inside an application, run `tigr-unit` in this order: `bridge MODULE FUNCTION`, `record UNIT`, write `port.tg`, `diff UNIT`, `gate UNIT`, then `enable UNIT` (`disable UNIT` reverts). Never call a port done before `gate` passes. `bridge` takes a `.py`, `.go` or `.rs` file. `record` runs the real code, so work on a copy if it has side effects; if it needs the application's packages, run `adapters/python/tigr_unit.py` with the application's own Python. Generated inputs are random: pass `record --inputs FILE` (one JSON argument array per line) with values that reach the function's real cases. Use DaoMai 0.2.4 or later, which raises library runtime faults as exceptions; raise the same exception and message as the original.
+## 2. Module
 
-Go and Rust units take integers of any width, floats, bool, strings, slices or vectors and string-keyed maps. A returned `error` or `Err(String)` is observed as `ValueError` with the same text. Methods, generics, structs, interfaces and UI types are not supported: port those by hand and verify at a boundary you can record. The enabled port runs on Windows x64 (other builds keep the original); rebuild the program after `enable`. Go needs the `go` command (or `GO`), Rust needs `cargo` (or `CARGO`). Calls to one Rust or Go unit are serialized, so do not port a function whose speed depends on running in parallel, and measure before keeping a small one: crossing the boundary costs more than a trivial function saves.
+- Tra catalog trước khi viết mới.
+- Cập nhật module cùng lĩnh vực trước khi tạo module mới.
+- Module mới dùng tên `tigr_<name>` và layout chuẩn.
+- Module riêng của contributor là nguồn bên ngoài.
 
-When MCP is available, call `compiler_capabilities` to read the compiler contract, then use `analyze_rust`, `analyze_go`, `analyze_python`, `diff_recordings` or `diff_library_recordings` with the equivalent paths. Use the Python tool's `groups` and `units` fields to read dependency waves and blockers programmatically. The tool response includes the report and, for comparison, a `matched` boolean.
+## 3. Dependency
 
-Read `README.md` in the toolkit root (the source repository's README is the full reference) for CLI build instructions, native record/replay APIs, and supported measurement scopes. The analyzers use lexical source facts. Verify any configuration, generated types, re-exports, and dependencies that require Cargo or compiler resolution.
+- Tìm crate Rust/package Go phù hợp.
+- Chỉ dùng MIT, Apache-2.0, BSD, ISC hoặc Zlib.
+- Ghi source, commit, license, API và platform.
+- Không đưa secret/private code/private endpoint vào repo.
 
-## UI application porting
+## 4. Branch / fork / PR
 
-Use the **tigr-ui-porting** skill (`skills/tigr-ui-porting/SKILL.md`): status gates (PORTED→TESTED→WIRED→BUILT→VERIFIED→DONE), execution chain grep, native build rule, screenshot comparison, wave checklist, common mistakes.
+- Dùng `codex/<project-or-module-slug>`.
+- Fetch và kiểm tra `main` trước khi tạo branch.
+- Contributor làm branch/fork rồi mở PR.
+- Owner duyệt và merge repo chính.
+- Giữ dirty worktree và useful commit của agent khác.
 
-For DaoMaiUI testing, verify the release ZIP against the published SHA-256
-and record the compiler version. DaoMai v0.2.29 and DaoMaiUI v0.3.22 are the
-current verified Windows baseline. The v0.3.22 ZIP may embed older metadata, so
-pin it from the published release entry and asset digest rather than trusting
-embedded metadata. Run `daomai mcp --json`,
-build the app test target with `--features mcp` (which implies `ui-debug`), and
-use the UI adapter's `tools/list` to discover its capabilities. The published DaoMaiUI native stdio adapter reads
-the widget and accessibility trees of a token-protected loopback inspector.
-Use hidden pointer tests for input coverage when that adapter is read-only.
-Smoke-test a separate production build with the inspector feature omitted.
+## 5. Test / gate
 
-### UI-porting pitfall: evolving MCP tool lists
+- Chạy gate đúng target: Windows, Linux, Android, Web.
+- UI debug: build → inspect → screenshot → replay → stress.
+- Production: build không debug → smoke → scan.
+- Ghi command, version, artifact, checksum, kết quả.
+- Không gọi structural check là runtime test.
 
-Do not make an application inspector test require an exact `tools/list` count
-when the DaoMaiUI release documents compatibility aliases. Newer native
-releases may advertise `ui.inspect_tree`, the legacy `ui_snapshot` alias, and
-`ui.accessibility_tree` together. Discover the advertised array, assert the
-required compatibility tool and its `readOnlyHint`, and separately reject
-unknown mutating calls. Record the exact module version and transcript. A
-failure such as `expected one MCP tool` can therefore indicate a stale app
-test against a newer, valid module rather than a UI-port regression.
+## 6. Merge / release
 
-## Project layout
+- Chỉ merge sau khi diff, license và gate đạt.
+- Test lại trên `main` sau owner merge.
+- Release chính thức chỉ từ `main` đã duyệt.
+- Ưu tiên GitHub Action.
+- Rate-limit: đóng ZIP + SHA-256 rồi release thủ công.
+- Cài artifact bằng `daomai install` và smoke test.
+- Contributor được release repo riêng, không gọi là release chính thức.
 
-Use the **tigr-repository-layout** skill (`e:\github\Tigr\skills\tigr-repository-layout\SKILL.md`): library, platform module, toolkit, application, large application (8–12 top-level folders).
+## 7. Catalog
+
+- Chỉ cập nhật catalog sau release chính thức.
+- Chạy `catalog\build_catalog.ps1`.
+- Không sửa catalog bằng tay.
+
+## 8. Cleanup
+
+- Branch đang làm: giữ.
+- Branch hữu ích xong: owner merge → test → xóa branch/worktree.
+- Branch vô ích: xóa sau khi kiểm tra unique work.
+- Blocker/review ngoài: giữ branch và ghi lý do.
+
+## 9. Skill maintenance
+
+- Giữ cấu trúc mục lớn → mục con → bullet ngắn.
+- Cập nhật mục lục khi thêm mục.
+- Xóa nội dung cũ, trùng hoặc obsolete.
