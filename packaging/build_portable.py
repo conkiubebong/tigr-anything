@@ -75,7 +75,17 @@ def _bundle(args, target, platform_dir, suffix, work):
     src.mkdir()
     for component in ("anything", "cli", "mcp", "tooling"):
         shutil.copytree(SOURCE / component, src / component)
-    json_source = (args.json_module / "tigr_json.tg").read_bytes()
+    json_path = args.json_module / "tigr_json.tg"
+    if not json_path.is_file():
+        json_path = args.json_module / "tigr_json" / "__init__.tg"
+    if not json_path.is_file():
+        raise FileNotFoundError(f"missing tigr_json source in {args.json_module}")
+    license_path = args.json_module / "LICENSE"
+    if not license_path.is_file():
+        license_path = args.json_module / "tigr_json" / "LICENSE"
+    if not license_path.is_file():
+        raise FileNotFoundError(f"missing tigr_json license in {args.json_module}")
+    json_source = json_path.read_bytes()
     (src / "tigr_json.tg").write_bytes(json_source)
     (src / "tooling/toolkit_version.tg").write_text(
         f'TOOLKIT_VERSION: str = "{args.version}"\n', encoding="utf-8"
@@ -100,7 +110,7 @@ def _bundle(args, target, platform_dir, suffix, work):
         f"bin/{mcp.name}": mcp.read_bytes(),
         "LICENSE-APACHE": (SOURCE / "LICENSE-APACHE").read_bytes(),
         "LICENSE-MIT": (SOURCE / "LICENSE-MIT").read_bytes(),
-        "licenses/tigr-json-MIT": (args.json_module / "LICENSE").read_bytes(),
+        "licenses/tigr-json-MIT": license_path.read_bytes(),
         "skills/tigr-anything/SKILL.md": (SOURCE / "skills/tigr-anything/SKILL.md").read_bytes(),
         "README.md": (SOURCE / "packaging/PORTABLE.md").read_bytes(),
     }
@@ -126,7 +136,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--daomai", required=True, type=Path)
-    parser.add_argument("--json-module", required=True, type=Path, help="directory with tigr_json.tg and its license")
+    parser.add_argument("--json-module", required=True, type=Path, help="tigr-json source directory (legacy tigr_json.tg or tigr_json/__init__.tg)")
     parser.add_argument("--runtime", type=Path, help="additional native runtime search directory")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
