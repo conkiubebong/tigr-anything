@@ -351,3 +351,12 @@ while moving and committed only on release; adjacent SpeedUD badges must share
 the same edge layout and disappear with the zoom-hidden preference. Build the
 real Windows target after adding these helpers because a selftest that only
 checks `large` state will not catch a stale or overlapping hit box.
+
+**Example — Device Control actions need one boundary per function:**
+The Rust Device Control panel contains many independent actions. Porting several
+rows into one large Windows handler makes missing dialogs and stale hit-tests
+hard to isolate. Give each action its own `.tg` adapter and focused test, then
+keep the platform panel responsible only for import, state ownership, and modal
+dispatch. A passing native build of the panel is not evidence that every row
+opens; test each action's open/close/error path separately and record physical
+ADB behavior as a distinct gate.
