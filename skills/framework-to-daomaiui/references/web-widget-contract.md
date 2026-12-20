@@ -87,6 +87,10 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với cử chỉ trên pane cuộn lồng, đo riêng ngưỡng nhận kéo, trục được giữ, offset sau khi nhả và hành vi chạm ngắn. Replay bắt đầu trên nhãn thụ động, nút bấm và ô có kéo riêng. Thử cả down/move/up chia nhiều frame và gộp một frame qua MCP. Dùng `begin_scroll(..., pan_axis=...)` cho pane DaoMaiUI cần nhận drag xuyên widget, rồi kiểm ảnh đứng yên và RAM khi lặp.
 
+- Khi kiểm cả tab, chụp ở vị trí cuộn mặc định rồi chụp từng vùng ẩn ở trạng thái riêng. Nếu inspector giới hạn kích thước crop, chụp các dải cùng viewport và lưu manifest vị trí để xác nhận ảnh phủ kín. So sai số tổng và sai số từng pane để một phần rộng đồng màu không che lỗi ở toolbar hoặc form.
+
+- Với hàng radio hay toolbar, lấy chiều rộng tối thiểu của chữ, khoảng cách giữa các mục và độ cao từng hàng sau khi xuống dòng. Ngưỡng chiều cao mặc định của layout native có thể chèn thêm chỗ trống dù nhãn vẽ đúng. Khi đo text bằng hàm trả list dòng, giữ kết quả vào biến rồi mới tính số dòng và lặp stress để kiểm thu hồi.
+
 ### Mẫu replay cho chuyển động
 
 | Lượt | Đo và kiểm | Ví dụ với hộp thoại |
