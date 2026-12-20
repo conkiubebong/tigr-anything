@@ -114,6 +114,8 @@ Khi đo nút thật, chọn đúng phần tử nhận click trước. Mở bốn
 
 Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → Save`, neo phải 16 CSS px, dưới nội dung cuộn, cùng baseline với Cancel, xuống hàng dưới breakpoint đã đo. Gắn selector và ảnh crop chứa ít nhất một cạnh neo. Lưu tọa độ CSS px trong ảnh tham chiếu và giá trị DPR riêng. Đối chiếu theo tọa độ vùng nội dung native và quy đổi DPI một lần trước khi so ảnh.
 
+- Với thanh trạng thái hoặc header có viền một pixel, đối chiếu cả rect của nhãn và vùng pixel thực của chữ. Nếu mọi nhóm chữ lệch cùng một hàng, kiểm phần không gian bên trong viền và quy tắc làm tròn baseline tại DPI đang đo trước khi đổi font hoặc khoảng cách từng nhóm. So crop cùng dữ liệu và cùng trạng thái kết nối ở các độ rộng desktop.
+
 ## Checklist những chỗ dễ sót
 
 - Với form tự lưu, đo vị trí vùng phản hồi ở trạng thái rỗng, chờ lưu, thành công và lỗi. So tọa độ các card ở cùng offset trước và sau phản hồi. Nếu footer có rect mà cuối vùng cuộn vẫn cắt nó, đối chiếu chiều cao scroll đã đo với clip thật. Trong DaoMaiUI, `add_space` ở cuối chỉ dịch con trỏ bố cục; cấp phát khoảng lề cuối bằng `allocate` khi lề đó phải nằm trong chiều dài có thể cuộn.
