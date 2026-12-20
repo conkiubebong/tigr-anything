@@ -65,6 +65,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với biểu đồ canvas có dữ liệu live, đo các góc hoặc điểm thực ở mốc thời gian cố định trong fixture. Đo riêng lúc khởi tạo và lúc cập nhật. Thử dữ liệu mới đến giữa chuyển động, kể cả khi đích của một ranh giới giữ nguyên. Kiểm hai cung kề nhau dùng cùng ranh giới và chú giải báo cùng số liệu với bản nguồn.
 
+- Với đồ thị thời gian, đo miền trục, tick, tọa độ điểm và đáy vùng tô từ chart đang chạy. Thử dãy chỉ có một mẫu, toàn số 0, và một mẫu thiếu ở giữa. Giữ rõ mẫu thiếu khi nội suy. Trục theo thứ tự mẫu và trục theo thời gian tuyệt đối có thể cho hình dạng rất khác nhau dù dữ liệu giống nhau.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
