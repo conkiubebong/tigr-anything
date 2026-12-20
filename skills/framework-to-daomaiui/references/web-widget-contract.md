@@ -81,7 +81,7 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với các thẻ đặt cạnh nhau, đo track ngoài, padding trong, chiều cao stretch và min-content từng cột. Dùng ảnh cùng viewport và neo theo một heading hoặc thẻ. Để đối chiếu bố cục tĩnh, dừng chuyển động của chart sau khi feed mẫu rồi mới chụp. Đối chiếu trạng thái động bằng lượt capture riêng.
 
-- Nếu stress của một lần đổi layout làm số khối sống tăng theo số khung, dựng riêng từng lớp layout 30 và 300 vòng rồi so `class_def`/`class_refs` trong MIR. Lớp lớn chứa các danh sách token có thể bị compiler bỏ mask thu hồi. Kiểm lại sau khi tách bộ đo khỏi phần bố cục, gồm phép đổi font/DPI và stress nhiều khung của màn hình thật.
+- Nếu stress của một lần đổi layout làm số khối sống tăng theo số khung, dựng riêng từng lớp layout 30 và 300 vòng rồi so `class_def`/`class_refs` trong MIR. Lớp lớn chứa các danh sách token có thể bị compiler bỏ mask thu hồi. Kiểm lại sau khi tách bộ đo khỏi phần bố cục, gồm phép đổi font/DPI và stress nhiều khung của màn hình thật. Nếu chuỗi động nằm trong list truyền vào constructor, đối chiếu literal inline với cùng list gán biến. Hai đường hạ MIR có thể có số khối sống khác nhau.
 
 ### Mẫu replay cho chuyển động
 
