@@ -57,6 +57,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với opacity của cả pane, ghép nền, chữ và các lớp con thành một nhóm trước khi hòa với nền ngoài. Kiểm hai hình chồng nhau ở giữa transition và đối chiếu vẽ lại vùng nhỏ với vẽ toàn khung. Giữ chrome cố định và cho vùng bấm di chuyển cùng nội dung. Đo riêng raster và RAM của bộ đệm khi hiệu ứng đang chạy.
 
+- Khi vùng fade chỉ nằm trên một màu nền đục cố định, dùng fast path nền đồng nhất nếu renderer hỗ trợ. Đối chiếu từng pixel với đường lưu nền ở tất cả tab và viewport cần dùng, kể cả giữa animation. Đo thời gian raster và bộ nhớ theo cùng khung hình và vùng vẽ.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
