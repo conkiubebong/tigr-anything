@@ -77,6 +77,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với tooltip biểu đồ, lấy mẫu hiển thị ở hai mép, giữa hai điểm, ở mẫu thiếu và khi rời vùng vẽ. Đo hộp sau khi throttle và transition đã ổn định để không ghi nhầm tọa độ cũ. Đo màu marker riêng vì thư viện có thể lấy từ palette khác với màu nét. Replay cùng tọa độ qua cây trợ năng và ảnh để kiểm cả nội dung, vị trí và cách đổi phía khi sát mép.
 
+- Khi đồ thị đường xuất hiện dần, ghi riêng hình học đường, đáy vùng tô và clip của nhóm series ở mỗi mốc. Nếu điểm giữ nguyên nhưng clip mở rộng, dùng chung clip cho đường và vùng tô. Khi thêm mẫu, đo điểm mới có bắt đầu ngoài vùng vẽ hay không, cách ghép điểm cũ/mới và nguồn tọa độ khi đổi đích giữa chừng. Dùng số đo đó để chọn nội suy và test.
+
 ### Mẫu replay cho chuyển động
 
 | Lượt | Đo và kiểm | Ví dụ với hộp thoại |
