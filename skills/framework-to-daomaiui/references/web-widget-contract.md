@@ -59,6 +59,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Khi vùng fade chỉ nằm trên một màu nền đục cố định, dùng fast path nền đồng nhất nếu renderer hỗ trợ. Đối chiếu từng pixel với đường lưu nền ở tất cả tab và viewport cần dùng, kể cả giữa animation. Đo thời gian raster và bộ nhớ theo cùng khung hình và vùng vẽ.
 
+- Với ô nhập nhiều dòng, đo cả inset và khoảng cách từ baseline dòng này đến dòng kế. Kiểm vị trí con trỏ khi bấm vào dòng sau, số dòng nhìn thấy và vị trí IME ở nhiều DPI. Dùng pitch chung cho vẽ chữ, hit test, cuộn và IME.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
