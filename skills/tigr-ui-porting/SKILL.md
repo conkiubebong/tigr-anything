@@ -45,6 +45,8 @@ not what "looks close enough". Do not simplify the layout, approximate geometry,
 invent new visual styles, or add containers/margins/borders/panels that do not
 exist in the original.
 
+For a browser-based source, use the [Web → DaoMaiUI workflow](../framework-to-daomaiui/references/web-to-daomaiui.md) to capture comparable fixtures, viewports and input sequences.
+
 ## Extract the design system before touching code
 
 Before writing or changing any Tigr UI code, read the original source (and, where

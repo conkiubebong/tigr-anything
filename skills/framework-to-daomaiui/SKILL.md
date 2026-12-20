@@ -180,12 +180,12 @@ partial), **`LayoutJob` rich text** (→ `widgets/rich_label`, simple markup onl
 
 ---
 
-## Source: web / DOM / Tauri (stub — fill when first ported)
+## Source: web / DOM / Tauri
 
-Retained + CSS. Richest layout source → target the **DSS stylesheet engine**
-(closest conceptual match). The Flexbox/Grid gap bites hardest here. Invert
-control: DOM tree → per-frame rebuild; CSS variables → DSS tokens; event
-listeners → per-frame `UiResponse` reads.
+Đọc [quy trình port Web sang DaoMaiUI](references/web-to-daomaiui.md) khi
+nguồn dùng HTML/CSS, kể cả giao diện Tauri. Chuẩn bị fixture và số đo từ
+trình duyệt trước khi viết widget. Dùng DSS cho token giao diện và đối
+chiếu hành vi bố cục, vùng cuộn, focus và sự kiện trên native.
 
 ## Source: Qt5/6 (stub)
 

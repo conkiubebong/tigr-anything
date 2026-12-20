@@ -38,6 +38,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 
 - Chạy gate đúng target: Windows, Linux, Android, Web.
 - UI debug: build → inspect → screenshot → replay → stress.
+- Port từ HTML/CSS sang DaoMaiUI: dùng [quy trình Web → DaoMaiUI](../framework-to-daomaiui/references/web-to-daomaiui.md) để đo bản web đang chạy, hoàn thiện từng tab và kiểm tra cả widget ẩn, API thật, resize và RAM.
 - UI test source lives under the project root `test/<feature>/`; do not scatter UI test `.tg` files under `app/`, `src/`, or feature implementation directories. Keep one feature/action per subdirectory and put dumps, screenshots, logs and temporary binaries under ignored `work/`.
 - Run each UI case with `daomai run` from its `.tg` entrypoint. A UI case must launch or attach to the real app, perform the requested click/touch/key action, then collect a bounded UI tree/accessibility dump and screenshot before asserting the result.
 - Prefer the DaomaiUI inspector MCP for native tree/screenshot evidence. Use `ui.click`/scenario only when the connected inspector exposes interaction; otherwise drive the native window through the real input harness and record that limitation instead of claiming MCP click coverage.
@@ -74,6 +75,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Giữ cấu trúc mục lớn → mục con → bullet ngắn.
 - Cập nhật mục lục khi thêm mục.
 - Xóa nội dung cũ, trùng hoặc obsolete.
+- Sau mỗi đợt port UI, cập nhật tài liệu Web → DaoMaiUI nếu có bài học tái hiện được và dùng lại ở dự án khác. Ghi triệu chứng, nguyên nhân đã xác minh, cách sửa và phép kiểm trong một mục ngắn.
 
 ## 10. Build provenance / toolchain
 

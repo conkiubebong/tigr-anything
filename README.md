@@ -10,7 +10,7 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 
 | Component | What it provides in this checkout |
 | --- | --- |
-| Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md). |
+| Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md) and the [Web → DaoMaiUI guide](skills/framework-to-daomaiui/references/web-to-daomaiui.md). |
 | Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, C and C++ include graphs, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for compiler capability discovery, Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
