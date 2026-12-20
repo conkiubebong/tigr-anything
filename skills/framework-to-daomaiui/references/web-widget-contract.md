@@ -116,6 +116,8 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 ## Checklist những chỗ dễ sót
 
+- Với toolbar Web có nút vẽ một phần ngoài cửa sổ, đo bốn mép hit và chụp lúc pane chưa cuộn. Nếu cần giữ toàn nút trong native, đo đủ hai phía breakpoint rồi cho toolbar xuống hàng; ở kích thước chỉ còn chỗ cho icon, giữ tên thao tác trong cây trợ năng và tooltip. Kiểm nút trước và sau khi cuộn danh sách bên trong, đồng thời chụp lại desktop để bắt hồi quy của mẫu dùng chung.
+
 - Đo **khung, nội dung, hit box** riêng. Ghi cấu trúc parent → widget con, cạnh neo, min/max width, breakpoint, thứ tự xuống hàng, vị trí khi cuộn và khi kéo nhỏ rồi kéo rộng trên cùng cửa sổ.
 - Đo **font và icon thực tế** sau khi tải. Kiểm in đậm, dấu tiếng Việt, dòng chữ dài, chữ số lớn, trạng thái ellipsis/wrap và screen reader. Đo baseline hoặc line-height khi nhiều dòng bị lệch dần.
 - Khi chữ gần khớp nhưng kéo dài sai vài pixel, đo từng đoạn bằng `Range.getBoundingClientRect()`, lấy cỡ chữ phân số và weight trong Computed. Dùng handle cỡ 1/64 px và cộng advance của các đoạn ở độ chính xác đó trước khi làm tròn vị trí vẽ. Với danh sách lấy tên từ một API riêng, kiểm nội dung từng đoạn đã giống nhau trước khi so ảnh. Nếu hai bản có cùng bước hàng nhưng đường kẻ vẫn lệch, lấy tọa độ pixel đường kẻ tại cột trống ở đầu và giữa danh sách để tách lỗi vẽ border khỏi lỗi chiều cao hàng.
