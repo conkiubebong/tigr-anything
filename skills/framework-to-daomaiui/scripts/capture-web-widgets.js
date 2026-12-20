@@ -72,6 +72,12 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       viewportRect,
       parentRect,
       parentOffset: parentRect && { x: viewportRect.x - parentRect.x, y: viewportRect.y - parentRect.y },
+      parentInsets: parentRect && {
+        top: viewportRect.y - parentRect.y,
+        right: parentRect.x + parentRect.width - viewportRect.x - viewportRect.width,
+        bottom: parentRect.y + parentRect.height - viewportRect.y - viewportRect.height,
+        left: viewportRect.x - parentRect.x,
+      },
       scroll: {
         x: element.scrollLeft, y: element.scrollTop,
         width: element.scrollWidth, height: element.scrollHeight,

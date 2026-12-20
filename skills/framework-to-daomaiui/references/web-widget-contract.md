@@ -23,7 +23,7 @@ const contract = captureDaoMaiUIWidgets({
 copy(JSON.stringify(contract, null, 2)); // Hàm copy có sẵn trong DevTools Chromium
 ```
 
-Thay selector và token bằng tên từ dự án. `count=0` có thể là widget chưa được mount. `visible=false` có thể do CSS ẩn. Widget có rect dương vẫn có thể bị phần tử khác che, nằm ngoài viewport hoặc bị ancestor cắt. Kiểm cây trợ năng, clipping và hit test trước khi đánh dấu dùng được.
+Thay selector và token bằng tên từ dự án. `parentInsets` cho biết khoảng cách đến bốn cạnh khung cha trực tiếp ở mốc chụp, đã gồm ảnh hưởng của scroll và transform. So hai kích thước để tìm cạnh neo. Giá trị âm cho biết widget vượt cạnh đó. Nếu phần tử cha dùng `display: contents` hoặc widget định vị theo khung khác, thêm selector của khung thực vào collector. `count=0` có thể là widget chưa được mount. `visible=false` có thể do CSS ẩn. Widget có rect dương vẫn có thể bị phần tử khác che, nằm ngoài viewport hoặc bị ancestor cắt. Kiểm cây trợ năng, clipping và hit test trước khi đánh dấu dùng được.
 
 ## Ví dụ lấy và port một nút
 
@@ -36,6 +36,14 @@ Thay selector và token bằng tên từ dự án. `count=0` có thể là widge
 | Hover/pressed/focus/disabled | Force state trong DevTools khi đo CSS. Dùng chuột và bàn phím thật khi kiểm hành vi. | Chụp mỗi trạng thái có khác biệt. So focus ring khi Tab, tương tác khi Enter/Space và chặn click khi disabled. |
 
 Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách nhãn 8 px, chuyển ba giá trị đã xác nhận vào style dùng chung của nhóm nút. Với nút trong footer, ghi thêm “canh phải vùng trong, cách nút trước 10 px, luôn nằm dưới vùng cuộn”. Cùng một hình ảnh ở desktop có thể cho ra bố cục sai ở 320 px nếu lấy `x/y` tuyệt đối làm vị trí vẽ.
+
+### Đo một lần, dùng cho cả họ widget
+
+1. Bắt đầu bằng ba nhóm dùng nhiều nhất như nút, ô nhập và hàng bảng. Chọn một mẫu cho mỗi biến thể chung. Gom các selector vào cùng một lần chạy collector rồi lưu JSON theo tab và trạng thái.
+2. Mỗi biến thể ghi hai cột riêng cho giá trị hiển thị và nguồn. Ví dụ `border-top-left-radius: 8px` lấy từ Computed, còn `.toolbar .button-primary → var(--radius-sm)` lấy từ Styles. Khi rule thắng nằm trong breakpoint, trạng thái tương tác hoặc theme khác, ghi luôn điều kiện đó. Nếu Computed hiện `background-image`, mở gradient hoặc asset và ghi cả thứ tự các lớp nền. Với icon hiện thành chữ, kiểm font thực tế ở Rendered Fonts và kiểm font đã tải.
+3. Mỗi vị trí ghi theo mẫu **tab → vùng cha → nhóm → widget** rồi thêm cạnh neo và cách đổi khi co cửa sổ. Ví dụ “Kho clone → panel bên phải → toolbar → nút Nhập, cùng hàng bộ lọc khi đủ chỗ, xuống hàng sau bộ lọc khi thiếu chỗ, cách mép trong phải 16 px”. Gắn thêm ảnh crop có ID widget để khi sửa không phải dò lại toàn màn hình.
+4. Dùng DSS/theme cho token ổn định và primitive DaoMaiUI chung cho hành vi trùng nhau. Khi một nút lệch, đối chiếu theo thứ tự container, rect, padding, baseline, icon, rồi màu và góc bo. Cách này xác định được lỗi do bố cục hay do kiểu vẽ trước khi chỉnh tọa độ.
+5. Kiểm một widget mẫu xuyên suốt từ ảnh đến thao tác rồi áp dụng cùng pattern cho các widget còn lại. Chỉ mở mục riêng trong bảng theo dõi khi biến thể có rule, layout, state hoặc handler khác.
 
 ## Checklist những chỗ dễ sót
 
@@ -66,6 +74,15 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 - Với biểu đồ canvas có dữ liệu live, đo các góc hoặc điểm thực ở mốc thời gian cố định trong fixture. Đo riêng lúc khởi tạo và lúc cập nhật. Thử dữ liệu mới đến giữa chuyển động, kể cả khi đích của một ranh giới giữ nguyên. Kiểm hai cung kề nhau dùng cùng ranh giới và chú giải báo cùng số liệu với bản nguồn.
 
 - Với đồ thị thời gian, đo miền trục, tick, tọa độ điểm và đáy vùng tô từ chart đang chạy. Thử dãy chỉ có một mẫu, toàn số 0, và một mẫu thiếu ở giữa. Giữ rõ mẫu thiếu khi nội suy. Trục theo thứ tự mẫu và trục theo thời gian tuyệt đối có thể cho hình dạng rất khác nhau dù dữ liệu giống nhau.
+
+### Mẫu replay cho chuyển động
+
+| Lượt | Đo và kiểm | Ví dụ với hộp thoại |
+| --- | --- | --- |
+| Mở và đóng bình thường | Bắt đầu, giữa và kết thúc mỗi chiều | Tọa độ panel, alpha nền phủ, clip, focus |
+| Đảo chiều và nhấn nhanh | Lấy khung ngay trước và sau khi đổi đích | Panel tiếp tục từ vị trí đang vẽ, focus về đúng nút mở |
+| Đổi kích thước và giảm chuyển động | Dùng cùng fixture và thao tác tại hai cấu hình | Panel nằm trong viewport, nội dung cuối vẫn đọc được |
+| Kết nối thật | Kiểm cả trong khi chờ và khi nhận kết quả | Nút busy ngăn thao tác lặp, lỗi hiện đúng vùng, dữ liệu mới làm UI cập nhật |
 
 ### Mẫu ghi cho từng widget
 
