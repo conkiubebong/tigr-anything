@@ -63,6 +63,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với chart trong hàng flex hoặc grid, đo cả canvas, chú giải và kích thước tối thiểu của track. Canvas có thể co ngang theo chú giải dù chiều cao cố định. Lấy bán kính, viền phân cảnh và trạng thái dữ liệu rỗng từ option và ảnh của chart đang chạy. Kiểm riêng số liệu chú giải để xác nhận hình vẽ vẫn phản ánh đúng dữ liệu.
 
+- Với biểu đồ canvas có dữ liệu live, đo các góc hoặc điểm thực ở mốc thời gian cố định trong fixture. Đo riêng lúc khởi tạo và lúc cập nhật. Thử dữ liệu mới đến giữa chuyển động, kể cả khi đích của một ranh giới giữ nguyên. Kiểm hai cung kề nhau dùng cùng ranh giới và chú giải báo cùng số liệu với bản nguồn.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
