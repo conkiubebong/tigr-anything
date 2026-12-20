@@ -1266,13 +1266,14 @@ First-party DaoMai asset sets drawn as DaoMaiUI vector functions: 186 tintable l
 - **API:** `DuiPainter`, `UiFramebuffer`, `assets_icon_draw`, `assets_emoji_draw`, `assets_icon_on`, `assets_emoji_on`, `assets_icon_names`, `assets_emoji_names`, `assets_icon_has`, `assets_emoji_has`, `assets_icon_count`, `assets_emoji_count`
 - **Docs:** https://github.com/conkiubebong/tigr_assets_daomai/tree/main/assets_daomai/docs
 
-### tigr_daomaiui v0.3.24
+### tigr_daomaiui v0.3.27
 
 Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.
 
 - **Use when:** Build a desktop GUI or headless-rendered interface in Tigr; for only native file dialogs use tigr_dialog.
 - **Install:** `daomai install tigr_daomaiui`; **import:** `from daomaiui import ...`
 - **Keywords:** gui, ui, widgets, immediate mode, layout, win32, renderer, toolkit
+- **Needs:** tigr_image, tigr_json, tigr_net
 - **Platforms:** windows-x64
 - **API:** `Ui`, `UiInput`, `dcl_push_button`, `dui_font_family`, `dui_font_family_add`, `dui_font_family_add_file`, `dui_font_family_add_bytes`, `dui_font_family_handle`, `DUI_FAMILY_PROPORTIONAL`, `DUI_FAMILY_MONOSPACE`, `DUI_FAMILY_ICON`, `dui_font_resize_64`, `dui_font_size_64`, `dui_fonts_text_advance_64`, `dui_fonts_typographic_metrics`, `dui_icon_font_load`, `dui_icon_name`, `dui_icon_glyph`, `dui_lucide_cp`, `WebDocument`, `WebStyle`, `WEB_MODE_SERVER`, `WEB_MODE_ENHANCED`, `web_escape_text`, and 28 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_daomaiui/tree/main/daomaiui/docs
