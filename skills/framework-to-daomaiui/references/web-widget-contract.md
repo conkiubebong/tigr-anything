@@ -83,6 +83,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Nếu stress của một lần đổi layout làm số khối sống tăng theo số khung, dựng riêng từng lớp layout 30 và 300 vòng rồi so `class_def`/`class_refs` trong MIR. Lớp lớn chứa các danh sách token có thể bị compiler bỏ mask thu hồi. Kiểm lại sau khi tách bộ đo khỏi phần bố cục, gồm phép đổi font/DPI và stress nhiều khung của màn hình thật. Nếu chuỗi động nằm trong list truyền vào constructor, đối chiếu literal inline với cùng list gán biến. Hai đường hạ MIR có thể có số khối sống khác nhau.
 
+- Trên viewport hẹp có pane cuộn lồng nhau, đo clip ở viewport cha, padding di chuyển theo nội dung và mốc cuộn tối đa. Để kiểm khả năng tiếp cận, phát wheel hoặc thao tác kéo thật và đọc offset từng pane. `scrollIntoView` có thể cuộn cả ancestor đặt `overflow: hidden`, nên ảnh chụp theo cách đó có thể khác đường cuộn của người dùng.
+
 ### Mẫu replay cho chuyển động
 
 | Lượt | Đo và kiểm | Ví dụ với hộp thoại |
