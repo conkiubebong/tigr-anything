@@ -13,7 +13,7 @@ const contract = captureDaoMaiUIWidgets({
   state: "desktop-default",
   widgets: {
     toolbar: ".toolbar",
-    add: { selector: "#add-button", anchor: ".toolbar" },
+    add: { selector: "#add-button", anchor: ".toolbar", hitTest: true },
     addIcon: "#add-button .material-symbols-outlined",
     tableHeader: "#items thead",
     drawer: "#detail-panel",
@@ -26,6 +26,8 @@ copy(JSON.stringify(contract, null, 2)); // Hàm copy có sẵn trong DevTools C
 Thay selector và token bằng tên từ dự án. `parentInsets` cho biết khoảng cách đến bốn cạnh khung cha trực tiếp ở mốc chụp, đã gồm ảnh hưởng của scroll và transform. So hai kích thước để tìm cạnh neo. Giá trị âm cho biết widget vượt cạnh đó. Nếu phần tử cha dùng `display: contents` hoặc widget định vị theo khung khác, thêm selector của khung thực vào collector. `count=0` có thể là widget chưa được mount. `visible=false` có thể do CSS ẩn. Widget có rect dương vẫn có thể bị phần tử khác che, nằm ngoài viewport hoặc bị ancestor cắt. Kiểm cây trợ năng, clipping và hit test trước khi đánh dấu dùng được.
 
 `anchor` chọn ancestor gần nhất khớp selector và trả `anchorRect`/`anchorInsets`. Dùng nó cho widget lồng qua wrapper hoặc neo vào một panel phía ngoài. Với popup gắn thẳng vào `body`, thu cả popup và nút mở rồi so `viewportRect` của hai phần tử. `overflowAncestors` cho biết ancestor nào cần kiểm tra cuộn/cắt, theo thứ tự gần đến xa. Nó ghi rect và offset cuộn tại lúc đo. Giá trị `hidden` vẫn có thể có offset do JavaScript cuộn. Dùng chuột hoặc replay bàn phím để xác minh vùng bấm thực tế.
+
+`hitTest: true` lấy mẫu ở tâm và gần bốn mép phần rect nằm trong viewport. Mỗi `hitSamples` ghi tọa độ, tag nhận con trỏ và `inside` khi tag đó là widget hoặc phần tử con. Bật cho nút, tab và menu dễ bị overlay hoặc vùng cuộn cắt. Đây là mẫu điểm tại trạng thái đang chụp. Vẫn cần replay click, kiểm bàn phím, nút disabled và thao tác cảm ứng. Nếu rect của nút có kích thước nhưng cả vùng cha cao 0, kiểm rule thắng của `min-height`, `flex-shrink` và `overflow` trước. Khi cần ảnh chẩn đoán với CSS tạm, lưu riêng ảnh gốc và ghi chính xác rule đã đổi.
 
 ## Ví dụ lấy và port một nút
 
@@ -59,6 +61,19 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 | Nút hoặc trường cuối biến mất | Scroll offset của từng ancestor, vùng sticky, crop, tầng vẽ và min-height của pane | Replay cuộn bằng thao tác thật đến mục cuối, mở popup sát mép, kiểm bounds và cây trợ năng. |
 | Widget live vẽ đúng ảnh mẫu nhưng sai khi chạy | Trường nguồn trong model, schema REST/WS, dữ liệu vắng và số 0 | Replay hai bộ dữ liệu. Kiểm máy chủ native và WASM nếu dùng DTO/adapter riêng. |
 
+### Tra nhanh theo họ widget
+
+| Họ widget | Chọn các phần tử để đo cùng nhau | Mô tả vị trí và trạng thái cần giữ |
+| --- | --- | --- |
+| Thanh bên, topbar, statusbar | Khung trang, pane, mục mặc định/đang chọn, icon, nhãn, badge | Neo vào cạnh cửa sổ hay nội dung cuộn, cạnh chia pane, phần co trước, trạng thái thu gọn và badge dài. |
+| Nút, toggle, toolbar | Wrapper, nút, icon, nhãn, spinner, nút liền trước/sau | Cạnh neo, thứ tự hàng, gap, cỡ icon, bốn góc theo biến thể, viền focus. Kiểm nhãn dài và đổi trạng thái giữa lúc gửi API. |
+| Ô nhập, select, autocomplete | Label, khung, text/placeholder, clear, popup, option, vùng lỗi | Inset và baseline chữ, neo menu và hướng lật, chiều rộng tối thiểu, lớp vẽ. Replay gõ, IME, phím mũi tên, Enter, Escape và click ngoài. |
+| Bảng, log, danh sách | Pane cuộn, header, hàng đầu/cuối, từng track, nút hiện khi hover, footer | Chiều rộng tối thiểu của từng cột, sticky, thứ tự cuộn, hàng đổi chiều cao, vị trí menu theo ID bản ghi. Thử bảng rỗng và overflow cả hai trục. |
+| Dialog, menu theo hàng, tooltip | Nút mở, overlay, scrim, panel, dòng đầu/cuối, nút xác nhận | Neo theo nút hay viewport, khoảng lề khi lật, thứ tự lớp vẽ, điểm nhận focus khi mở và khi đóng. Đo khi popup sát cả hai mép. |
+| Thẻ chỉ số, badge, biểu đồ | Khung, title, giá trị, chú giải, vùng vẽ, tooltip | Track, baseline, số dài nhất, miền trục, vùng cắt, mốc nhận dữ liệu. Chụp dữ liệu ổn định và mỗi mốc animation riêng. |
+
+Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → Save`, neo phải 16 CSS px, dưới nội dung cuộn, cùng baseline với Cancel, xuống hàng dưới breakpoint đã đo. Gắn selector và ảnh crop chứa ít nhất một cạnh neo. Lưu tọa độ CSS px trong ảnh tham chiếu và giá trị DPR riêng. Đối chiếu theo tọa độ vùng nội dung native và quy đổi DPI một lần trước khi so ảnh.
+
 ## Checklist những chỗ dễ sót
 
 - Đo **khung, nội dung, hit box** riêng. Ghi cấu trúc parent → widget con, cạnh neo, min/max width, breakpoint, thứ tự xuống hàng, vị trí khi cuộn và khi kéo nhỏ rồi kéo rộng trên cùng cửa sổ.
@@ -73,6 +88,7 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 ## Animation và transition
 
 - Ghi phần tử chuyển động, trigger, thuộc tính đổi, giá trị đầu/cuối, keyframe, duration, delay, easing, transform-origin, fill-mode và hướng chạy. So cả `::before/::after` khi hover hoặc ripple do pseudo-element vẽ. `getAnimations()` trả các animation đang liên quan tại thời điểm đo. Với transition ngắn, gọi collector ngay sau trigger. Nếu animation nằm trên widget con thì thêm selector riêng.
+- Ví dụ menu đi từ `opacity: 0; translateY(-6px)` đến `opacity: 1; translateY(0)` trong 120 ms. Ghi đường easing thật trong CSS và lấy mốc 0, 60, 120 ms kể từ sau delay. Đọc vị trí ở 60 ms từ browser vì nửa thời gian có thể đi hơn nửa quãng đường. Đo thêm chiều đóng, điểm bắt đầu nhận click và trường hợp người dùng đóng rồi mở ngay khi hiệu ứng chưa kết thúc. Với widget dùng transform, đối chiếu vị trí vẽ và điểm hit tại cùng mốc.
 - Khi đo bằng replay tự động, chạy trigger thật trong fixture. Sau khi browser dựng animation, tìm đúng hiệu ứng trên widget và ghi `timing`, `frames` và `progress`. Với mốc chính xác, dùng DevTools Animations hoặc tạm pause từng hiệu ứng trong fixture và đặt `currentTime` theo delay cộng thời lượng ở mốc cần đo. Đọc lại rect/style và chụp cùng mốc. Các hiệu ứng chạy cùng lúc cần dùng một đồng hồ chung. Dùng fixture mới cho lượt đảo chiều, chuyển tab hoặc nhận dữ liệu giữa chừng để kiểm hành vi theo thời gian thật. CSS collector không tự đo điểm vẽ trên `canvas`, vì vậy dùng snapshot hình học của chart hoặc ảnh theo mốc đó.
 - Tách chuyển động làm đổi layout như mở rộng chiều cao khỏi chuyển động chỉ vẽ như opacity/translate. Với overlay, ghi lớp vẽ, scrim, clipping và thời điểm widget nhận hit/focus. Trong DaoMaiUI dùng transition/timeline hoặc hiệu ứng sẵn có theo primitive đã tra.
 - Replay theo cùng mốc thời gian, ví dụ 0%, 50% và 100% theo thời gian đã trôi. So hình học/opacity ở từng mốc với easing thực. Thử mở rồi đóng giữa chừng, kích hoạt hai lần liên tiếp và giảm chuyển động theo hành vi bản web. Chụp ảnh trạng thái cuối riêng với ảnh đang chuyển động.

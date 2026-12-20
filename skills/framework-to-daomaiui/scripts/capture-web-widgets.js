@@ -62,7 +62,23 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     }
     return result;
   };
-  const inspect = (element, anchorSelector) => {
+  const sampleHit = (element, box) => {
+    const left = Math.max(0, box.x);
+    const top = Math.max(0, box.y);
+    const right = Math.min(innerWidth, box.x + box.width);
+    const bottom = Math.min(innerHeight, box.y + box.height);
+    if (right <= left || bottom <= top) return [];
+    return [
+      ["center", 0.5, 0.5], ["left", 0.1, 0.5], ["right", 0.9, 0.5],
+      ["top", 0.5, 0.1], ["bottom", 0.5, 0.9],
+    ].map(([point, fx, fy]) => {
+      const x = left + (right - left) * fx;
+      const y = top + (bottom - top) * fy;
+      const target = document.elementFromPoint(x, y);
+      return { point, x, y, inside: element.contains(target), targetTag: target?.localName ?? null };
+    });
+  };
+  const inspect = (element, anchorSelector, hitTest) => {
     const style = getComputedStyle(element);
     const parent = element.parentElement;
     const viewportRect = rect(element);
@@ -81,6 +97,7 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     const animations = element.getAnimations().map(({ effect, playState, currentTime, playbackRate }) => ({
       timing: effect?.getTiming(),
       progress: effect?.getComputedTiming().progress,
+      pseudoElement: effect?.pseudoElement ?? null,
       currentTime,
       playState,
       playbackRate,
@@ -88,7 +105,8 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
         Object.entries(frame).filter(([key]) => [
           "offset", "computedOffset", "easing", "composite", "opacity", "transform",
           "translate", "scale", "rotate", "color", "backgroundColor", "boxShadow",
-          "width", "height", "clipPath", "borderRadius", "filter",
+          "width", "height", "maxHeight", "clipPath", "borderRadius", "filter",
+          "borderColor", "outlineColor", "outlineOffset", "letterSpacing", "gap",
           "top", "right", "bottom", "left", "strokeDashoffset", "strokeDasharray",
         ].includes(key)),
       )),
@@ -105,6 +123,7 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       parentInsets: insets(viewportRect, parentRect),
       anchorRect,
       anchorInsets: insets(viewportRect, anchorRect),
+      ...(hitTest ? { hitSamples: sampleHit(element, viewportRect) } : {}),
       overflowAncestors: overflowAncestors(element),
       scroll: {
         x: element.scrollLeft, y: element.scrollTop,
@@ -126,9 +145,9 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
     fonts: document.fonts.status,
     widgets: Object.fromEntries(Object.entries(widgets).map(([name, widget]) => {
-      const { selector, anchor } = typeof widget === "string" ? { selector: widget } : widget;
+      const { selector, anchor, hitTest } = typeof widget === "string" ? { selector: widget } : widget;
       const matches = [...document.querySelectorAll(selector)];
-      return [name, { selector, anchor, count: matches.length, elements: matches.map((element) => inspect(element, anchor)) }];
+      return [name, { selector, anchor, count: matches.length, elements: matches.map((element) => inspect(element, anchor, hitTest)) }];
     })),
   };
 };
