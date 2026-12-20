@@ -88,6 +88,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với biểu đồ canvas có dữ liệu live, đo các góc hoặc điểm thực ở mốc thời gian cố định trong fixture. Đo riêng lúc khởi tạo và lúc cập nhật. Thử dữ liệu mới đến giữa chuyển động, kể cả khi đích của một ranh giới giữ nguyên. Kiểm hai cung kề nhau dùng cùng ranh giới và chú giải báo cùng số liệu với bản nguồn.
 
+- Với vòng tiến độ, đo thời điểm đổi số và đổi màu riêng với góc cung. Tiêu đề có thể báo 100% ngay khi nhận dữ liệu trong lúc cung vẫn đang tiến tới đích. Ghi cách làm tròn và giới hạn phần trăm. Replay vượt mục tiêu, tụt lại giữa chuyển động và rời rồi mở lại tab. So cả cung giá trị và cung còn thiếu trong frame bắt đầu.
+
 - Với đồ thị thời gian, đo miền trục, tick, tọa độ điểm và đáy vùng tô từ chart đang chạy. Thử dãy chỉ có một mẫu, toàn số 0, và một mẫu thiếu ở giữa. Giữ rõ mẫu thiếu khi nội suy. Trục theo thứ tự mẫu và trục theo thời gian tuyệt đối có thể cho hình dạng rất khác nhau dù dữ liệu giống nhau.
 
 - Với tooltip biểu đồ, lấy mẫu hiển thị ở hai mép, giữa hai điểm, ở mẫu thiếu và khi rời vùng vẽ. Đo hộp sau khi throttle và transition đã ổn định để không ghi nhầm tọa độ cũ. Đo màu marker riêng vì thư viện có thể lấy từ palette khác với màu nét. Replay cùng tọa độ qua cây trợ năng và ảnh để kiểm cả nội dung, vị trí và cách đổi phía khi sát mép.
