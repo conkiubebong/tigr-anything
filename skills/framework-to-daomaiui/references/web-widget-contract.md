@@ -136,6 +136,8 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 ## Animation và transition
 
+- Với modal DaoMaiUI, gọi `open_modal` ngay tại sự kiện kích hoạt, rồi chỉ submit body bằng `begin_modal`/`end_modal` trong vòng vẽ. Nếu core đóng vì Escape hoặc click scrim, đồng bộ state và dọn bản nháp theo hành vi Web. Replay thêm một frame sau khi đóng để bắt lỗi modal tự mở lại. Thử nút X bằng chuột và Tab/Enter, nút Huỷ, click nền và resize trong lúc mở.
+
 - Đưa animation vào cùng phiếu của widget trước khi coi trạng thái tĩnh đã đủ. Lấy mẫu nhanh ở đầu, giữa và khi đã ổn định. Thêm mốc tại keyframe đổi hướng, clip hết, hit/focus đổi hoặc đoạn nghỉ của hiệu ứng lặp. Kèm hai so sánh cho mỗi mốc quan trọng, vị trí tuyệt đối trong tab và crop đã căn tại widget. Nếu gốc có nhiều lớp chạy đồng thời, dùng replay với đồng hồ chung để chụp cả tổ hợp. Hàm lấy mẫu bên dưới chọn từng hiệu ứng để đọc thông số riêng.
 - Animation CSS có thể báo `getTiming().easing = "linear"` trên effect trong khi `getKeyframes()` báo `ease` cho đoạn keyframe. Ghi cả hai và kiểm opacity/vị trí đo ở mốc giữa trước khi chọn đường easing native. Với popup fade, crop giữa chuyển động chứa cả nền phía sau, nên so cùng nội dung nền hoặc ghi riêng sai số theo crop.
 - Với pulse dạng `box-shadow`, đo riêng bán kính lan, alpha và chấm gốc ở đầu chu kỳ, giữa đoạn nở, lúc alpha về 0 và khi lặp lại. Phần bóng trong suốt dù vẫn đổi bán kính không cần vẽ từng khung. Kiểm lịch repaint ở đoạn nghỉ và khi badge nằm ngoài clip; stress phải dùng đồng hồ tiến đều và thực sự dựng ảnh để đi qua các pha.
