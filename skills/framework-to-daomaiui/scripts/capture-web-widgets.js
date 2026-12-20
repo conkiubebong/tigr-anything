@@ -35,10 +35,8 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
   const pick = (style, properties) => Object.fromEntries(
     properties.map((property) => [property, style.getPropertyValue(property).trim()]),
   );
-  const rect = (element) => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    return { x, y, width, height };
-  };
+  const boxFromRect = ({ x, y, width, height }) => ({ x, y, width, height });
+  const rect = (element) => boxFromRect(element.getBoundingClientRect());
   const insets = (box, frame) => frame && ({
     top: box.y - frame.y,
     right: frame.x + frame.width - box.x - box.width,
@@ -78,7 +76,20 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       return { point, x, y, inside: element.contains(target), targetTag: target?.localName ?? null };
     });
   };
-  const inspect = (element, anchorSelector, hitTest) => {
+  const measureText = (element, elementRect) => {
+    const range = document.createRange();
+    const runs = [];
+    for (const node of element.childNodes) {
+      if (node.nodeType !== Node.TEXT_NODE || !node.data.trim()) continue;
+      range.selectNodeContents(node);
+      runs.push([...range.getClientRects()].map((rect) => {
+        const viewportRect = boxFromRect(rect);
+        return { viewportRect, elementInsets: insets(viewportRect, elementRect) };
+      }));
+    }
+    return runs;
+  };
+  const inspect = (element, { anchor: anchorSelector, hitTest, textRects }) => {
     const style = getComputedStyle(element);
     const parent = element.parentElement;
     const viewportRect = rect(element);
@@ -129,6 +140,7 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       anchorRect,
       anchorInsets: insets(viewportRect, anchorRect),
       ...(hitTest ? { hitSamples: sampleHit(element, viewportRect) } : {}),
+      ...(textRects ? { textRects: measureText(element, viewportRect) } : {}),
       overflowAncestors: overflowAncestors(element),
       scroll: {
         x: element.scrollLeft, y: element.scrollTop,
@@ -150,9 +162,12 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
     fonts: document.fonts.status,
     widgets: Object.fromEntries(Object.entries(widgets).map(([name, widget]) => {
-      const { selector, anchor, hitTest } = typeof widget === "string" ? { selector: widget } : widget;
-      const matches = [...document.querySelectorAll(selector)];
-      return [name, { selector, anchor, count: matches.length, elements: matches.map((element) => inspect(element, anchor, hitTest)) }];
+      const options = typeof widget === "string" ? { selector: widget } : widget;
+      const matches = [...document.querySelectorAll(options.selector)];
+      return [name, {
+        selector: options.selector, anchor: options.anchor, count: matches.length,
+        elements: matches.map((element) => inspect(element, options)),
+      }];
     })),
   };
 };

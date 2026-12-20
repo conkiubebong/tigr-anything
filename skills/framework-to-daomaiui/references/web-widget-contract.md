@@ -22,6 +22,21 @@ Phiếu vị trí thực dụng dùng một dòng cho mỗi widget hoặc biến
 
 Khi lần sau thấy chữ đè nhau, kiểm font/icon và box con trước. Khi nút lệch, đo mép cha, gap và baseline trước. Khi màu/góc khác, kiểm token thắng và nền dưới trước. Nếu nút vẽ đúng mà bấm hụt, đo clip và hit ở mép trước khi sửa handler.
 
+### Bàn giao một tab để người sau có thể port ngay
+
+Lưu một manifest selector cho mỗi tab và dùng lại khi đo mọi viewport, trạng thái và revision. Ghi `tab → pane → nhóm → widget`, ID ổn định, nguồn CSS (file/rule/token và biến thể), ID native, fixture và liên kết đến ảnh/log vào cùng bản ghi. Đặt tên lần thu theo `tab/viewport/state`, ví dụ `inventory/390x800/last-row-menu-open`; ghi riêng DPR, scroll và revision. Chụp cả viewport một lần, sau đó crop cùng ID widget có một phần khung cha để thấy vị trí tương đối. Với chữ hoặc icon chồng nhau, thêm crop của từng phần riêng.
+
+| Thứ tự trên một tab | Vị trí và bằng chứng cần ghi |
+| --- | --- |
+| Khung và điểm neo | Sidebar, topbar, statusbar, vùng cuộn chính, khoảng lề và thứ tự co. Đo desktop, hẹp và hai phía của breakpoint có đổi hàng. Resize hai chiều trên cùng cửa sổ. |
+| Một mẫu mỗi biến thể | Nút chính/phụ/icon, ô nhập, hàng bảng, banner. Ghi cạnh neo, rect, padding, khoảng cách với widget liền trước/sau, font và độ lệch icon–nhãn. Kiểm mẫu trên native rồi áp style chung. |
+| Widget khó thấy | Ghi nút kích hoạt và đường thao tác để tới menu cuối bảng, tooltip, hộp xác nhận, panel mở rộng, nút chỉ hiện khi hover và thông báo lỗi. Lưu cả trạng thái đóng và mở cùng vị trí cuộn. |
+| Dữ liệu và thao tác | Ghi route/model thật, dữ liệu vắng, số 0, busy, lỗi và thành công. Xác nhận qua cây trợ năng, focus, replay chuột/phím và số lần gọi API nếu có thao tác ghi. |
+| Chuyển động | Ghi layer, clip, trigger, mốc đầu/giữa/cuối cho mỗi chiều, hit/focus theo mốc, hành vi khi đảo chiều và khi giảm chuyển động. Chụp đích ổn định riêng. |
+| Chốt lượt | Ghi độ lệch x/y và kích thước trong trang trước khi căn crop; ghi sai số pixel của crop riêng. Đánh dấu từng mục đã đo, đã dựng và đã kiểm bằng ảnh/replay. Nếu còn thiếu ảnh, API hoặc test RAM, ghi đích danh mục đó. |
+
+Ưu tiên sửa theo bán kính ảnh hưởng. Một sai lệch ở pane, font, token hoặc widget dùng chung nên sửa tại điểm chung sau khi kiểm các biến thể. Giữ bằng chứng và fixture gốc ở dự án; khi có lỗi lặp lại, thêm một dòng **triệu chứng → phép đo phân biệt → cách sửa → replay xác nhận** vào bảng phù hợp của tài liệu này.
+
 ## Lấy thông số trong một lượt
 
 1. Mở đúng tab của web gốc với dữ liệu fixture. Dùng cùng mức zoom, DPI, chiều rộng viewport và trạng thái cuộn khi chụp native. Chạy `await document.fonts.ready`. Với ảnh tĩnh, chờ animation kết thúc.
@@ -35,6 +50,7 @@ const contract = captureDaoMaiUIWidgets({
     toolbar: ".toolbar",
     add: { selector: "#add-button", anchor: ".toolbar", hitTest: true },
     addIcon: "#add-button .material-symbols-outlined",
+    addLabel: { selector: "#add-button .label", textRects: true },
     tableHeader: "#items thead",
     drawer: "#detail-panel",
   },
@@ -49,6 +65,8 @@ Thay selector và token bằng tên từ dự án. `parentInsets` cho biết kho
 
 `hitTest: true` lấy mẫu ở tâm và gần bốn mép phần rect nằm trong viewport. Mỗi `hitSamples` ghi tọa độ, tag nhận con trỏ và `inside` khi tag đó là widget hoặc phần tử con. Bật cho nút, tab và menu dễ bị overlay hoặc vùng cuộn cắt. Đây là mẫu điểm tại trạng thái đang chụp. Vẫn cần replay click, kiểm bàn phím, nút disabled và thao tác cảm ứng. Nếu rect của nút có kích thước nhưng cả vùng cha cao 0, kiểm rule thắng của `min-height`, `flex-shrink` và `overflow` trước. Khi cần ảnh chẩn đoán với CSS tạm, lưu riêng ảnh gốc và ghi chính xác rule đã đổi.
 
+`textRects: true` thu rect của từng mảnh chữ trong node văn bản trực tiếp, cùng khoảng cách tới bốn mép phần tử, và chỉ xuất tọa độ. Bật cho chính selector của nhãn, đoạn đậm, dòng báo lỗi hoặc UID cần ngắt dòng. Nếu nhãn nằm trong `span` hoặc `strong` lồng nhau, chọn từng phần tử con. Dùng `viewportRect.y` và `elementInsets` để đối chiếu từng dòng giữa desktop và cửa sổ hẹp. Đây là hộp văn bản của DOM. Đối chiếu baseline và phần glyph thực tế bằng crop; kiểm `::placeholder` và text của form control bằng ảnh vì chúng do trình duyệt vẽ riêng.
+
 ## Ví dụ lấy và port một nút
 
 | Cần khớp | Lấy ở đâu | Khi port |
@@ -61,6 +79,8 @@ Thay selector và token bằng tên từ dự án. `parentInsets` cho biết kho
 | Nút cùng kiểu có trạng thái riêng | Kiểm `aria-pressed`, `aria-expanded`, `data-state`, spinner, lớp CSS khi đang gọi API | Giữ kích thước khi đổi nhãn thành spinner và giữ tên trợ năng. Đo `busy`, lỗi và hoàn tất bằng fixture chậm. |
 
 Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách nhãn 8 px, chuyển ba giá trị đã xác nhận vào style dùng chung của nhóm nút. Với nút trong footer, ghi thêm “canh phải vùng trong, cách nút trước 10 px, luôn nằm dưới vùng cuộn”. Cùng một hình ảnh ở desktop có thể cho ra bố cục sai ở 320 px nếu lấy `x/y` tuyệt đối làm vị trí vẽ.
+
+Khi đo nút thật, chọn đúng phần tử nhận click trước. Mở bốn thuộc tính `border-*-radius` trong Computed rồi mở rule thắng trong Styles. Tính `%` theo từng trục của border box và giữ hai bán trục của góc elip. Màu lấy từ `background-color`, `background-image`, `border-*-color` và `color`, rồi kiểm `opacity` của widget lẫn ancestor. Nếu màu nhìn khác giá trị Computed, kiểm lớp phủ, gradient, pseudo-element và màu nền cha. Sample pixel giữa vùng phẳng để xác nhận màu tổng hợp. Dùng crop góc để kiểm radius/raster. Với nút có icon, đo icon, nhãn và toàn hit box bằng ba mục riêng. Lặp với hover/focus/disabled trước khi trích style dùng chung.
 
 ### Đo một lần, dùng cho cả họ widget
 
@@ -116,6 +136,7 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 ## Animation và transition
 
+- Đưa animation vào cùng phiếu của widget trước khi coi trạng thái tĩnh đã đủ. Lấy mẫu nhanh ở đầu, giữa và khi đã ổn định. Thêm mốc tại keyframe đổi hướng, clip hết, hit/focus đổi hoặc đoạn nghỉ của hiệu ứng lặp. Kèm hai so sánh cho mỗi mốc quan trọng, vị trí tuyệt đối trong tab và crop đã căn tại widget. Nếu gốc có nhiều lớp chạy đồng thời, dùng replay với đồng hồ chung để chụp cả tổ hợp. Hàm lấy mẫu bên dưới chọn từng hiệu ứng để đọc thông số riêng.
 - Animation CSS có thể báo `getTiming().easing = "linear"` trên effect trong khi `getKeyframes()` báo `ease` cho đoạn keyframe. Ghi cả hai và kiểm opacity/vị trí đo ở mốc giữa trước khi chọn đường easing native. Với popup fade, crop giữa chuyển động chứa cả nền phía sau, nên so cùng nội dung nền hoặc ghi riêng sai số theo crop.
 - Với pulse dạng `box-shadow`, đo riêng bán kính lan, alpha và chấm gốc ở đầu chu kỳ, giữa đoạn nở, lúc alpha về 0 và khi lặp lại. Phần bóng trong suốt dù vẫn đổi bán kính không cần vẽ từng khung. Kiểm lịch repaint ở đoạn nghỉ và khi badge nằm ngoài clip; stress phải dùng đồng hồ tiến đều và thực sự dựng ảnh để đi qua các pha.
 

@@ -1,6 +1,7 @@
 # Port Web sang DaoMaiUI native
 
 Xem [bảng thông số widget và checklist](web-widget-contract.md) để lấy nhanh hình học, màu sắc, bo góc, font, trạng thái, vị trí và animation từ DOM/CSS.
+Mở [bảng rà soát theo tab](web-widget-contract.md#bàn-giao-một-tab-để-người-sau-có-thể-port-ngay) khi ghi vị trí, bàn giao hoặc kiểm những trạng thái dễ sót.
 
 ## Dựng mốc đối chiếu một lần
 
