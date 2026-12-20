@@ -55,6 +55,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - App có đồng hồ nhập được trong replay nên dùng các mốc cố định thay cho sleep. Chạy khung bố cục ổn định trước khi đo mốc 0. Với màu có alpha, so màu đã hòa lên đúng nền widget. Khi chuyển đích giữa chừng, kiểm riêng tính liên tục của màu và thời gian kết thúc vì CSS có quy tắc rút ngắn khi đảo chiều.
 
+- Với opacity của cả pane, ghép nền, chữ và các lớp con thành một nhóm trước khi hòa với nền ngoài. Kiểm hai hình chồng nhau ở giữa transition và đối chiếu vẽ lại vùng nhỏ với vẽ toàn khung. Giữ chrome cố định và cho vùng bấm di chuyển cùng nội dung. Đo riêng raster và RAM của bộ đệm khi hiệu ứng đang chạy.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
