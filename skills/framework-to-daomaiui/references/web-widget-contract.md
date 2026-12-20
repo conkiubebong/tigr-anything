@@ -85,6 +85,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Trên viewport hẹp có pane cuộn lồng nhau, đo clip ở viewport cha, padding di chuyển theo nội dung và mốc cuộn tối đa. Để kiểm khả năng tiếp cận, phát wheel hoặc thao tác kéo thật và đọc offset từng pane. `scrollIntoView` có thể cuộn cả ancestor đặt `overflow: hidden`, nên ảnh chụp theo cách đó có thể khác đường cuộn của người dùng.
 
+- Với cử chỉ trên pane cuộn lồng, đo riêng ngưỡng nhận kéo, trục được giữ, offset sau khi nhả và hành vi chạm ngắn. Replay bắt đầu trên nhãn thụ động, nút bấm và ô có kéo riêng. Thử cả down/move/up chia nhiều frame và gộp một frame qua MCP. Dùng `begin_scroll(..., pan_axis=...)` cho pane DaoMaiUI cần nhận drag xuyên widget, rồi kiểm ảnh đứng yên và RAM khi lặp.
+
 ### Mẫu replay cho chuyển động
 
 | Lượt | Đo và kiểm | Ví dụ với hộp thoại |
