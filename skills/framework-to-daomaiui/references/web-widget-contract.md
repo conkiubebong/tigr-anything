@@ -108,6 +108,7 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 - Khi kiểm cả tab, chụp ở vị trí cuộn mặc định rồi chụp từng vùng ẩn ở trạng thái riêng. Nếu inspector giới hạn kích thước crop, chụp các dải cùng viewport và lưu manifest vị trí để xác nhận ảnh phủ kín. So sai số tổng và sai số từng pane để một phần rộng đồng màu không che lỗi ở toolbar hoặc form.
 
 - Với hàng radio hay toolbar, lấy chiều rộng tối thiểu của chữ, khoảng cách giữa các mục và độ cao từng hàng sau khi xuống dòng. Ngưỡng chiều cao mặc định của layout native có thể chèn thêm chỗ trống dù nhãn vẽ đúng. Khi đo text bằng hàm trả list dòng, giữ kết quả vào biến rồi mới tính số dòng và lặp stress để kiểm thu hồi.
+- Với banner có nút nằm trong đoạn văn, đo hộp nút và từng dòng chữ bằng `Range.getClientRects()`. Coi nút là một khối không tách từ trong dòng cuối. Nếu thiếu chỗ, đưa cả nút xuống dòng và lấy chiều cao dòng theo nút. So trường hợp nút đứng cùng phần cuối câu, xuống dòng riêng và bị cắt bởi viewport cha. Replay lỗi HTTP, thử lại và kiểm thao tác đã xác nhận trong lúc feed cũ còn hiện.
 
 ### Mẫu replay cho chuyển động
 
