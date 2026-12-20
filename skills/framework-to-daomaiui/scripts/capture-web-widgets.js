@@ -114,6 +114,11 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     return {
       tag: element.localName,
       role: element.getAttribute("role"),
+      aria: Object.fromEntries(
+        ["expanded", "pressed", "selected", "checked", "busy", "hidden"]
+          .filter((name) => element.hasAttribute(`aria-${name}`))
+          .map((name) => [name, element.getAttribute(`aria-${name}`)]),
+      ),
       disabled: element.matches(":disabled, [aria-disabled=true]"),
       focused: element === document.activeElement,
       visible: element.getClientRects().length > 0 && style.visibility === "visible",
@@ -150,4 +155,44 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       return [name, { selector, anchor, count: matches.length, elements: matches.map((element) => inspect(element, anchor, hitTest)) }];
     })),
   };
+};
+
+// Sample one CSS/Web Animations effect after a real trigger in a browser fixture.
+globalThis.sampleDaoMaiUIMotion = async ({
+  selector, animationIndex, sampleMs, capture,
+}) => {
+  if (!Array.isArray(sampleMs) || !sampleMs.length ||
+      sampleMs.some((ms) => !Number.isFinite(ms) || ms < 0)) {
+    throw new Error("sampleMs must contain finite, nonnegative times");
+  }
+  const elements = document.querySelectorAll(selector);
+  if (elements.length !== 1) throw new Error("Expected exactly one animation target");
+  const animations = elements[0].getAnimations();
+  if (animationIndex === undefined && animations.length !== 1) {
+    throw new Error("Inspect target animations and select an explicit animationIndex");
+  }
+  const animation = animations[animationIndex ?? 0];
+  const timing = animation?.effect?.getTiming();
+  if (!timing || typeof animation.currentTime !== "number" ||
+      !["running", "paused"].includes(animation.playState)) {
+    throw new Error("Expected an active time-based animation after the trigger");
+  }
+  const originalTime = animation.currentTime;
+  const wasRunning = animation.playState === "running";
+  try {
+    animation.pause();
+    await animation.ready;
+    return sampleMs.map((elapsedMs) => {
+      animation.currentTime = Math.max(0, timing.delay) + elapsedMs;
+      return {
+        elapsedMs,
+        currentTime: animation.currentTime,
+        progress: animation.effect.getComputedTiming().progress,
+        capture: globalThis.captureDaoMaiUIWidgets(capture),
+      };
+    });
+  } finally {
+    animation.currentTime = originalTime;
+    if (wasRunning) animation.play();
+  }
 };

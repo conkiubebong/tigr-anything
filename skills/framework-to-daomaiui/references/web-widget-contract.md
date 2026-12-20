@@ -2,6 +2,26 @@
 
 Dùng khi widget web có style, vị trí hoặc chuyển động cần khớp native. [Quy trình chính](web-to-daomaiui.md) quy định các bước theo tab.
 
+## Quy trình nhanh cho một tab
+
+1. **Đo khung trước.** Thu vùng nội dung, vùng cha trực tiếp, toolbar, panel, footer và các viewport quanh điểm xuống hàng. Ghi mép neo, track, quy tắc co và vùng nào cuộn. Dùng ảnh toàn tab để phát hiện lỗi pane chung trước khi chỉnh từng nút.
+2. **Lấy số từ nguồn thực.** Chọn một nút hay ô nhập đại diện cho mỗi biến thể. Xem Computed để lấy bốn góc, nền, chữ, viền, bóng, padding và line-height. Mở Styles để tìm token/rule thắng và trạng thái áp dụng. Chọn icon và nhãn riêng để đo font, baseline và gap. So CSS và ảnh crop khi có nền trong suốt hoặc bóng đổ.
+3. **Dựng một mẫu chạy đủ hành vi.** Chọn primitive trong `MODULE_MAP.md`, đưa giá trị lặp vào DSS/theme và replay click/phím đến model hoặc API. Áp style và primitive cho các widget cùng biến thể. Dùng lại cấu hình selector khi đo desktop, hẹp, hover, busy và sau resize. Chỉ ghi thông số riêng cho các trường hợp có khác biệt.
+4. **Đi một vòng qua các vùng dễ quên.** Mở menu theo hàng, tooltip, dropdown, dialog, hàng cuối và vùng cuộn ngang. Thử nhãn dài, icon, badge, lỗi, loading, mất kết nối và đổi tab khi đang có tác vụ. Ghi đường mở và đóng ngay trong phiếu widget để lần sau có thể replay cùng trạng thái.
+5. **Tách ảnh tĩnh khỏi lượt đo animation.** Đo điểm đầu, mốc giữa và đích cho chiều mở và đóng. Kiểm easing, focus, vùng bấm, clipping, đảo chiều và giảm chuyển động. Đối chiếu thao tác thật rồi lặp nhiều vòng trong cùng tiến trình để kiểm RAM.
+
+Phiếu vị trí thực dụng dùng một dòng cho mỗi widget hoặc biến thể. Ghi mô tả đủ để người khác tìm đúng vị trí khi chưa mở source.
+
+| Ô cần lưu | Ví dụ minh họa |
+| --- | --- |
+| Widget và vị trí | `inventory.import` · Kho clone → panel phải → toolbar → nút Nhập, sau bộ lọc |
+| Phần tử và quy tắc neo | `#add-button` trong `.toolbar` · cách mép phải 16 CSS px · khi thiếu chỗ xuống hàng, mép trái thẳng bộ lọc |
+| Giá trị và nguồn | Bốn góc 8 px từ `--radius-sm`, nền `--accent`, gap icon–nhãn 8 px. Ghi thêm rule thắng của hover và focus |
+| Đường mở và animation | Click hoặc bàn phím mở dialog, lấy mốc 0/60/120 ms, kiểm Escape và focus trở lại nút |
+| Điểm đối chiếu | Cùng fixture, ảnh desktop/cửa sổ hẹp, crop kèm cạnh cha, replay API chậm và ảnh widget lúc busy |
+
+Khi lần sau thấy chữ đè nhau, kiểm font/icon và box con trước. Khi nút lệch, đo mép cha, gap và baseline trước. Khi màu/góc khác, kiểm token thắng và nền dưới trước. Nếu nút vẽ đúng mà bấm hụt, đo clip và hit ở mép trước khi sửa handler.
+
 ## Lấy thông số trong một lượt
 
 1. Mở đúng tab của web gốc với dữ liệu fixture. Dùng cùng mức zoom, DPI, chiều rộng viewport và trạng thái cuộn khi chụp native. Chạy `await document.fonts.ready`. Với ảnh tĩnh, chờ animation kết thúc.
@@ -89,6 +109,26 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 - Kiểm **production và RAM**. Chạy artifact có debug tắt. Lặp riêng widget có state/animation trong cùng tiến trình và so số khối sống ở cùng pha. Nội dung screenshot lưu trong vùng artifact của dự án.
 
 ## Animation và transition
+
+`sampleDaoMaiUIMotion` trong cùng script có thể thu từng mốc mà không cần canh bằng tay. Gọi ngay sau khi mở hoặc đóng widget trong fixture, trước khi hiệu ứng kết thúc. Nếu có nhiều hiệu ứng trên một phần tử, xem thứ tự `getAnimations()` và truyền `animationIndex`.
+
+```js
+const capture = {
+  state: "dialog-enter",
+  widgets: {
+    dialog: { selector: "#detail-panel", hitTest: true },
+    scrim: "#detail-scrim",
+  },
+};
+const frames = await sampleDaoMaiUIMotion({
+  selector: "#detail-panel",
+  sampleMs: [0, 60, 120],
+  capture,
+});
+copy(JSON.stringify(frames, null, 2));
+```
+
+Mốc là thời gian trên timeline của hiệu ứng tính từ sau delay dương. Khi delay âm, mốc 0 là lúc hiệu ứng bắt đầu hiển thị. Kết quả ghi `progress`, rect, style và hit test ở từng thời điểm. Nếu effect hết hiệu lực đúng mốc cuối, `progress` có thể là `null`; lấy thêm ảnh trạng thái cuối sau replay. Hàm tạm dừng một hiệu ứng CSS/WAAPI rồi khôi phục thời gian và trạng thái chạy của nó. Với dialog và scrim chuyển động bằng hai hiệu ứng độc lập, lấy mẫu riêng từng hiệu ứng, sau đó replay bình thường để kiểm thứ tự xuất hiện, focus và bấm. Với canvas hoặc animation do ứng dụng điều khiển, dùng đồng hồ fixture và ảnh tại cùng mốc.
 
 - Ghi phần tử chuyển động, trigger, thuộc tính đổi, giá trị đầu/cuối, keyframe, duration, delay, easing, transform-origin, fill-mode và hướng chạy. So cả `::before/::after` khi hover hoặc ripple do pseudo-element vẽ. `getAnimations()` trả các animation đang liên quan tại thời điểm đo. Với transition ngắn, gọi collector ngay sau trigger. Nếu animation nằm trên widget con thì thêm selector riêng.
 - Ví dụ menu đi từ `opacity: 0; translateY(-6px)` đến `opacity: 1; translateY(0)` trong 120 ms. Ghi đường easing thật trong CSS và lấy mốc 0, 60, 120 ms kể từ sau delay. Đọc vị trí ở 60 ms từ browser vì nửa thời gian có thể đi hơn nửa quãng đường. Đo thêm chiều đóng, điểm bắt đầu nhận click và trường hợp người dùng đóng rồi mở ngay khi hiệu ứng chưa kết thúc. Với widget dùng transform, đối chiếu vị trí vẽ và điểm hit tại cùng mốc.
