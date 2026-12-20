@@ -9,13 +9,14 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       "gap", "column-gap", "row-gap", "align-items", "align-self", "justify-content",
       "flex-direction", "flex-wrap", "flex-basis", "flex-grow", "flex-shrink",
       "grid-template-columns", "grid-template-rows", "grid-column", "grid-row",
-      "overflow-x", "overflow-y", "contain", "visibility",
+      "overflow-x", "overflow-y", "overflow-clip-margin", "contain", "visibility",
     ],
     paint: [
       "background-color", "background-image", "color", "opacity", "box-shadow",
       "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
       "border-bottom-left-radius", "border-top", "border-right", "border-bottom",
       "border-left", "outline", "outline-offset", "fill", "stroke", "stroke-width",
+      "clip-path", "pointer-events", "filter",
     ],
     text: [
       "font-family", "font-size", "font-weight", "font-style", "font-feature-settings",
@@ -38,28 +39,57 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     const { x, y, width, height } = element.getBoundingClientRect();
     return { x, y, width, height };
   };
-  const inspect = (element) => {
+  const insets = (box, frame) => frame && ({
+    top: box.y - frame.y,
+    right: frame.x + frame.width - box.x - box.width,
+    bottom: frame.y + frame.height - box.y - box.height,
+    left: box.x - frame.x,
+  });
+  const overflowAncestors = (element) => {
+    const result = [];
+    let ancestor = element.parentElement;
+    let depth = 1;
+    while (ancestor) {
+      const { overflowX, overflowY } = getComputedStyle(ancestor);
+      if (overflowX !== "visible" || overflowY !== "visible") {
+        result.push({
+          depth, tag: ancestor.localName, x: overflowX, y: overflowY,
+          rect: rect(ancestor), scrollX: ancestor.scrollLeft, scrollY: ancestor.scrollTop,
+        });
+      }
+      ancestor = ancestor.parentElement;
+      depth += 1;
+    }
+    return result;
+  };
+  const inspect = (element, anchorSelector) => {
     const style = getComputedStyle(element);
     const parent = element.parentElement;
     const viewportRect = rect(element);
     const parentRect = parent ? rect(parent) : null;
+    const anchor = anchorSelector && element.closest(anchorSelector);
+    const anchorRect = anchor ? rect(anchor) : null;
     const pseudo = Object.fromEntries(["::before", "::after"].map((name) => {
       const computed = getComputedStyle(element, name);
       const generated = !["normal", "none"].includes(computed.content);
       return [name, generated ? pick(computed, [
-        "display", "position", "width", "height", "font-family", "font-size",
-        "color", "background-color", "border-radius", "transform",
+        "display", "position", "top", "right", "bottom", "left", "width", "height",
+        "font-family", "font-size", "color", "background-color", "border-radius",
+        "opacity", "box-shadow", "transform", "transform-origin", "transition",
       ]) : null];
     }));
-    const animations = element.getAnimations().map(({ effect, playState, currentTime }) => ({
+    const animations = element.getAnimations().map(({ effect, playState, currentTime, playbackRate }) => ({
       timing: effect?.getTiming(),
+      progress: effect?.getComputedTiming().progress,
       currentTime,
       playState,
+      playbackRate,
       frames: effect?.getKeyframes().map((frame) => Object.fromEntries(
         Object.entries(frame).filter(([key]) => [
           "offset", "computedOffset", "easing", "composite", "opacity", "transform",
           "translate", "scale", "rotate", "color", "backgroundColor", "boxShadow",
-          "width", "height", "clipPath",
+          "width", "height", "clipPath", "borderRadius", "filter",
+          "top", "right", "bottom", "left", "strokeDashoffset", "strokeDasharray",
         ].includes(key)),
       )),
     }));
@@ -72,12 +102,10 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
       viewportRect,
       parentRect,
       parentOffset: parentRect && { x: viewportRect.x - parentRect.x, y: viewportRect.y - parentRect.y },
-      parentInsets: parentRect && {
-        top: viewportRect.y - parentRect.y,
-        right: parentRect.x + parentRect.width - viewportRect.x - viewportRect.width,
-        bottom: parentRect.y + parentRect.height - viewportRect.y - viewportRect.height,
-        left: viewportRect.x - parentRect.x,
-      },
+      parentInsets: insets(viewportRect, parentRect),
+      anchorRect,
+      anchorInsets: insets(viewportRect, anchorRect),
+      overflowAncestors: overflowAncestors(element),
       scroll: {
         x: element.scrollLeft, y: element.scrollTop,
         width: element.scrollWidth, height: element.scrollHeight,
@@ -97,9 +125,10 @@ globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }
     viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
     fonts: document.fonts.status,
-    widgets: Object.fromEntries(Object.entries(widgets).map(([name, selector]) => {
+    widgets: Object.fromEntries(Object.entries(widgets).map(([name, widget]) => {
+      const { selector, anchor } = typeof widget === "string" ? { selector: widget } : widget;
       const matches = [...document.querySelectorAll(selector)];
-      return [name, { selector, count: matches.length, elements: matches.map(inspect) }];
+      return [name, { selector, anchor, count: matches.length, elements: matches.map((element) => inspect(element, anchor)) }];
     })),
   };
 };

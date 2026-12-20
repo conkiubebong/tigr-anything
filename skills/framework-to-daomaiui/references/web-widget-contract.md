@@ -13,7 +13,7 @@ const contract = captureDaoMaiUIWidgets({
   state: "desktop-default",
   widgets: {
     toolbar: ".toolbar",
-    add: "#add-button",
+    add: { selector: "#add-button", anchor: ".toolbar" },
     addIcon: "#add-button .material-symbols-outlined",
     tableHeader: "#items thead",
     drawer: "#detail-panel",
@@ -25,6 +25,8 @@ copy(JSON.stringify(contract, null, 2)); // Hàm copy có sẵn trong DevTools C
 
 Thay selector và token bằng tên từ dự án. `parentInsets` cho biết khoảng cách đến bốn cạnh khung cha trực tiếp ở mốc chụp, đã gồm ảnh hưởng của scroll và transform. So hai kích thước để tìm cạnh neo. Giá trị âm cho biết widget vượt cạnh đó. Nếu phần tử cha dùng `display: contents` hoặc widget định vị theo khung khác, thêm selector của khung thực vào collector. `count=0` có thể là widget chưa được mount. `visible=false` có thể do CSS ẩn. Widget có rect dương vẫn có thể bị phần tử khác che, nằm ngoài viewport hoặc bị ancestor cắt. Kiểm cây trợ năng, clipping và hit test trước khi đánh dấu dùng được.
 
+`anchor` chọn ancestor gần nhất khớp selector và trả `anchorRect`/`anchorInsets`. Dùng nó cho widget lồng qua wrapper hoặc neo vào một panel phía ngoài. Với popup gắn thẳng vào `body`, thu cả popup và nút mở rồi so `viewportRect` của hai phần tử. `overflowAncestors` cho biết ancestor nào cần kiểm tra cuộn/cắt, theo thứ tự gần đến xa. Nó ghi rect và offset cuộn tại lúc đo. Giá trị `hidden` vẫn có thể có offset do JavaScript cuộn. Dùng chuột hoặc replay bàn phím để xác minh vùng bấm thực tế.
+
 ## Ví dụ lấy và port một nút
 
 | Cần khớp | Lấy ở đâu | Khi port |
@@ -34,6 +36,7 @@ Thay selector và token bằng tên từ dự án. `parentInsets` cho biết kho
 | Kích thước và vị trí | Rect của nút và container, padding/gap/align, min/max, offset từ mép | Ghi anchor theo cạnh hoặc track của container. Dùng tọa độ đo vào test, giữ bố cục thay đổi theo resize. |
 | Icon và chữ | Đo rect từng phần, font family/weight/size, line-height, khoảng cách icon–nhãn | Dùng font và icon đúng với bản web. Hit box phủ cả nút. Đặt tên trợ năng theo hành động. |
 | Hover/pressed/focus/disabled | Force state trong DevTools khi đo CSS. Dùng chuột và bàn phím thật khi kiểm hành vi. | Chụp mỗi trạng thái có khác biệt. So focus ring khi Tab, tương tác khi Enter/Space và chặn click khi disabled. |
+| Nút cùng kiểu có trạng thái riêng | Kiểm `aria-pressed`, `aria-expanded`, `data-state`, spinner, lớp CSS khi đang gọi API | Giữ kích thước khi đổi nhãn thành spinner và giữ tên trợ năng. Đo `busy`, lỗi và hoàn tất bằng fixture chậm. |
 
 Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách nhãn 8 px, chuyển ba giá trị đã xác nhận vào style dùng chung của nhóm nút. Với nút trong footer, ghi thêm “canh phải vùng trong, cách nút trước 10 px, luôn nằm dưới vùng cuộn”. Cùng một hình ảnh ở desktop có thể cho ra bố cục sai ở 320 px nếu lấy `x/y` tuyệt đối làm vị trí vẽ.
 
@@ -44,6 +47,17 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 3. Mỗi vị trí ghi theo mẫu **tab → vùng cha → nhóm → widget** rồi thêm cạnh neo và cách đổi khi co cửa sổ. Ví dụ “Kho clone → panel bên phải → toolbar → nút Nhập, cùng hàng bộ lọc khi đủ chỗ, xuống hàng sau bộ lọc khi thiếu chỗ, cách mép trong phải 16 px”. Gắn thêm ảnh crop có ID widget để khi sửa không phải dò lại toàn màn hình.
 4. Dùng DSS/theme cho token ổn định và primitive DaoMaiUI chung cho hành vi trùng nhau. Khi một nút lệch, đối chiếu theo thứ tự container, rect, padding, baseline, icon, rồi màu và góc bo. Cách này xác định được lỗi do bố cục hay do kiểu vẽ trước khi chỉnh tọa độ.
 5. Kiểm một widget mẫu xuyên suốt từ ảnh đến thao tác rồi áp dụng cùng pattern cho các widget còn lại. Chỉ mở mục riêng trong bảng theo dõi khi biến thể có rule, layout, state hoặc handler khác.
+
+### Thứ tự sửa khi widget trông thô
+
+| Triệu chứng | Đo trước khi chỉnh | Kiểm sau khi sửa |
+| --- | --- | --- |
+| Nút lệch cột hoặc bị dồn khi co cửa sổ | Track của container, cạnh neo, min-width theo nội dung, gap trước và sau breakpoint | Resize theo hai chiều. Thử nhãn dài, chữ đậm và badge lớn. |
+| Bo góc hoặc màu lệch | Bốn góc và hai bán trục của radius, border/alpha, lớp nền, token theo theme và trạng thái | Crop cả góc và vùng giữa trên đúng nền. Kiểm hover, focus, pressed và disabled. |
+| Icon hiện thành chữ, chữ đè nhau hoặc lệch hàng | Font thực tế, box icon, baseline, line-height, gap, overflow và width khả dụng | Chụp icon/nhãn riêng. Thử tiếng Việt và DPI khác. Kiểm nhãn trợ năng. |
+| Thẻ chỉ số lệch sau vài dòng | Pitch phân số của tiêu đề, giá trị, dòng phụ; min-content và các mép track chung | Cộng độ cao phân số rồi mới làm tròn ở mép. So cả chuỗi không xuống dòng và chuỗi dài. Kiểm nội dung màu/đậm của từng đoạn. |
+| Nút hoặc trường cuối biến mất | Scroll offset của từng ancestor, vùng sticky, crop, tầng vẽ và min-height của pane | Replay cuộn bằng thao tác thật đến mục cuối, mở popup sát mép, kiểm bounds và cây trợ năng. |
+| Widget live vẽ đúng ảnh mẫu nhưng sai khi chạy | Trường nguồn trong model, schema REST/WS, dữ liệu vắng và số 0 | Replay hai bộ dữ liệu. Kiểm máy chủ native và WASM nếu dùng DTO/adapter riêng. |
 
 ## Checklist những chỗ dễ sót
 
@@ -58,6 +72,7 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 ## Animation và transition
 
 - Ghi phần tử chuyển động, trigger, thuộc tính đổi, giá trị đầu/cuối, keyframe, duration, delay, easing, transform-origin, fill-mode và hướng chạy. So cả `::before/::after` khi hover hoặc ripple do pseudo-element vẽ. `getAnimations()` trả các animation đang liên quan tại thời điểm đo. Với transition ngắn, gọi collector ngay sau trigger. Nếu animation nằm trên widget con thì thêm selector riêng.
+- Khi đo bằng replay tự động, chạy trigger thật trong fixture. Sau khi browser dựng animation, tìm đúng hiệu ứng trên widget và ghi `timing`, `frames` và `progress`. Với mốc chính xác, dùng DevTools Animations hoặc tạm pause từng hiệu ứng trong fixture và đặt `currentTime` theo delay cộng thời lượng ở mốc cần đo. Đọc lại rect/style và chụp cùng mốc. Các hiệu ứng chạy cùng lúc cần dùng một đồng hồ chung. Dùng fixture mới cho lượt đảo chiều, chuyển tab hoặc nhận dữ liệu giữa chừng để kiểm hành vi theo thời gian thật. CSS collector không tự đo điểm vẽ trên `canvas`, vì vậy dùng snapshot hình học của chart hoặc ảnh theo mốc đó.
 - Tách chuyển động làm đổi layout như mở rộng chiều cao khỏi chuyển động chỉ vẽ như opacity/translate. Với overlay, ghi lớp vẽ, scrim, clipping và thời điểm widget nhận hit/focus. Trong DaoMaiUI dùng transition/timeline hoặc hiệu ứng sẵn có theo primitive đã tra.
 - Replay theo cùng mốc thời gian, ví dụ 0%, 50% và 100% theo thời gian đã trôi. So hình học/opacity ở từng mốc với easing thực. Thử mở rồi đóng giữa chừng, kích hoạt hai lần liên tiếp và giảm chuyển động theo hành vi bản web. Chụp ảnh trạng thái cuối riêng với ảnh đang chuyển động.
 
@@ -105,5 +120,26 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
 | --- | --- | --- | --- | --- | --- | --- |
 | Tên ổn định trong dự án | Container, mép neo, breakpoint | Đính kèm JSON đo | Ban đầu, widget ẩn, lỗi | Duration/easing/keyframes | Tên handler, dữ liệu về UI | Ảnh web/native, cây trợ năng, replay |
+
+Ví dụ bản ghi vị trí dùng trong dự án, với số minh họa cần thay bằng số đo của web đang chạy.
+
+```yaml
+id: inventory.import
+location: Kho clone > nội dung > toolbar > Nhập
+web: { selector: '#add-button', anchor: '.toolbar' }
+native: { widget_id: inventory.import, primitive: button }
+geometry:
+  desktop: 'neo vào mép phải toolbar, cùng hàng bộ lọc'
+  narrow: 'xuống hàng dưới bộ lọc, neo trái theo vùng nội dung'
+  evidence: [desktop-ready.json, narrow-ready.json]
+style: { radius_source: '--radius-sm', background_source: '--accent' }
+states: [idle, hover, focus, pressed, disabled, busy]
+opens: inventory.import-dialog
+motion:
+  trigger: 'bấm Nhập hoặc kích hoạt bằng bàn phím'
+  evidence: [dialog-enter.json, dialog-exit.json]
+  sample_ms: [0, 90, 180]
+replay: [open, escape, reopen, submit-error, submit-success]
+```
 
 Khi đã có contract, port theo họ widget như nút, form, bảng, modal và toast. Dùng một primitive cho các biến thể cùng họ, sau đó chạy replay theo từng tab. Cách này giảm việc đo lại màu, font và khoảng cách ở mỗi màn hình.

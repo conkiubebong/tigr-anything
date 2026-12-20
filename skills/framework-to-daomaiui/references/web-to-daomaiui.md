@@ -10,6 +10,7 @@ Xem [bảng thông số widget và checklist](web-widget-contract.md) để lấ
 
 ## Hoàn thiện từng tab
 
+- Để giảm thời gian, dùng một manifest selector cho mỗi tab kèm các trạng thái cần mở. Thu thông số cả toolbar, nút, icon, nhãn, hàng bảng và popup theo từng trạng thái trong một lượt. Port trước một mẫu hoàn chỉnh cho mỗi họ widget và tái sử dụng style, primitive và replay chung. Ghi biến thể riêng ở nơi khác CSS, vị trí hoặc hành vi.
 - Dùng token web đã đo trong DSS hoặc theme dùng chung. Tra `MODULE_MAP.md` và source DaoMaiUI trước khi viết primitive. Chuyển flex/grid sang các track, khoảng cách, min-size và wrap tương đương. Đo kích thước theo vùng khả dụng mỗi frame khi resize.
 - Dùng cùng nội dung, font và icon có quyền phân phối. Material Symbols dùng tên icon hoặc mã ký tự đúng với font đã nạp. Nếu sidebar hiện chữ như `settings` đè lên nhãn, kiểm tra font/ligature hoặc codepoint và vùng riêng của icon trước khi thay cỡ chữ.
 - Nối từ input thật qua handler đến API và model. Replay trạng thái rỗng, có dữ liệu, tải, lỗi, quyền hạn và kết nối lại nếu áp dụng. Khi fixture kiểm API, xác nhận route, payload, phản hồi, cập nhật model và widget. API production phải lấy dữ liệu từ cùng backend mà giao diện dùng.
