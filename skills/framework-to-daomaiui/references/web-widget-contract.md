@@ -96,6 +96,7 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 - App có đồng hồ nhập được trong replay nên dùng các mốc cố định thay cho sleep. Chạy khung bố cục ổn định trước khi đo mốc 0. Với màu có alpha, so màu đã hòa lên đúng nền widget. Khi chuyển đích giữa chừng, kiểm riêng tính liên tục của màu và thời gian kết thúc vì CSS có quy tắc rút ngắn khi đảo chiều.
 
 - Với opacity của cả pane, ghép nền, chữ và các lớp con thành một nhóm trước khi hòa với nền ngoài. Kiểm hai hình chồng nhau ở giữa transition và đối chiếu vẽ lại vùng nhỏ với vẽ toàn khung. Giữ chrome cố định và cho vùng bấm di chuyển cùng nội dung. Đo riêng raster và RAM của bộ đệm khi hiệu ứng đang chạy.
+- Với popup neo nút, ghi tọa độ cuối theo mép nút, giới hạn lề viewport, chiều mở và khoảng cách từ nút. Đo mũi tên riêng nếu Web đặt nó ở một layer độc lập. Khi port, dùng cơ chế popup sẵn có cho focus, Escape và click ngoài. Chụp cùng mốc easing và replay hàng cuối sát đáy để kiểm popup lật lên, nút Hủy còn bấm được và vùng hit đi cùng panel đang chuyển động.
 
 - Khi vùng fade chỉ nằm trên một màu nền đục cố định, dùng fast path nền đồng nhất nếu renderer hỗ trợ. Đối chiếu từng pixel với đường lưu nền ở tất cả tab và viewport cần dùng, kể cả giữa animation. Đo thời gian raster và bộ nhớ theo cùng khung hình và vùng vẽ.
 
