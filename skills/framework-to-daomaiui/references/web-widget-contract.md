@@ -117,6 +117,7 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 ## Animation và transition
 
 - Animation CSS có thể báo `getTiming().easing = "linear"` trên effect trong khi `getKeyframes()` báo `ease` cho đoạn keyframe. Ghi cả hai và kiểm opacity/vị trí đo ở mốc giữa trước khi chọn đường easing native. Với popup fade, crop giữa chuyển động chứa cả nền phía sau, nên so cùng nội dung nền hoặc ghi riêng sai số theo crop.
+- Với pulse dạng `box-shadow`, đo riêng bán kính lan, alpha và chấm gốc ở đầu chu kỳ, giữa đoạn nở, lúc alpha về 0 và khi lặp lại. Phần bóng trong suốt dù vẫn đổi bán kính không cần vẽ từng khung. Kiểm lịch repaint ở đoạn nghỉ và khi badge nằm ngoài clip; stress phải dùng đồng hồ tiến đều và thực sự dựng ảnh để đi qua các pha.
 
 `sampleDaoMaiUIMotion` trong cùng script có thể thu từng mốc mà không cần canh bằng tay. Gọi ngay sau khi mở hoặc đóng widget trong fixture, trước khi hiệu ứng kết thúc. Nếu có nhiều hiệu ứng trên một phần tử, xem thứ tự `getAnimations()` và truyền `animationIndex`.
 
