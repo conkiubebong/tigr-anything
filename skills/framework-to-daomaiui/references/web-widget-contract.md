@@ -61,6 +61,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với ô nhập nhiều dòng, đo cả inset và khoảng cách từ baseline dòng này đến dòng kế. Kiểm vị trí con trỏ khi bấm vào dòng sau, số dòng nhìn thấy và vị trí IME ở nhiều DPI. Dùng pitch chung cho vẽ chữ, hit test, cuộn và IME.
 
+- Với chart trong hàng flex hoặc grid, đo cả canvas, chú giải và kích thước tối thiểu của track. Canvas có thể co ngang theo chú giải dù chiều cao cố định. Lấy bán kính, viền phân cảnh và trạng thái dữ liệu rỗng từ option và ảnh của chart đang chạy. Kiểm riêng số liệu chú giải để xác nhận hình vẽ vẫn phản ánh đúng dữ liệu.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
