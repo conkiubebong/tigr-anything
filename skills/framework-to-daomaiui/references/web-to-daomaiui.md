@@ -1,5 +1,7 @@
 # Port Web sang DaoMaiUI native
 
+Xem [bảng thông số widget và checklist](web-widget-contract.md) để lấy nhanh hình học, màu sắc, bo góc, font, trạng thái, vị trí và animation từ DOM/CSS.
+
 ## Dựng mốc đối chiếu một lần
 
 1. Chốt revision nguồn, DaoMai, DaoMaiUI và runtime. Chạy web gốc với fixture loopback có schema thật và dữ liệu cố định. Ổn định thời gian, trạng thái kết nối, font đã tải, animation và vị trí cuộn trước khi chụp.

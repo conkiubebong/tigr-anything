@@ -1,0 +1,99 @@
+/* Load in DevTools or evaluate in a local browser fixture. No network requests. */
+globalThis.captureDaoMaiUIWidgets = ({ widgets, tokens = [], state = "default" }) => {
+  const styleGroups = {
+    layout: [
+      "display", "position", "top", "right", "bottom", "left", "box-sizing", "z-index",
+      "width", "height", "min-width", "max-width", "min-height", "max-height",
+      "padding-top", "padding-right", "padding-bottom", "padding-left",
+      "margin-top", "margin-right", "margin-bottom", "margin-left",
+      "gap", "column-gap", "row-gap", "align-items", "align-self", "justify-content",
+      "flex-direction", "flex-wrap", "flex-basis", "flex-grow", "flex-shrink",
+      "grid-template-columns", "grid-template-rows", "grid-column", "grid-row",
+      "overflow-x", "overflow-y", "contain", "visibility",
+    ],
+    paint: [
+      "background-color", "background-image", "color", "opacity", "box-shadow",
+      "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
+      "border-bottom-left-radius", "border-top", "border-right", "border-bottom",
+      "border-left", "outline", "outline-offset", "fill", "stroke", "stroke-width",
+    ],
+    text: [
+      "font-family", "font-size", "font-weight", "font-style", "font-feature-settings",
+      "line-height", "letter-spacing", "text-align", "white-space", "overflow-wrap",
+      "word-break", "text-overflow",
+    ],
+    motion: [
+      "transform", "transform-origin", "translate", "scale", "rotate",
+      "transition-property", "transition-duration", "transition-delay",
+      "transition-timing-function", "animation-name", "animation-duration",
+      "animation-delay", "animation-timing-function", "animation-fill-mode",
+      "animation-iteration-count", "animation-direction", "animation-play-state",
+    ],
+  };
+
+  const pick = (style, properties) => Object.fromEntries(
+    properties.map((property) => [property, style.getPropertyValue(property).trim()]),
+  );
+  const rect = (element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y, width, height };
+  };
+  const inspect = (element) => {
+    const style = getComputedStyle(element);
+    const parent = element.parentElement;
+    const viewportRect = rect(element);
+    const parentRect = parent ? rect(parent) : null;
+    const pseudo = Object.fromEntries(["::before", "::after"].map((name) => {
+      const computed = getComputedStyle(element, name);
+      const generated = !["normal", "none"].includes(computed.content);
+      return [name, generated ? pick(computed, [
+        "display", "position", "width", "height", "font-family", "font-size",
+        "color", "background-color", "border-radius", "transform",
+      ]) : null];
+    }));
+    const animations = element.getAnimations().map(({ effect, playState, currentTime }) => ({
+      timing: effect?.getTiming(),
+      currentTime,
+      playState,
+      frames: effect?.getKeyframes().map((frame) => Object.fromEntries(
+        Object.entries(frame).filter(([key]) => [
+          "offset", "computedOffset", "easing", "composite", "opacity", "transform",
+          "translate", "scale", "rotate", "color", "backgroundColor", "boxShadow",
+          "width", "height", "clipPath",
+        ].includes(key)),
+      )),
+    }));
+    return {
+      tag: element.localName,
+      role: element.getAttribute("role"),
+      disabled: element.matches(":disabled, [aria-disabled=true]"),
+      focused: element === document.activeElement,
+      visible: element.getClientRects().length > 0 && style.visibility === "visible",
+      viewportRect,
+      parentRect,
+      parentOffset: parentRect && { x: viewportRect.x - parentRect.x, y: viewportRect.y - parentRect.y },
+      scroll: {
+        x: element.scrollLeft, y: element.scrollTop,
+        width: element.scrollWidth, height: element.scrollHeight,
+        clientWidth: element.clientWidth, clientHeight: element.clientHeight,
+      },
+      styles: Object.fromEntries(Object.entries(styleGroups).map(
+        ([group, properties]) => [group, pick(style, properties)],
+      )),
+      tokens: pick(style, tokens),
+      pseudo,
+      animations,
+    };
+  };
+
+  return {
+    state,
+    viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+    reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    fonts: document.fonts.status,
+    widgets: Object.fromEntries(Object.entries(widgets).map(([name, selector]) => {
+      const matches = [...document.querySelectorAll(selector)];
+      return [name, { selector, count: matches.length, elements: matches.map(inspect) }];
+    })),
+  };
+};
