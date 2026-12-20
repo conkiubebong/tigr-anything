@@ -12,6 +12,7 @@
 - Dùng cùng nội dung, font và icon có quyền phân phối. Material Symbols dùng tên icon hoặc mã ký tự đúng với font đã nạp. Nếu sidebar hiện chữ như `settings` đè lên nhãn, kiểm tra font/ligature hoặc codepoint và vùng riêng của icon trước khi thay cỡ chữ.
 - Nối từ input thật qua handler đến API và model. Replay trạng thái rỗng, có dữ liệu, tải, lỗi, quyền hạn và kết nối lại nếu áp dụng. Khi fixture kiểm API, xác nhận route, payload, phản hồi, cập nhật model và widget. API production phải lấy dữ liệu từ cùng backend mà giao diện dùng.
 - Với list, bảng và log, phân biệt vùng cuộn của trang và vùng cuộn bên trong. Đo header/hàng, điểm cắt, cột bị khuất và hàng cuối. Kiểm tra popup vượt mép, thao tác bàn phím/Escape, resize hai chiều trên cùng cửa sổ và giữ đúng filter hoặc bản nháp.
+- Với danh sách có line-height phân số, giữ phần lẻ khi tính vị trí hàng kế tiếp. Làm tròn từng hàng riêng có thể làm đường kẻ lệch dần. So toạ độ đường kẻ từ đầu đến cuối vùng có dữ liệu, đồng thời chụp riêng phần nút ngoài mép phải và chân bảng nếu ảnh mặc định chỉ lấy vùng bên trái.
 - Với widget đo qua nhiều frame, chờ bố cục ổn định trước khi chụp. Chụp toàn cửa sổ để thấy lệch chrome chung, rồi so crop từng widget ở cùng tọa độ. Ghi mean/p95 và xem diff bằng mắt để phát hiện khoảng cách, chữ cắt hoặc nút mất. Bảng điểm theo từng viewport giữ được cả trường hợp desktop kém đi khi giao diện hẹp tốt hơn.
 
 ## Kiểm chứng tab và bản phát hành
