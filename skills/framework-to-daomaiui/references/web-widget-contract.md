@@ -53,6 +53,8 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 - Tách chuyển động làm đổi layout như mở rộng chiều cao khỏi chuyển động chỉ vẽ như opacity/translate. Với overlay, ghi lớp vẽ, scrim, clipping và thời điểm widget nhận hit/focus. Trong DaoMaiUI dùng transition/timeline hoặc hiệu ứng sẵn có theo primitive đã tra.
 - Replay theo cùng mốc thời gian, ví dụ 0%, 50% và 100% theo thời gian đã trôi. So hình học/opacity ở từng mốc với easing thực. Thử mở rồi đóng giữa chừng, kích hoạt hai lần liên tiếp và giảm chuyển động theo hành vi bản web. Chụp ảnh trạng thái cuối riêng với ảnh đang chuyển động.
 
+- App có đồng hồ nhập được trong replay nên dùng các mốc cố định thay cho sleep. Chạy khung bố cục ổn định trước khi đo mốc 0. Với màu có alpha, so màu đã hòa lên đúng nền widget. Khi chuyển đích giữa chừng, kiểm riêng tính liên tục của màu và thời gian kết thúc vì CSS có quy tắc rút ngắn khi đảo chiều.
+
 ### Mẫu ghi cho từng widget
 
 | ID hoặc selector | Parent và cạnh neo | Kích thước, spacing, màu, bo góc, font | Trạng thái và đường mở | Trigger, mốc animation | Event → API/model | Bằng chứng |
