@@ -109,6 +109,7 @@ Với ví dụ một nút bo đều 8 px, nền dùng `--accent` và icon cách 
 
 - Với hàng radio hay toolbar, lấy chiều rộng tối thiểu của chữ, khoảng cách giữa các mục và độ cao từng hàng sau khi xuống dòng. Ngưỡng chiều cao mặc định của layout native có thể chèn thêm chỗ trống dù nhãn vẽ đúng. Khi đo text bằng hàm trả list dòng, giữ kết quả vào biến rồi mới tính số dòng và lặp stress để kiểm thu hồi.
 - Với banner có nút nằm trong đoạn văn, đo hộp nút và từng dòng chữ bằng `Range.getClientRects()`. Coi nút là một khối không tách từ trong dòng cuối. Nếu thiếu chỗ, đưa cả nút xuống dòng và lấy chiều cao dòng theo nút. So trường hợp nút đứng cùng phần cuối câu, xuống dòng riêng và bị cắt bởi viewport cha. Replay lỗi HTTP, thử lại và kiểm thao tác đã xác nhận trong lúc feed cũ còn hiện.
+- Khi nút đổi thành nhãn đang gửi, đo lại chiều cao và vùng bấm vì icon có thể biến mất. Dùng fixture giữ phản hồi đủ lâu để kiểm `disabled`, focus và điều hướng trong lúc request còn mở. Đếm request tại máy chủ để bắt click trùng. Nếu stress tăng RAM, đo riêng dựng request, mở socket và đọc phản hồi trước khi sửa vòng vẽ.
 
 ### Mẫu replay cho chuyển động
 
