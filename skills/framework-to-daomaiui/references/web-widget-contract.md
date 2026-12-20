@@ -117,6 +117,7 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 ## Checklist những chỗ dễ sót
 
 - Với form tự lưu, đo vị trí vùng phản hồi ở trạng thái rỗng, chờ lưu, thành công và lỗi. So tọa độ các card ở cùng offset trước và sau phản hồi. Nếu footer có rect mà cuối vùng cuộn vẫn cắt nó, đối chiếu chiều cao scroll đã đo với clip thật. Trong DaoMaiUI, `add_space` ở cuối chỉ dịch con trỏ bố cục; cấp phát khoảng lề cuối bằng `allocate` khi lề đó phải nằm trong chiều dài có thể cuộn.
+- Khi thông báo dài chiếm phần lớn viewport, đo chiều cao đã wrap ở breakpoint nhỏ nhất. Nếu cần thu gọn, giữ tên trợ năng đầy đủ trên nút, mở nội dung trong vùng có thể đọc và replay chuột, Enter, Escape, resize. Với MCP native giới hạn độ dài payload, tra nút theo tên trong cây trợ năng rồi gửi ID dạng số; đọc lại cây để xác nhận trạng thái sau thao tác.
 
 - Với feed nhận cả REST và WebSocket, thử một sự kiện đến muộn có timestamp cũ hơn dòng đang hiện đầu. Đo riêng thứ tự khi seed lịch sử, khi nhận live và khi REST trả lại cùng sự kiện. Kiểm thời gian hiển thị vẫn lấy từ sự kiện gốc, số chưa đọc đúng và vị trí cuộn được giữ trong lúc dữ liệu đến.
 
