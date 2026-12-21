@@ -153,6 +153,10 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 - Khi lượt port ưu tiên chức năng popup, replay đường mở, chọn, đóng, focus, resize và cập nhật dữ liệu trong lúc popup mở. Chạy từng fixture bằng cổng debug loopback và thư mục tạm riêng để chạy nhiều lượt song song. Với picker dùng danh sách động, thử mục đang trỏ biến mất ngay trước Enter, giữ lựa chọn đã áp dụng và tra chỉ số bằng vòng lặp có giá trị khi vắng mục.
 
+- Giữ ID điều hướng và ID bấm theo khóa bản ghi trong danh sách động. Giữ tên trợ năng cho MCP và kiểm riêng chỉ số bố cục của hàng. Replay cập nhật thứ tự sau khi ghi nhận click và giữa lúc nhấn rồi nhả chuột. Kiểm mục đã chọn vẫn đúng bản ghi, hoặc thao tác bị hủy khi nhả ở hàng khác.
+- Với popup neo vào ô nhập trong pane cuộn, thử resize hoặc cuộn cho điểm neo ra ngoài clip. Đóng popup, giữ bản nháp, đưa ô nhập trở lại vùng nhìn và chọn bằng bàn phím. Nếu danh sách còn neo nhưng cửa sổ quá thấp, giới hạn chiều cao vùng kết quả và kiểm Page Up/Down đưa mục đang chọn vào vùng nhìn mà không lấy focus khỏi ô nhập.
+- Với xác nhận thao tác hàng loạt, chốt danh sách ID lúc mở, đặt focus vào Hủy và trả focus về nút mở khi đóng. Trong replay, đổi lựa chọn phía sau khi hộp thoại đang mở để xác nhận danh sách mục tiêu không đổi. Dùng fixture loopback để xác minh payload ghi và lặp đường Hủy/Escape trong cùng tiến trình để đo số khối còn sống.
+
 ## Animation và transition
 
 - Với modal DaoMaiUI, gọi `open_modal` ngay tại sự kiện kích hoạt, rồi chỉ submit body bằng `begin_modal`/`end_modal` trong vòng vẽ. Nếu core đóng vì Escape hoặc click scrim, đồng bộ state và dọn bản nháp theo hành vi Web. Replay thêm một frame sau khi đóng để bắt lỗi modal tự mở lại. Thử nút X bằng chuột và Tab/Enter, nút Huỷ, click nền và resize trong lúc mở.
