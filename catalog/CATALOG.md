@@ -1102,16 +1102,16 @@ Registers custom URI schemes for the current user and reads the launch URI from 
 - **API:** `(`
 - **Docs:** https://github.com/conkiubebong/tigr_deeplink/tree/main/deeplink/docs
 
-### tigr_pe v0.2.0
+### tigr_pe v0.2.1
 
-Build and inspect Windows x64 PE32+ executable images: you supply machine code, data and DLL imports, the writer lays out the file and returns bytes.
+Build and inspect Windows x64 and EFI AMD64 PE32+ images: you supply machine code, data and DLL imports, the writer lays out the file and returns bytes.
 
-- **Use when:** Use it to generate or parse Windows .exe/.dll PE files, for example in a compiler backend or binary inspector.
+- **Use when:** Use it to generate or parse Windows .exe/.dll PE files, or emit EFI application images, for example in a compiler backend or binary inspector.
 - **Install:** `daomai install tigr_pe`; **import:** `from pe import ...`
-- **Keywords:** pe, pe32+, exe, dll, portable executable, windows, linker, imports
+- **Keywords:** pe, pe32+, exe, dll, portable executable, windows, linker, imports, efi, uefi, coff, amd64
 - **Needs:** tigr_bytesutil
-- **Platforms:** windows-x64
-- **API:** `PeImage`, `pe_new`, `pe_emit`, `pe_verify`, `PE_SUBSYSTEM_CONSOLE`, `PE_SUBSYSTEM_GUI`, `pe_add_import`, `pe_add_rdata`, `pe_add_rdata_ascii`, `pe_add_data`, `pe_add_bss`, `pe_layout`, `pe_text_rva`, `pe_iat_rva`, `pe_rdata_rva`, `pe_data_rva`, `pe_bss_rva`, `pe_va`, `pe_add_reloc64`, `pe_patch_data_u64`, `pe_code_hex`, `pe_code_rel32`
+- **Platforms:** windows-x64, linux-x64
+- **API:** `PE_SUBSYSTEM_EFI_APPLICATION`, `PeImage`, `pe_new`, `pe_emit`, `pe_verify`, `PE_SUBSYSTEM_CONSOLE`, `PE_SUBSYSTEM_GUI`, `pe_add_import`, `pe_add_rdata`, `pe_add_rdata_ascii`, `pe_add_data`, `pe_add_bss`, `pe_layout`, `pe_text_rva`, `pe_iat_rva`, `pe_rdata_rva`, `pe_data_rva`, `pe_bss_rva`, `pe_va`, `pe_add_reloc64`, `pe_patch_data_u64`, `pe_code_hex`, `pe_code_rel32`
 - **Docs:** https://github.com/conkiubebong/tigr_pe/tree/main/pe/docs
 
 ### tigr_posix v0.1.0

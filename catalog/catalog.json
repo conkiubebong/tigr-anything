@@ -4194,10 +4194,10 @@
   },
   {
     "name": "tigr_pe",
-    "latest": "v0.2.0",
+    "latest": "v0.2.1",
     "domain": "system-os",
-    "summary": "Build and inspect Windows x64 PE32+ executable images: you supply machine code, data and DLL imports, the writer lays out the file and returns bytes.",
-    "use_when": "Use it to generate or parse Windows .exe/.dll PE files, for example in a compiler backend or binary inspector.",
+    "summary": "Build and inspect Windows x64 and EFI AMD64 PE32+ images: you supply machine code, data and DLL imports, the writer lays out the file and returns bytes.",
+    "use_when": "Use it to generate or parse Windows .exe/.dll PE files, or emit EFI application images, for example in a compiler backend or binary inspector.",
     "keywords": [
       "pe",
       "pe32+",
@@ -4206,9 +4206,13 @@
       "portable executable",
       "windows",
       "linker",
-      "imports"
+      "imports",
+      "efi",
+      "uefi",
+      "coff",
+      "amd64"
     ],
-    "description": "Build and inspect Windows x64 PE32+ executable images from Tigr.",
+    "description": "Build and inspect AMD64 PE32+ images for Windows and EFI applications from Tigr.",
     "import": "pe",
     "imports": [
       "pe",
@@ -4222,9 +4226,11 @@
       "tigr_bytesutil"
     ],
     "verified_targets": [
-      "windows-x64"
+      "windows-x64",
+      "linux-x64"
     ],
     "api": [
+      "PE_SUBSYSTEM_EFI_APPLICATION",
       "PeImage",
       "pe_new",
       "pe_emit",
