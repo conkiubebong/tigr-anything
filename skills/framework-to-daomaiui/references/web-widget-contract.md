@@ -143,6 +143,8 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 - Kiểm **animation và resize**. Quan sát chuyển động ở cả chiều mở và đóng, rồi giảm tốc để so điểm bắt đầu, giữa và kết thúc. Kiểm cả thao tác giữa chừng và chế độ giảm chuyển động.
 - Kiểm **production và RAM**. Chạy artifact có debug tắt. Lặp riêng widget có state/animation trong cùng tiến trình và so số khối sống ở cùng pha. Nội dung screenshot lưu trong vùng artifact của dự án.
 
+- Với form trong modal, đo vị trí của nhãn và ô nhập theo gốc panel trước, rồi ghi riêng sai lệch vị trí tuyệt đối của panel. DaoMaiUI ở chế độ legacy có thể lấy chiều cao ô từ font và padding dọc dù đã đặt control_h_pt. Đọc rect thật từ inspector, kiểm tên trợ năng trên chính ô nhập và replay Tab giữa hai ô trước khi chốt.
+
 ## Animation và transition
 
 - Với modal DaoMaiUI, gọi `open_modal` ngay tại sự kiện kích hoạt, rồi chỉ submit body bằng `begin_modal`/`end_modal` trong vòng vẽ. Nếu core đóng vì Escape hoặc click scrim, đồng bộ state và dọn bản nháp theo hành vi Web. Replay thêm một frame sau khi đóng để bắt lỗi modal tự mở lại. Thử nút X bằng chuột và Tab/Enter, nút Huỷ, click nền và resize trong lúc mở.
