@@ -375,14 +375,14 @@ RSA signature verification only: PKCS#1 v1.5 and PSS with SHA-256/384/512, modul
 - **API:** `BigMont`, `limbs_from_bytes_be`, `limbs_to_bytes_be`, `limbs_cmp`, `Asn1Error`, `parse`, `children`, `decode_integer_unsigned`, `TAG_SEQUENCE`, `TAG_INTEGER`, `new_hasher`, `ct_eq_bytes`, `RsaPublicKey`, `parse_public_key`, `verify_pkcs1v15`, `verify_pss`, `verify_pkcs1v15_message`, `verify_pss_message`
 - **Docs:** https://github.com/conkiubebong/tigr_rsa/tree/main/rsa/docs
 
-### tigr_sha256 v0.4.0
+### tigr_sha256 v0.4.1
 
 Hashing: SHA-2 (224/256/384/512 and truncated), SHA-3 and SHAKE, legacy MD5 and SHA-1, constant-time compare; one-shot and streaming.
 
 - **Use when:** Use it for SHA/MD5 digests; for fast non-cryptographic checksums use tigr_xxhash.
 - **Install:** `daomai install tigr_sha256`; **import:** `from sha256 import ...`
 - **Keywords:** sha256, sha2, sha3, shake, sha512, sha1, md5, hash, digest, constant-time
-- **Platforms:** windows-x64
+- **Platforms:** windows-x64, linux-x64
 - **API:** `K256`, `sha256_blocks`, `Hasher`, `SHA256`, `bytes_to_hex`, `sha256`, `sha256_hex`, `rotr32`, `sha256_h0`, `sha256_k`, `be_word_from`, `sha256_compress`, `u32_to_be_bytes`
 - **Docs:** https://github.com/conkiubebong/tigr_sha256/tree/main/sha256/docs
 

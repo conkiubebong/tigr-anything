@@ -5177,7 +5177,7 @@
   },
   {
     "name": "tigr_sha256",
-    "latest": "v0.4.0",
+    "latest": "v0.4.1",
     "domain": "crypto",
     "summary": "Hashing: SHA-2 (224/256/384/512 and truncated), SHA-3 and SHAKE, legacy MD5 and SHA-1, constant-time compare; one-shot and streaming.",
     "use_when": "Use it for SHA/MD5 digests; for fast non-cryptographic checksums use tigr_xxhash.",
@@ -5206,7 +5206,8 @@
     "install": "daomai install tigr_sha256",
     "dependencies": [],
     "verified_targets": [
-      "windows-x64"
+      "windows-x64",
+      "linux-x64"
     ],
     "api": [
       "K256",
