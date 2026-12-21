@@ -1,12 +1,14 @@
 # Builds CATALOG.md and catalog.json: one entry per tigr_* module, read from the module repos.
 #
-#   powershell -NoProfile -File catalog\build_catalog.ps1 [-Root E:\github] [-Check]
+#   powershell -NoProfile -File catalog\build_catalog.ps1 [-Root E:\github] [-Only tigr_http] [-Check]
 #
 # Sources, per module repo:  update.json (name, description, summary, domain, keywords, use_when,
 # imports, latest, dependencies of the latest version, verified_targets)  and the public API found in
 # the main import's __init__.tg ("from X import a, b", top-level def and class).
 # -Check prints the modules that lack summary, domain, keywords or use_when and exits 1 if any do.
-param([string]$Root = 'E:\github', [string]$Out = $PSScriptRoot, [switch]$Check)
+# -Only replaces named modules in the existing output catalog, preserving every other entry.
+# Use it when only the selected local checkouts have been reconciled with verified releases.
+param([string]$Root = 'E:\github', [string]$Out = $PSScriptRoot, [string[]]$Only = @(), [switch]$Check)
 
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -26,10 +28,25 @@ function Get-Api([string]$Folder, [string]$Main) {
 }
 
 $entries = New-Object System.Collections.Generic.List[object]
+$selected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach ($name in $Only) {
+    if ($name -cnotmatch '^tigr_[a-z0-9_]+$' -or -not $selected.Add($name)) { throw "Invalid or duplicate module selection: $name" }
+}
+if ($selected.Count -gt 0) {
+    $baseline = Join-Path $Out 'catalog.json'
+    if (-not (Test-Path -LiteralPath $baseline -PathType Leaf)) { throw '-Only requires an existing output catalog.json' }
+    foreach ($entry in @([IO.File]::ReadAllText($baseline) | ConvertFrom-Json)) {
+        if (-not $selected.Contains([string]$entry.name)) { $entries.Add($entry) }
+    }
+}
+$found = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 foreach ($dir in Get-ChildItem $Root -Directory -Filter 'tigr_*' | Sort-Object Name) {
+    if ($selected.Count -gt 0 -and -not $selected.Contains($dir.Name)) { continue }
     $uj = Join-Path $dir.FullName 'update.json'
     if (-not (Test-Path $uj)) { continue }
     $u = [IO.File]::ReadAllText($uj) | ConvertFrom-Json
+    if ($selected.Count -gt 0 -and $u.name -cne $dir.Name) { throw "Module name differs from its folder: $($dir.Name)" }
+    [void]$found.Add($dir.Name)
     $main = @($u.imports)[0]
     $latest = [string]$u.latest
     $deps = @()
@@ -45,18 +62,27 @@ foreach ($dir in Get-ChildItem $Root -Directory -Filter 'tigr_*' | Sort-Object N
         api = $api; docs = "https://github.com/conkiubebong/$($u.name)/tree/main/$main/docs"
     })
 }
+foreach ($name in $selected) {
+    if (-not $found.Contains($name)) { throw "Selected module has no update.json: $name" }
+}
+# Preserve the order of legacy duplicate names on Windows PowerShell too,
+# whose Sort-Object has no -Stable switch.
+$indexed = @(for ($i = 0; $i -lt $entries.Count; $i++) {
+    [pscustomobject]@{ Value = $entries[$i]; SortName = [string]$entries[$i].name; Sequence = $i }
+})
+$entries = @($indexed | Sort-Object SortName, Sequence | ForEach-Object { $_.Value })
 
 if ($Check) {
     $bad = 0
     foreach ($e in $entries) {
-        $miss = @(); foreach ($k in 'summary', 'domain', 'use_when') { if (-not $e[$k]) { $miss += $k } }; if (-not $e.keywords -or $e.keywords.Count -eq 0) { $miss += 'keywords' }
+        $miss = @(); foreach ($k in 'summary', 'domain', 'use_when') { if (-not $e.$k) { $miss += $k } }; if (-not $e.keywords -or $e.keywords.Count -eq 0) { $miss += 'keywords' }
         if ($miss) { "$($e.name): missing $($miss -join ', ')"; $bad++ }
     }
     "$($entries.Count) modules, $bad incomplete"
     if ($bad) { exit 1 } else { exit 0 }
 }
 
-[IO.File]::WriteAllText((Join-Path $Out 'catalog.json'), (($entries | ConvertTo-Json -Depth 6) + "`n"), $utf8)
+[IO.File]::WriteAllText((Join-Path $Out 'catalog.json'), ((ConvertTo-Json -InputObject @($entries) -Depth 6) + "`n"), $utf8)
 
 $md = New-Object System.Text.StringBuilder
 [void]$md.AppendLine('# Tigr module catalog')
@@ -95,3 +121,4 @@ foreach ($g in $groups) {
 }
 [IO.File]::WriteAllText((Join-Path $Out 'CATALOG.md'), $md.ToString(), $utf8)
 "wrote $($entries.Count) modules"
+exit 0
