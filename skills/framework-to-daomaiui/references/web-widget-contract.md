@@ -151,6 +151,8 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 - Khi biểu tượng cờ hiện khác giữa Web và native, đo grapheme bằng DOM Range và lấy font thực qua CSS.getPlatformFontsForNode. Đo riêng crop ký hiệu và peak RAM của lượt nạp font. Kiểm tên trợ năng bằng mã quốc gia kể cả khi dùng glyph khu vực hoặc ký hiệu ISO.
 
+- Khi lượt port ưu tiên chức năng popup, replay đường mở, chọn, đóng, focus, resize và cập nhật dữ liệu trong lúc popup mở. Chạy từng fixture bằng cổng debug loopback và thư mục tạm riêng để chạy nhiều lượt song song. Với picker dùng danh sách động, thử mục đang trỏ biến mất ngay trước Enter, giữ lựa chọn đã áp dụng và tra chỉ số bằng vòng lặp có giá trị khi vắng mục.
+
 ## Animation và transition
 
 - Với modal DaoMaiUI, gọi `open_modal` ngay tại sự kiện kích hoạt, rồi chỉ submit body bằng `begin_modal`/`end_modal` trong vòng vẽ. Nếu core đóng vì Escape hoặc click scrim, đồng bộ state và dọn bản nháp theo hành vi Web. Replay thêm một frame sau khi đóng để bắt lỗi modal tự mở lại. Thử nút X bằng chuột và Tab/Enter, nút Huỷ, click nền và resize trong lúc mở.
