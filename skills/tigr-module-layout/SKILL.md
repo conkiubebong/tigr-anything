@@ -44,6 +44,7 @@ tigr_example/
 ## 4. Branch / PR
 
 - Dùng `codex/<project-or-module-slug>` hoặc fork.
+- Fetch và đọc commit mới nhất của main trước khi tạo nhánh; trước merge đối chiếu lại phần đã được sửa trên main, ghép phần còn thiếu và test mã kết hợp theo skill `tigr-anything`.
 - Contributor có thể release repo riêng.
 - Repo chính chỉ merge sau owner review.
 - Giữ dirty worktree và useful commit của agent khác.

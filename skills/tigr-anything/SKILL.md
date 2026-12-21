@@ -33,9 +33,11 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 ## 4. Branch / fork / PR
 
 - Dùng `codex/<project-or-module-slug>`.
-- Fetch và kiểm tra `main` trước khi tạo branch.
+- Fetch, đọc các commit mới nhất trên `main` và ghi base SHA trước khi tạo branch.
 - Contributor làm branch/fork rồi mở PR.
 - Owner duyệt và merge repo chính.
+- Trước merge, fetch lại `main` và đối chiếu phần giao nhau. Giữ các bản vá đã có; chỉ ghép phần còn thiếu nếu main đã sửa một phần, rồi chạy lại gate của mã kết hợp. Không khôi phục file cũ đè cấu trúc mới.
+- Merge vào `main` khi hạng mục đã qua review/gate và được người dùng ủy quyền; kiểm tra lại trên main rồi xóa branch/worktree đã xong sau khi xác nhận không còn unique work. Giữ nhánh còn blocker.
 - Giữ dirty worktree và useful commit của agent khác.
 
 ## 5. Test / gate
