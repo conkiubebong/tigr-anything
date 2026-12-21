@@ -21,6 +21,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Cập nhật module cùng lĩnh vực trước khi tạo module mới.
 - Module mới dùng tên `tigr_<name>` và layout chuẩn.
 - Module riêng của contributor là nguồn bên ngoài.
+- Thư viện Tigr dùng ZIP theo định dạng installer trong skill `tigr-module-layout`: `ZIP_STORED`, đường dẫn portable và URL release đúng phiên bản. Kiểm tra giải nén trước tag, rồi cài mới và thử import native sau phát hành; module Router giữ hợp đồng ZIP riêng của Router.
 
 ## 3. Dependency
 

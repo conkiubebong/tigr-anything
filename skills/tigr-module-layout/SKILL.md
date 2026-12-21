@@ -56,6 +56,8 @@ tigr_example/
 - Chạy `pack-module.ps1 -CheckOnly`.
 - Owner merge vào `main` trước release chính thức.
 - Ưu tiên GitHub Action; rate-limit thì ZIP + checksum.
+- ZIP thư viện phải dùng `ZIP_STORED`, tên file portable và nội dung khớp source; khi dùng `git archive --format=zip`, thêm `-0` và tắt `core.autocrlf`. Kiểm tra bằng đúng bộ giải nén của installer trước khi gắn tag.
+- URL trong manifest tại tag phải trỏ asset GitHub Release đúng tên/version, có SHA-256 và digest API khớp. ZIP raw hoặc ZIP nén tải được chưa chứng minh cài được.
 - Chạy `daomai install -y tigr_<name>` và smoke test.
 - Sau release: chạy `catalog\build_catalog.ps1`.
 
