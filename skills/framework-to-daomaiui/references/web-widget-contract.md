@@ -149,6 +149,8 @@ Ví dụ dòng bàn giao có thể ghi `Kho → panel chi tiết → footer → 
 
 - Với hàng có nhãn co giãn và cụm số liệu/nút neo phải, lấy rect của từng cột và gap thật. Trừ bề rộng cụm bên phải khỏi hàng trước khi quyết định xuống dòng cho nhãn. Đo cả hàng ngắn lẫn hàng xuống dòng và xác nhận nút giữ vùng bấm đúng khi chiều cao hàng đổi.
 
+- Khi biểu tượng cờ hiện khác giữa Web và native, đo grapheme bằng DOM Range và lấy font thực qua CSS.getPlatformFontsForNode. Đo riêng crop ký hiệu và peak RAM của lượt nạp font. Kiểm tên trợ năng bằng mã quốc gia kể cả khi dùng glyph khu vực hoặc ký hiệu ISO.
+
 ## Animation và transition
 
 - Với modal DaoMaiUI, gọi `open_modal` ngay tại sự kiện kích hoạt, rồi chỉ submit body bằng `begin_modal`/`end_modal` trong vòng vẽ. Nếu core đóng vì Escape hoặc click scrim, đồng bộ state và dọn bản nháp theo hành vi Web. Replay thêm một frame sau khi đóng để bắt lỗi modal tự mở lại. Thử nút X bằng chuột và Tab/Enter, nút Huỷ, click nền và resize trong lúc mở.
