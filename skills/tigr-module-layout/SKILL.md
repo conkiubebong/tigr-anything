@@ -5,6 +5,8 @@ description: Layout và release checklist cho module tigr_*.
 
 # Tigr module layout
 
+Áp dụng cho thư viện `tigr_*` được import và cài qua hệ sinh thái Tigr. Với module cài trong DaoMai Router, dùng hợp đồng ZIP/`daomai.main` và vòng đời của repo Router; các thư viện Tigr phụ thuộc vẫn theo layout này.
+
 ## 1. Cấu trúc
 
 ```text

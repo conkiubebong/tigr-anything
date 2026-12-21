@@ -14,6 +14,9 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 
 ## 2. Module
 
+- Phân biệt thư viện Tigr và module cài trong ứng dụng trước khi chọn quy trình.
+- Thư viện `tigr_*` dùng import, catalog và layout/release của hệ sinh thái Tigr.
+- Module DaoMai Router là gói ZIP có `daomai.main`, quyền và vòng đời install/start/stop/upgrade/restore của Router; dùng hợp đồng đóng gói trong repo Router. Thư viện Tigr có thể là phụ thuộc của gói này. Kiểm tra cài gói, khởi động lại và dữ liệu lưu bền trên Router; không đưa gói Router vào catalog thư viện Tigr.
 - Tra catalog trước khi viết mới.
 - Cập nhật module cùng lĩnh vực trước khi tạo module mới.
 - Module mới dùng tên `tigr_<name>` và layout chuẩn.
