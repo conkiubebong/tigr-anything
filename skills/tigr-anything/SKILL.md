@@ -11,6 +11,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Làm trong clone hoặc nhánh cục bộ; không tạo nhánh remote.
 - Ghi compiler, lock, target matrix, port gaps.
 - Không trộn fix compiler/module vào project.
+- Cây project: theo skill `tigr-repository-layout` của repo Tigr ("Application (project)"); không tạo `tigr.toml` hoặc `tigr.lock`.
 
 ## 2. Module
 

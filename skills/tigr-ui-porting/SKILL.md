@@ -31,7 +31,7 @@ Verify with grep, then confirm at runtime:
 
 ```powershell
 # Is it imported in the main window?
-rg -n "component_name" -g "window_windows.tg" -g "app_main.tg" .
+rg -n "component_name" -g "window_windows.tg" -g "main.tg" .
 
 # Is it called from the render loop?
 rg -n "app_iterate|app_draw|component_frame" -g "*.tg" .
@@ -157,9 +157,9 @@ after the fact to catch what two earlier "DONE" calls missed.
 GUI apps using `@extern("C", dll="...")` **must** be verified with a native build — the interpreter (`daomai run`) does not support Win32/platform FFI:
 
 ```powershell
-daomai build app_main.tg --target=windows @paths -o out/app_main.exe
+daomai build main.tg --target=windows @paths -o work/app.exe
 # or project helper:
-.\b.ps1 app_main -Run
+.\work\app.exe
 ```
 
 Interpreter tests are valid for pure logic only. A passing interpreter test does not verify window creation, rendering, or input handling.
