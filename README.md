@@ -6,6 +6,28 @@ The deliverable is a standalone Tigr library or application. The agent analyzes 
 
 CLI verification accepts reference executables written in Rust, Python, C, Go, JavaScript, and other languages. Source analysis and profiling adapters support specific languages. The Python profiler measures the original workload using CPython and reads the resulting profile in Tigr.
 
+## Source layout
+
+| Path | Contents |
+| --- | --- |
+| `anything/` | The core, installed with `daomai install tigr-anything` and used as `import anything`. It never imports `cli/` or `mcp/`. |
+| `anything/record/` | CLI cases, captures, snapshots, replay and comparison. |
+| `anything/plan/` | Port plans, CLI project plans and the reports built from them. |
+| `anything/analysis/` | Source analysis: `rust/` (crates and Cargo workspaces), `go/`, `python/` and `c/`, with the shared dependency graph in `graph.tg`. |
+| `anything/library/` | Signed-integer library-call recordings and verification. |
+| `anything/process/` | Process execution and measurement: `core/` shared results, `linux/` and `windows/` host adapters. |
+| `anything/bench/` | CLI benchmark measurement and gates. |
+| `anything/wire/` | JSON wire helpers, report encoders and the bridge codec. These modules use `tigr_json`. |
+| `cli/` | `main.tg` portable CLI, `native.tg` full CLI, `commands/` command modules, `linux/` and `windows/` host files chosen with `--path`. |
+| `mcp/` | `main.tg` stdio loop, `session.tg`, `tools/` and the `linux/` and `windows/` stdin readers. |
+| `adapters/`, `examples/`, `catalog/`, `packaging/` | Go, Rust and Python unit adapters, an example, the module catalog tools and the portable bundle builders. |
+| `skills/` | Agent skills. |
+| `tests/unit/` | Tigr tests run with `daomai run --path .`. |
+| `tests/e2e/` | Drivers that run built executables, with Python or Go oracles. |
+| `tests/hosts/` | Platform host files for the unit tests, chosen with `--path`. |
+| `tests/fixtures/` | Owned fixtures. |
+
+Deep imports moved from `anything.<file>` to this tree, for example `anything.process_windows` is now `anything.process.windows.process` and `anything.tool_reports` is `anything.plan.reports`. `from anything import ...` is unchanged.
 ## Toolkit components
 
 | Component | What it provides in this checkout |
@@ -140,7 +162,7 @@ Build the full native CLI with the JSON module and your platform's adapter. On W
 
 ```sh
 daomai install tigr-json-0.1.1
-daomai build cli/native.tg --path . --path modules --path tooling --path cli/linux --release -o tigr-anything
+daomai build cli/native.tg --path . --path modules --path cli/linux --release -o tigr-anything
 ```
 
 Save a UTF-8 case manifest. Every case has a unique `id`, an `argv` array of literal arguments, and optional `stdin` bytes.
@@ -168,7 +190,7 @@ MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/202
 
 ```sh
 daomai install tigr-json-0.1.1
-daomai build mcp/main.tg --path . --path modules --path tooling --path mcp/linux --release -o tigr-anything-mcp
+daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
 ```
 
 On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.exe`. The [.mcp.json](.mcp.json) points to `tigr-anything-mcp` on the agent process's PATH. The [local Codex plugin manifest](.codex-plugin/plugin.json) points to that configuration and the bundled Skill. A generic stdio client can instead use the executable's absolute path as its command.
@@ -209,14 +231,14 @@ The source distribution ID is `tigr-anything`. Its import is `anything` and it h
 | Collect Go benchmark CPU profiles and rank hotspots and callers | Native CLI `profile-go`, `rank-go-profile` and the Tigr `decode_go_cpu_profile` API. See [Rank a Go CPU profile](#rank-a-go-cpu-profile). |
 | Record and replay loopback HTTP requests with optional service launch, per-case UUID or JSON normalization, and response bindings across steps | Native CLI `record-http`, `replay-http`, `record-http-app`, `replay-http-app`. See [Record and replay HTTP cases](#record-and-replay-http-cases). |
 | Verify saved HTTP response behavior | CLI `diff-http` or the `anything.decode_http_response` and `anything.compare_http_response` APIs. See [Compare saved HTTP responses](#compare-saved-http-responses). |
-| Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
+| Profile a real Python workload, inspect caller counts, and rank measured hot functions for porting | Source checkout native CLI `profile-python`, or `profile_python` in `anything.process.windows.profile` or `anything.process.linux.profile`. `read_python_pstats` and `rank_python_profile` also run in the interpreter. See [Profile a Python workload](#profile-a-python-workload). |
 | Inspect the optional Python bridge experiment | Source preview. `from anything import generate_python_i64_bridge`. The generated wrapper uses CPython `ctypes` to call a DaoMai DLL or shared object for a signed-integer test slice. See [Bridge Python calls to native Tigr](#bridge-python-calls-to-native-tigr). |
 | Record stable library cases and verify a new harness against a saved reference | Native CLI `record-library`, `verify-library` and `diff-library`. The MCP `diff_library_recordings` compares saved suites. |
 | Verify direct library calls against observations from a source-language library | Source preview. `from anything import I64UnitCase, I64UnitOutcome, verify_i64_unit`. Covers signed integer returns, mapped errors, post-call argument vectors, and exact stdout and stderr. See [Verify a standalone Tigr library](#verify-a-standalone-tigr-library). |
 | Inventory project manifests and get a basic CLI migration checklist | `from anything import plan_cli`. Runs in the interpreter and in native builds. |
 | Compare exit status, stdout and stderr, and read or write versioned CLI captures | `from anything import compare_result, compare_suite, read_recording, write_recording`. Runs in the interpreter and in native builds. |
-| Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.cli_windows` or `anything.cli_linux` for `record_cli` and `replay_cli`. Use `anything.process_windows` or `anything.process_linux` for `run_process`. These adapters require native builds. |
-| Benchmark a candidate CLI against an original Rust or other native executable and gate regressions | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`, with elapsed, CPU time and peak RSS gates. See [Verify and benchmark a Rust-to-Tigr port](#verify-and-benchmark-a-rust-to-tigr-port). |
+| Run, record and replay a CLI suite, verify stability, and stop a process tree on timeout | `anything.process.windows.cli` or `anything.process.linux.cli` for `record_cli` and `replay_cli`. Use `anything.process.windows.process` or `anything.process.linux.process` for `run_process`. These adapters require native builds. |
+| Benchmark a candidate CLI against an original Rust or other native executable and gate regressions | Source preview. `benchmark_cli` in `anything.process.windows.benchmark` or `anything.process.linux.benchmark`, with elapsed, CPU time and peak RSS gates. See [Verify and benchmark a Rust-to-Tigr port](#verify-and-benchmark-a-rust-to-tigr-port). |
 
 ## Compare CLI output
 
@@ -386,13 +408,13 @@ To rank an existing `.pstats` file through MCP, call `rank_python_profile` with 
 
 ### Profile through the Tigr API
 
-Use the `main.py` and `math_ops.py` example above. Save this as `profile.tg`. Build with `daomai build profile.tg --path SOURCE -o profile`, then run `./profile /usr/bin/python3 /absolute/project` from a scratch directory. On Windows import `anything.profile_windows`, use `profile.exe`, and pass the Windows Python executable and project paths.
+Use the `main.py` and `math_ops.py` example above. Save this as `profile.tg`. Build with `daomai build profile.tg --path SOURCE -o profile`, then run `./profile /usr/bin/python3 /absolute/project` from a scratch directory. On Windows import `anything.process.windows.profile`, use `profile.exe`, and pass the Windows Python executable and project paths.
 
 ```tigr
 import sys
 from anything import PythonHotspotReport, PythonPortPlan, PythonProfileRun
 from anything import analyze_python_project, rank_python_profile
-from anything.profile_linux import profile_python
+from anything.process.linux.profile import profile_python
 
 count: int = len(sys.argv)
 python: str = sys.argv[count - 2]
@@ -420,7 +442,7 @@ The portable reader decodes cProfile recordings up to 8 MiB and reports calls, r
 | Errors | `error` result | `Result<T, String>` |
 | Enabled on | windows/amd64 | 64-bit Windows |
 
-Known differences the gate cannot see: a nil slice or map returns as empty; wrapped or sentinel errors keep only their text; calls into one unit are serialized. Integer overflow that wraps in the original must be written out in the port. Check with `python tests/native_unit_loop.py DAOMAI TIGR_JSON_DIR EMPTY_SCRATCH [go] [rust]`.
+Known differences the gate cannot see: a nil slice or map returns as empty; wrapped or sentinel errors keep only their text; calls into one unit are serialized. Integer overflow that wraps in the original must be written out in the port. Check with `python tests/e2e/native_unit_loop.py DAOMAI TIGR_JSON_DIR EMPTY_SCRATCH [go] [rust]`.
 
 ## Port one Python function at a time
 
@@ -441,7 +463,7 @@ The function needs type annotations using `int`, `float`, `bool`, `str`, `list[T
 
 **Use DaoMai 0.2.4 or later.** It raises a runtime fault in a library (bad index, missing key, invalid `int()` conversion, integer overflow) as an exception, which `diff` reports as a mismatch. With an earlier compiler the fault ends the host process. Overflow of fixed-width types and exhausted memory or stack still end it. Passing `gate` covers the tested inputs only.
 
-Recording runs the original's real code. Work on a copy when it has side effects. See the [end-to-end test](tests/python_unit_loop.py).
+Recording runs the original's real code. Work on a copy when it has side effects. See the [end-to-end test](tests/e2e/python_unit_loop.py).
 
 ## Bridge Python calls to native Tigr
 
@@ -489,11 +511,11 @@ This experimental adapter compares selected calls during development. The accept
 
 ## Record and replay a complete CLI suite
 
-Version v0.1.3 can drive recording and replay from a native Tigr caller. Import the two functions from `anything.cli_windows` on Windows x64 or `anything.cli_linux` on glibc Linux x64.
+Version v0.1.3 can drive recording and replay from a native Tigr caller. Import the two functions from `anything.process.windows.cli` on Windows x64 or `anything.process.linux.cli` on glibc Linux x64.
 
 ```tigr
 from anything import CliInvocation, CliWorkflowResult
-from anything.cli_linux import record_cli, replay_cli
+from anything.process.linux.cli import record_cli, replay_cli
 
 cases: list[CliInvocation] = [
     CliInvocation("greeting", ["%s", "hello"], []),
@@ -533,7 +555,7 @@ Use stable case IDs and start each call with a fresh argument vector. Capture su
 
 ### Capture library calls in a native harness
 
-Import `capture_i64_unit(executable, prefix, name, arguments, timeout_ms)` from `anything.library_windows` or `anything.library_linux`. The runner launches the executable with the prefix followed by decimal signed integer arguments. It captures the library's actual stdout and stderr, including NUL bytes. The harness calls the library directly, reports the mapped outcome and post-call arguments, and exits zero. A launch failure, timeout, unexpected exit or malformed result raises `ValueError`.
+Import `capture_i64_unit(executable, prefix, name, arguments, timeout_ms)` from `anything.process.windows.library` or `anything.process.linux.library`. The runner launches the executable with the prefix followed by decimal signed integer arguments. It captures the library's actual stdout and stderr, including NUL bytes. The harness calls the library directly, reports the mapped outcome and post-call arguments, and exits zero. A launch failure, timeout, unexpected exit or malformed result raises `ValueError`.
 
 A Tigr harness uses `encode_i64_call_footer(after, outcome)` and writes the returned bytes to stdout after flushing the library output. The footer has a signed little-endian 64-bit return, the error name and message, a little-endian 32-bit count and the signed 64-bit post-call arguments. Each text field is a little-endian 32-bit count followed by that many 32-bit Unicode scalar values. End with the little-endian 32-bit payload length and the four bytes `TAU1`. A harness for another source language can emit that same footer. The collector removes it before comparing stdout. See the [Rust and standalone Tigr fixture](tests/fixtures/rust_library_output).
 
@@ -561,11 +583,11 @@ Use the owned checksum fixture from a scratch directory. It builds a Rust refere
 ```sh
 rustc SOURCE/tests/fixtures/rust_to_tigr/workload.rs -C opt-level=3 -C overflow-checks=yes -C panic=abort -C codegen-units=1 -C lto=fat -o reference
 daomai build SOURCE/tests/fixtures/rust_to_tigr/workload.tg --release -o candidate
-daomai build SOURCE/tests/rust_to_tigr.tg --path SOURCE --path SOURCE/tests/benchmark/linux --release -o verify
+daomai build SOURCE/tests/unit/rust_to_tigr.tg --path SOURCE --path SOURCE/tests/hosts/benchmark/linux --release -o verify
 ./verify "$PWD/reference" "$PWD/candidate"
 ```
 
-On Windows use the `SOURCE/tests/benchmark/windows` path and `.exe` output names. `benchmark_cli` accepts two `CliCommand` objects, one shared `CliInvocation`, the number of measured repetitions, warmups, and a per-run timeout.
+On Windows use the `SOURCE/tests/hosts/benchmark/windows` path and `.exe` output names. `benchmark_cli` accepts two `CliCommand` objects, one shared `CliInvocation`, the number of measured repetitions, warmups, and a per-run timeout.
 
 `CliBenchmarkReport` exposes raw samples, median, and nearest-rank p95. `gate_cli_benchmark(report, 1100)` permits a candidate median up to 110% of the reference. It returns `behavior` when outputs differ and `regression` when matched samples exceed the threshold. A run that fails or has insufficient clock resolution has a separate status.
 
@@ -575,11 +597,11 @@ Windows reports the original process's CPU time and peak working set. Linux coun
 
 ## Native process capture
 
-Import `run_process` from `anything.process_windows` for Windows x64 or `anything.process_linux` for glibc Linux x64. Build the caller with `daomai build`. These two adapters only run as native executables. The comparison and recording APIs also run in the interpreter.
+Import `run_process` from `anything.process.windows.process` for Windows x64 or `anything.process.linux.process` for glibc Linux x64. Build the caller with `daomai build`. These two adapters only run as native executables. The comparison and recording APIs also run in the interpreter.
 
 ```tigr
 from anything import ProcessResult
-from anything.process_linux import run_process
+from anything.process.linux.process import run_process
 
 result: ProcessResult = run_process("/usr/bin/printf", ["%s", "hello"], [], 1000)
 assert result.kind == "exit" and result.capture.status == 0
@@ -629,12 +651,12 @@ Import each symbol with `from anything import <name>`.
 Use a scratch working directory. In these commands, `SOURCE` is a path to the module checkout. The fixture harness uses Python 3.
 
 ```sh
-python3 SOURCE/tests/capture_fixture.py original .
-daomai run --path SOURCE SOURCE/tests/comparison.tg
-daomai run --path SOURCE SOURCE/tests/workflow.tg -- record
-python3 SOURCE/tests/capture_fixture.py replay .
-daomai run --path SOURCE SOURCE/tests/workflow.tg
-daomai build SOURCE/tests/workflow.tg --path SOURCE --release -o workflow
+python3 SOURCE/tests/e2e/capture_fixture.py original .
+daomai run --path SOURCE SOURCE/tests/unit/comparison.tg
+daomai run --path SOURCE SOURCE/tests/unit/workflow.tg -- record
+python3 SOURCE/tests/e2e/capture_fixture.py replay .
+daomai run --path SOURCE SOURCE/tests/unit/workflow.tg
+daomai build SOURCE/tests/unit/workflow.tg --path SOURCE --release -o workflow
 ./workflow
 daomai build SOURCE/examples/check_recordings.tg --path SOURCE --release -o check-recordings
 ./check-recordings reference.tac matching.tac
@@ -643,12 +665,12 @@ daomai build SOURCE/examples/check_recordings.tg --path SOURCE --release -o chec
 
 On Windows use `python` and give native outputs the `.exe` extension. With a standalone compiler executable, add `--path` for the compiler source directory containing `rt/` if the runtime support files cannot be found. The regression command should return 1 and report one mismatch for each output channel and the exit status.
 
-For native acceptance, build `SOURCE/tests/process_runner.tg` and `SOURCE/tests/native_workflow.tg` with `--path SOURCE` and the selected platform path `SOURCE/tests/process/linux` or `SOURCE/tests/process/windows`. Run each executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as arguments. Use an empty scratch directory for the native workflow test.
+For native acceptance, build `SOURCE/tests/unit/process_runner.tg` and `SOURCE/tests/unit/native_workflow.tg` with `--path SOURCE` and the selected platform path `SOURCE/tests/hosts/process/linux` or `SOURCE/tests/hosts/process/windows`. Run each executable with the Python 3 executable path and `SOURCE/tests/fixtures/echo_cli.py` as arguments. Use an empty scratch directory for the native workflow test.
 
-For analyzer acceptance, run `daomai run --path SOURCE SOURCE/tests/python_analysis.tg -- SOURCE/tests/fixtures/python_port`. Build the same source with `daomai build` and pass the same fixture path to the native executable. The fixture covers lexical imports, package layout, entry discovery, cycles, dependency waves, and ranking.
+For analyzer acceptance, run `daomai run --path SOURCE SOURCE/tests/unit/python_analysis.tg -- SOURCE/tests/fixtures/python_port`. Build the same source with `daomai build` and pass the same fixture path to the native executable. The fixture covers lexical imports, package layout, entry discovery, cycles, dependency waves, and ranking.
 
-For profiler acceptance, build `SOURCE/tests/python_profile.tg` with `--path SOURCE` and the selected platform adapter path `SOURCE/tests/profile/linux` or `SOURCE/tests/profile/windows`. Copy the files in `SOURCE/tests/fixtures/python_profile` into a fresh scratch working directory. Run the test executable there with the Python 3 executable path and the absolute fixture directory as arguments. The test exercises both script and module workloads, writes `fixture.pstats`, and prints function and caller rows for `tests/check_python_pstats.py`.
+For profiler acceptance, build `SOURCE/tests/unit/python_profile.tg` with `--path SOURCE` and the selected platform adapter path `SOURCE/tests/hosts/profile/linux` or `SOURCE/tests/hosts/profile/windows`. Copy the files in `SOURCE/tests/fixtures/python_profile` into a fresh scratch working directory. Run the test executable there with the Python 3 executable path and the absolute fixture directory as arguments. The test exercises both script and module workloads, writes `fixture.pstats`, and prints function and caller rows for `tests/e2e/check_python_pstats.py`.
 
-For bridge acceptance, create `verified`, `stub`, and `wrong` under a scratch directory. Run `tests/python_i64_bridge_generator.tg` with that directory as its argument. Copy `tests/fixtures/python_bridge/port.tg` into `verified` and build each generated project with `--lib=python_i64_bridge`. Run `tests/fixtures/python_bridge/check_bridge.py` with the scratch directory as its argument.
+For bridge acceptance, create `verified`, `stub`, and `wrong` under a scratch directory. Run `tests/unit/python_i64_bridge_generator.tg` with that directory as its argument. Copy `tests/fixtures/python_bridge/port.tg` into `verified` and build each generated project with `--lib=python_i64_bridge`. Run `tests/fixtures/python_bridge/check_bridge.py` with the scratch directory as its argument.
 
 See the [module map](MODULE_MAP.md) for source ownership and imports. Available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

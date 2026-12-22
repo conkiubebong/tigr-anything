@@ -4,160 +4,134 @@
 
 CLI verification accepts an executable original from any language. The Python profiling adapter measures Python originals. Final acceptance runs the standalone Tigr executable or calls the direct Tigr import with the original implementation and its runtime absent. The optional Python bridge is an experiment outside this acceptance workflow.
 
-## Capabilities
-
 Install the **core API** with `daomai install tigr-anything` and `import anything`. The [portable toolkit bundle](README.md#portable-toolkit-zip) delivers the native CLI, MCP server, Skill and plugin configuration. The verified targets are Windows x64 and glibc Linux x64. Runnable examples and scope are in the [README](README.md).
+
+## Layout rules
+
+- `anything/` is the installable core. It never imports `cli/` or `mcp/`.
+- `cli/` and `mcp/` are applications over the core. Their `linux/` and `windows/` directories hold bare-named host files selected with `--path`.
+- Modules under `anything/wire/`, `anything/analysis/c/`, the Cargo modules in `anything/analysis/rust/` and some `cli/` and `mcp/` modules need `tigr_json` (vendored under `modules/`, recorded in `tigr.modules.lock`). The `from anything import ...` facade does not import them.
+
+## Capabilities
 
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
-| Rust crate source discovery, explicit module references, cycle grouping, and port waves | CLI `analyze-rust` or `anything.analyze_rust_project`, `RustPortPlan`, `RustUnit` | `cli/main.tg`, `rust_project.tg`, `rust_scan.tg`, `analysis_graph.tg` |
-| Inventory a Cargo workspace and rank ready packages by declared or target-resolved dependency waves | Native CLI `analyze-rust-workspace`, with optional `--target` and Cargo feature options | `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg`, `tooling/cargo_workspace.tg`, `tooling/cargo_resolution.tg`, `tooling/cargo_workspace_json.tg` |
-| Collect compiler-selected C/C++ user includes, group owner cycles and rank port starters | Native CLI `analyze-c` with GCC and a JSON unit inventory | `cli/c_analysis.tg`, `tooling/c_inventory.tg`, `tooling/make_dependencies.tg`, `tooling/c_workspace.tg` |
-| Build a standalone native toolkit bundle with CLI, MCP, plugin and Skill | `packaging/build_portable.py` on Windows x64 or glibc Linux x64 | `packaging/`, `cli/native.tg`, `mcp/main.tg` |
-| Agent tool discovery, compiler MCP capability probe (`daomai mcp --json`), Rust, Go and Python source analysis, saved Python profile ranking and saved recording comparison over MCP stdio | `compiler_capabilities`, `analyze_rust`, `analyze_go`, `analyze_python`, `rank_python_profile`, `diff_recordings`, `diff_library_recordings` through `tigr-anything-mcp` and the local Codex plugin | `mcp/main.tg`, `mcp/session.tg`, `tooling/json_wire.tg`, `anything/tool_reports.tg` |
-| Record a JSON CLI suite, replay both executables against one snapshot, and gate elapsed time, CPU time, or peak RSS | Native `tigr-anything record`, `replay`, and `gate` | `cli/native.tg`, `cli/case_manifest.tg`, platform workflow and benchmark modules |
-| Record and replay repeatable HTTP cases with exact method, path, headers and body | Native CLI `record-http`, `replay-http` | `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_resolution`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
-| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `cargo_resolution`, `json_wire`, `tigr_json` |
-| `tooling/cargo_resolution.tg` | Validate target and feature selection, read Cargo resolution nodes and check required features | `json_wire`, `tigr_json` |
-| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo workspace report | `cargo_resolution`, `cargo_workspace`, `json_wire`, `port_plan_json` |
-| `cli/http_case_manifest.tg`, `cli/http_commands.tg`, `cli/http_worker.tg`, platform `http_io.tg` |
-| Compare dynamic response UUIDs while preserving the saved wire bytes | HTTP case manifest `"normalize": "uuids"` for `record-http` and `replay-http`, including their managed variants | `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_resolution`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
-| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `cargo_resolution`, `json_wire`, `tigr_json` |
-| `tooling/cargo_resolution.tg` | Validate target and feature selection, read Cargo resolution nodes and check required features | `json_wire`, `tigr_json` |
-| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo workspace report | `cargo_resolution`, `cargo_workspace`, `json_wire`, `port_plan_json` |
-| `cli/http_case_manifest.tg`, `cli/http_normalization.tg` |
-| Compare JSON bodies by structure, including newline-delimited objects and arrays | HTTP case manifest `"normalize": "key-order"` or `"normalize": "json"` | `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_resolution`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
-| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `cargo_resolution`, `json_wire`, `tigr_json` |
-| `tooling/cargo_resolution.tg` | Validate target and feature selection, read Cargo resolution nodes and check required features | `json_wire`, `tigr_json` |
-| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo workspace report | `cargo_resolution`, `cargo_workspace`, `json_wire`, `port_plan_json` |
-| `cli/http_case_manifest.tg`, `cli/http_normalization.tg`, `cli/http_json.tg` |
-| Run ordered HTTP flows using JSON response values as later path segments and assert same-run references | HTTP case manifest `flow.expect_status`, `flow.capture`, and `flow.response_refs` | `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_resolution`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
-| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `cargo_resolution`, `json_wire`, `tigr_json` |
-| `tooling/cargo_resolution.tg` | Validate target and feature selection, read Cargo resolution nodes and check required features | `json_wire`, `tigr_json` |
-| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo workspace report | `cargo_resolution`, `cargo_workspace`, `json_wire`, `port_plan_json` |
-| `cli/http_case_manifest.tg`, `cli/http_flow.tg`, `cli/http_flow_json.tg` |
-| Launch and reap an HTTP service per sweep, seed named files, and wait for application readiness | Native CLI `record-http-app`, `replay-http-app`, `--seed FILE`, `--ready-path PATH` | `cli/http_commands.tg`, `cli/http_seed.tg`, platform `http_service.tg` and `http_workspace_io.tg` |
-| Compare saved HTTP responses by status, relevant headers and decoded body bytes | CLI `diff-http`, `anything.decode_http_response`, `anything.compare_http_response` | `anything/http_response.tg`, `anything/tool_reports.tg`, `cli/portable_commands.tg` |
-| CLI command for comparing saved recordings | `tigr-anything diff` | `cli/main.tg`, `recording.tg`, `replay.tg` |
-| Go module package inventory, local import graph and dependency-first migration waves | CLI `analyze-go`, MCP `analyze_go`, or `anything.analyze_go_project`, `anything.analyze_go_target`, `GoPortPlan`, `GoPackage` | `go_project.tg`, `go_build.tg`, `go_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
-| Match Go filename suffixes and build constraints for a target | `anything.matches_go_file` | `go_build.tg` |
-| Python source analysis, import dependency graph, cycle grouping, and migration ranking | CLI `analyze-python`, MCP `analyze_python`, or `anything.analyze_python_project`, `PythonPortPlan`, `PythonUnit`, `PortGroup` | `python_project.tg`, `python_scan.tg`, `analysis_graph.tg`, `port_plan.tg` |
-| Collect Go benchmark CPU samples and rank functions by self time, with cumulative time and caller edges | Native CLI `profile-go`, `rank-go-profile`, or `anything.decode_go_cpu_profile` | `cli/go_profile_capture.tg`, `cli/go_profile_command.tg`, `anything/go_profile.tg` |
-| Python workload profiling, function and caller timing, and measured hotspot ranking | Native CLI `profile-python`, MCP `rank_python_profile` for saved stats, or `profile_python` in `anything.profile_windows` or `anything.profile_linux`. Portable entry points `anything.read_python_pstats` and `anything.rank_python_profile`. | `cli/profile_commands.tg`, `profile_windows.tg`, `profile_linux.tg`, `pstats_marshal.tg`, `python_pstats.tg`, `python_profile.tg` |
-| Generate an opt-in Python-to-native-Tigr bridge for signed integer functions | Source preview. `anything.generate_python_i64_bridge`, `PythonI64Function`, `PythonI64BridgeSources`. The generated Python wrapper requires CPython `ctypes`. | `python_bridge.tg`, `python_bridge_abi.tg` |
-| Manifest inventory and basic CLI planning | `anything.plan_cli` | `project.tg` |
-| Compare binary process results and save or load recorded cases | `anything.compare_result`, `compare_suite`, `read_recording`, `write_recording` | `comparison.tg`, `replay.tg`, `recording.tg` |
-| Run native executables and terminate descendant processes on timeout | `anything.process_windows.run_process` or `anything.process_linux.run_process` | Platform process and tree modules below |
-| Record original cases twice, publish stable captures, and replay every candidate case | `record_cli` and `replay_cli` in `anything.cli_windows` or `anything.cli_linux` | Platform CLI adapters and `cli_workflow.tg` |
-| Verify a directly imported port against library call observations, including results, errors, argument mutations, stdout and stderr | Source preview. `anything.I64UnitCase`, `anything.I64UnitOutcome`, `anything.verify_i64_unit`. | `library_verify.tg` |
-| Record a stable library suite, replay its saved inputs, or diff two suites | CLI `record-library`, `verify-library`, `diff-library`; MCP `diff_library_recordings` | `cli/library_commands.tg`, `cli/library_manifest.tg`, `library_recording.tg` |
-| Automatically capture exact output, mutation vector and outcome from a native library harness | `capture_i64_unit` in `anything.library_windows` or `anything.library_linux`, `anything.encode_i64_call_footer` | `library_call.tg`, `library_windows.tg`, `library_linux.tg` |
-| Compare elapsed time, CPU time and peak resident memory for a Rust or other CLI baseline and a Tigr candidate after validating every run | Source preview. `benchmark_cli` in `anything.benchmark_windows` or `anything.benchmark_linux`. Use `anything.gate_cli_benchmark` for elapsed time and `anything.gate_cli_resource` for CPU or RSS. | `benchmark.tg`, `benchmark_windows.tg`, `benchmark_linux.tg` |
+| Rust crate discovery, module references, cycle grouping and port waves | CLI `analyze-rust`, `anything.analyze_rust_project` | `anything/analysis/rust/`, `anything/analysis/graph.tg` |
+| Cargo workspace inventory and ranked dependency waves | Native CLI `analyze-rust-workspace` | `cli/commands/cargo_analysis.tg`, `anything/analysis/rust/cargo_*.tg` |
+| C and C++ include scan, owner cycles and port starters | Native CLI `analyze-c` | `cli/commands/c_analysis.tg`, `anything/analysis/c/` |
+| Go package graph, build constraints and migration waves | CLI `analyze-go`, MCP `analyze_go` | `anything/analysis/go/` |
+| Go CPU profile collection and ranking | Native CLI `profile-go`, `rank-go-profile` | `cli/commands/go_profile_*.tg`, `anything/analysis/go/profile.tg` |
+| Python import graph and migration ranking | CLI `analyze-python`, MCP `analyze_python` | `anything/analysis/python/` |
+| Python profiling and hotspot ranking | Native CLI `profile-python`, MCP `rank_python_profile` | `anything/analysis/python/`, `anything/process/*/profile.tg` |
+| Python-to-Tigr bridge for signed integers (source preview) | `anything.generate_python_i64_bridge` | `anything/analysis/python/bridge*.tg` |
+| CLI planning from a manifest inventory | `anything.plan_cli` | `anything/plan/project.tg` |
+| Record, replay and compare CLI behavior | `record_cli`, `replay_cli`, CLI `record`, `replay`, `diff` | `anything/record/`, `anything/process/*/cli.tg` |
+| Gate elapsed time, CPU time and peak memory | Native CLI `gate`, `benchmark_cli` | `anything/bench/`, `anything/process/*/benchmark.tg` |
+| Run processes and stop process trees on timeout | `run_process` | `anything/process/` |
+| Library-call recording and verification | CLI `record-library`, `verify-library`, `diff-library` | `anything/library/`, `anything/process/*/library.tg`, `cli/commands/library_*.tg` |
+| HTTP record, replay, flows, normalization and managed services | Native CLI `record-http`, `replay-http` and `-app` variants | `cli/commands/http_*.tg`, `cli/{linux,windows}/http_*.tg` |
+| Compare saved HTTP responses | CLI `diff-http` | `anything/record/http_response.tg`, `anything/plan/reports.tg` |
+| MCP tools over stdio | `tigr-anything-mcp` | `mcp/main.tg`, `mcp/session.tg`, `mcp/tools/` |
+| Python, Go and Rust unit adapters | `tigr-unit` | `adapters/`, `anything/wire/bridge_codec.tg` |
+| Portable toolkit bundle | `packaging/build_portable.py` | `packaging/` |
+
+## Tests
+
+| Path | Contents |
+| --- | --- |
+| `tests/unit/` | Tigr tests, run with `daomai run --path .` |
+| `tests/e2e/` | Drivers for built executables, with Python or Go oracles |
+| `tests/hosts/{benchmark,process,profile}/{linux,windows}/` | Host files for unit tests, selected with `--path` |
+| `tests/fixtures/` | Owned fixtures |
 
 ## Source and dependencies
 
-| Owner | Public API | Imports |
+| Module | Purpose | Imports |
 | --- | --- | --- |
-| `anything/__init__.tg` | Compatibility exports, CLI benchmark and library verification APIs, Python adapters, CLI workflow and process result | `.cases`, `.benchmark`, `.cli_workflow`, `.comparison`, `.process_result`, `.library_call`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.python_pstats`, `.python_profile`, `.python_bridge`, `.project`, `.recording`, `.replay`, `.go_build`, `.go_project`, `.go_profile`, `.rust_project`, `.http_response` |
-| `cli/main.tg` | Portable CLI entry | Built-in `sys`, `portable_commands` |
-| `cli/portable_commands.tg` | Shared analysis and recording diff CLI | `anything`, `anything.tool_reports` |
-| `cli/native.tg` | Native CLI including C/C++ and Cargo workspace analysis, saved-reference gates, profiling and HTTP workflows | Built-in `fs`, `sys`, `anything`, `c_analysis`, `case_manifest`, `cargo_analysis`, `library_commands`, `portable_commands`, `profile_commands`, `go_profile_command`, `go_profile_capture`, `http_case_manifest`, `http_commands`, `http_seed`, `http_worker`, platform `workflow_host`, `toolkit_version` |
-| `cli/c_analysis.tg` | Native GCC dependency scan for selected units | `anything.process_result`, `c_inventory`, `c_workspace`, `json_wire`, `make_dependencies`, platform `workflow_host` |
-| `tooling/c_inventory.tg` | Validate project files, include directories, macro definitions and header ownership | Built-in `fs`, `json_wire`, `tigr_json` |
-| `tooling/make_dependencies.tg` | Decode one escaped GCC Make dependency rule | None |
-| `tooling/c_workspace.tg` | Classify headers, build a unit graph and rank migration groups | `anything.analysis_graph`, `anything.port_plan`, `c_inventory`, `json_wire`, `port_plan_json` |
-| `cli/cargo_analysis.tg` | Offline Cargo metadata process and workspace report command | Built-in `fs`, `anything.process_result`, `cargo_resolution`, `cargo_workspace`, `cargo_workspace_json`, `json_wire`, platform `workflow_host` |
-| `tooling/cargo_workspace.tg` | Cargo package and source inventory, default reachability, dependency waves and risk-ranked starters | `anything.analysis_graph`, `anything.port_plan`, `anything.rust_project`, `cargo_resolution`, `json_wire`, `tigr_json` |
-| `tooling/cargo_resolution.tg` | Validate target and feature selection, read Cargo resolution nodes and check required features | `json_wire`, `tigr_json` |
-| `tooling/cargo_workspace_json.tg` | Machine-readable Cargo workspace report | `cargo_resolution`, `cargo_workspace`, `json_wire`, `port_plan_json` |
-| `cli/http_case_manifest.tg` | Validate HTTP case JSON and serialize exact requests | Built-in `fs`, `anything.cli_workflow`, `case_manifest`, `json_wire`, `tigr_json` |
-| `cli/http_commands.tg` | Repeated capture, semantic comparison and publication of HTTP suites | Built-in `fs`, `anything`, `anything.cli_workflow`, `anything.process_result`, `anything.recording`, `http_case_manifest`, `http_flow`, `http_normalization`, `http_seed`, platform `http_io`, `http_service` and `workflow_host` |
-| `cli/http_flow.tg` | Validate a flow, render bound path segments and check response references | `anything`, `anything.cli_workflow`, `http_flow_json`, `json_wire`, `tigr_json` |
-| `cli/http_flow_json.tg` | Resolve response pointers and project only validated scalar references | `json_wire`, `tigr_json` |
-| `cli/http_normalization.tg` | Apply saved HTTP comparison policy to decoded response fields | `anything`, `http_json`, `json_wire` |
-| `cli/http_json.tg` | Compare structured JSON bodies and line-delimited records without changing the wire captures | `json_wire`, `tigr_json` |
-| `cli/http_seed.tg` | Validate a snapshot manifest and create new workspace files from saved bytes | Built-in `fs`, `json_wire`, `tigr_json`, platform `http_workspace_io` |
-| `cli/{windows,linux}/http_workspace_io.tg` | Canonical path resolution and bounded native seed I/O | Built-in `mem`, platform process runner internals, Windows `http_io` or Linux `json_wire` |
-| `cli/{windows,linux}/http_service.tg` | Native service launch, readiness clock and descendant cleanup | Built-in `mem` on Windows, native process runner internals and platform job or subreaper |
-| `cli/http_worker.tg` | Bounded byte exchange under the native process runner | Platform `http_io` |
-| `cli/{windows,linux}/http_io.tg` | Native byte I/O, loopback TCP and worker image discovery | Built-in `mem`, Win32/Winsock and UCRT or glibc |
-| `cli/go_profile_capture.tg` | Run Go test and pprof on a native host with process-tree timeouts | Built-in `fs`, `anything`, `anything.process_result`, `go_profile_command`, `json_wire`, `portable_commands`, platform `workflow_host` |
-| `cli/go_profile_command.tg` | Rank and report Go CPU samples from a saved raw file | Built-in `fs`, `anything`, `json_wire`, `portable_commands` |
-| `cli/profile_commands.tg` | Profile a supplied Python workload and emit a machine-readable ranking | `anything`, `python_profile_json`, `portable_commands`, platform `workflow_host` |
-| `cli/library_commands.tg` | Record stable or verify saved library suites | `anything`, `anything.tool_reports`, `library_manifest`, platform `workflow_host` |
-| `cli/library_manifest.tg` | Signed integer argument inventories | Built-in `fs`, `tigr_json`, `json_wire`, `anything.library_recording` |
-| `cli/case_manifest.tg` | Exact argv and stdin manifest parser | Built-in `fs`, `anything.cli_workflow`, `json_wire`, `tigr_json` |
-| `cli/{windows,linux}/workflow_host.tg` | Platform selection for recording, replay, benchmarking and profiling | Platform `anything.cli_*`, `anything.benchmark_*`, `anything.library_*`, `anything.process_*` and `anything.profile_*` |
-| `anything/http_response.tg` | `HttpResponseCapture`, HTTP wire decoding and semantic comparison | `.comparison` |
-| `anything/tool_reports.tg` | Shared analyzer and saved-recording diff reports | Built-in `fs`, `.comparison`, `.http_response`, `.go_project`, `.library_recording`, `.library_verify`, `.port_plan`, `.python_project`, `.recording`, `.replay`, `.rust_project` |
-| `mcp/main.tg` | Native MCP stdio loop | Platform `mcp_stdin`, `session`, `json_wire` |
-| `mcp/session.tg` | JSON-RPC lifecycle, tool discovery and dispatch | Built-in `fs`, `tigr_json`, `anything`, `anything.tool_reports`, `json_wire`, `go_tool`, `plan_json`, `python_tool`, `python_profile_json`, `toolkit_version` |
-| `mcp/plan_json.tg` | Shared MCP inventory argument parsing | `tigr_json`, `json_wire` |
-| `tooling/port_plan_json.tg` | Shared CLI and MCP migration group JSON | `anything`, `json_wire` |
-| `mcp/go_tool.tg`, `mcp/python_tool.tg` | Structured Go and Python facts | `anything`, `json_wire`, `port_plan_json` |
-| `tooling/toolkit_version.tg` | Shared native CLI and MCP version | None |
-| `packaging/build_portable.py` | Portable toolkit archive and checksum manifest | Python standard library, DaoMai, `tigr_json` source and license |
-| `tooling/json_wire.tg` | UTF-8 and JSON message framing | `tigr_json` |
-| `tooling/python_profile_json.tg` | Shared CLI and MCP profile schema, hotspots and caller measurements | `anything`, `json_wire` |
-| `mcp/windows/mcp_stdin.tg`, `mcp/linux/mcp_stdin.tg` | Platform stdin | Windows UCRT or Linux glibc |
-| `.codex-plugin/plugin.json`, `.mcp.json` | Codex Skill and MCP launch configuration | `skills/tigr-anything`, native `tigr-anything-mcp` on PATH |
-| `anything/rust_project.tg` | Rust inventory and port waves | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.rust_scan` |
-| `anything/go_profile.tg` | `GoCpuFunction`, `GoCpuReport`, `decode_go_cpu_profile` | `.go_project` |
-| `anything/go_build.tg` | Go target aliases, suffix filters and build expressions | `.go_tag_chars` |
-| `anything/go_tag_chars.tg` | Unicode letter and decimal digit ranges for Go tag syntax | None. Generated by `tests/go_build_oracle.go --unicode-table`. |
-| `anything/go_scan.tg` | Go lexical package facts and module directive scanner | None |
-| `anything/go_project.tg` | Go package inventory, dependency edges and migration waves | Built-in `fs`, `.analysis_graph`, `.go_build`, `.go_scan`, `.port_plan` |
-| `anything/rust_scan.tg` | Lexical Rust source facts | None |
-| `anything/cases.tg` | `Capture`, `CliCase` | None |
-| `anything/comparison.tg` | `Difference`, `first_difference`, `compare_result` | None |
-| `anything/project.tg` | `CliPlan`, `plan_cli` | Built-in `fs` |
-| `anything/python_project.tg` | `analyze_python_project` | Built-in `fs`, `.analysis_graph`, `.port_plan`, `.python_scan` |
-| `anything/python_scan.tg` | Python lexical facts and static import scanner internals | None |
-| `anything/analysis_graph.tg` | Directed dependency condensation and wave assignment internals | None |
-| `anything/port_plan.tg` | `PortGroup`, `PythonPortPlan`, `PythonUnit`; ranking policy | None |
-| `anything/pstats_marshal.tg` | Internal cProfile marshal subset decoder | None |
-| `anything/python_pstats.tg` | Profile records, `read_python_pstats`, `decode_python_pstats` | Built-in `fs`, `.pstats_marshal` |
-| `anything/python_profile.tg` | `PythonProfileRun`, `PythonHotspot`, `PythonHotspotReport`, `rank_python_profile` | Built-in `fs`, `.port_plan`, `.process_result`, `.python_pstats` |
-| `anything/profile_linux.tg` | Native Linux `profile_python` | `.process_linux`, `.process_result`, `.python_profile`, CPython cProfile at runtime |
-| `anything/profile_windows.tg` | Native Windows `profile_python` | `.process_windows`, `.process_result`, `.python_profile`, CPython cProfile at runtime |
-| `anything/python_bridge.tg` | Bridge specification and Tigr/Python source generator | No generator dependencies. Its output imports the port and `python_bridge_abi`, and uses Python's standard library wrapper. |
-| `anything/python_bridge_abi.tg` | Internal fixed-frame UTF-8 error writer for generated exports | Built-in `mem` |
-| `anything/recording.tg` | `read_recording`, `write_recording` | Built-in `fs`, `.cases` |
-| `anything/replay.tg` | `CaseMismatch`, `compare_suite` | `.cases`, `.comparison` |
-| `anything/process_result.tg` | `ProcessResult`, `ProcessUsage`, shared input validation | `.cases` |
-| `anything/process_windows.tg` | Windows x64 `run_process` and root CPU time/working-set counters | Built-in `mem`, `kernel32.dll`, `.cases`, `.process_result`, `.process_windows_job` |
-| `anything/process_windows_job.tg` | Windows Job Object internals | Built-in `mem`, `kernel32.dll` |
-| `anything/process_linux.tg` | glibc Linux x64 `run_process` | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result`, `.process_linux_tree` |
-| `anything/process_linux_tree.tg` | Linux subreaper reaping and `wait4` resource accounting | Built-in `mem`, `libc.so.6`, `.cases`, `.process_result` |
-| `anything/cli_workflow.tg` | `CliInvocation`, `CliWorkflowResult`, `CliRunFailure` | `.cases`, `.process_result`, `.replay` |
-| `anything/cli_windows.tg` | Windows `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_windows`, `.process_result`, `.recording` |
-| `anything/cli_linux.tg` | Linux `record_cli`, `replay_cli`, and `replay_cli_cases` | `.cases`, `.cli_workflow`, `.process_linux`, `.process_result`, `.recording` |
-| `anything/library_call.tg` | TAU1 footer encoding and process observation | `.library_verify`, `.process_result`, `.recording` |
-| `anything/library_linux.tg`, `anything/library_windows.tg` | Native harness capture | `.library_call`, `.library_recording`, `.library_verify`, `.process_result`, platform process adapter |
-| `anything/library_recording.tg` | TAL1 reference serialization and validated reads | Built-in `fs`, `.library_call`, `.library_verify`, `.process_result`, `.recording` |
-| `anything/library_verify.tg` | Signed-integer library cases, result, coverage, mutation and output checks | `.comparison`, `.replay` |
-| `anything/benchmark.tg` | CLI command, report, paired elapsed/resource samples, and portable median gates | `.cases`, `.comparison`, `.process_result` |
-| `anything/benchmark_windows.tg` | Native Windows `benchmark_cli` and `benchmark_recorded_cli` | Built-in `mem`, `kernel32.dll`, `.benchmark`, `.cli_workflow`, `.process_windows`, `.process_result` |
-| `anything/benchmark_linux.tg` | Native Linux `benchmark_cli` and `benchmark_recorded_cli` | `.benchmark`, `.cli_workflow`, `.process_linux`, `.process_linux_tree`, `.process_result` |
-
-The byte comparison has no filesystem or process dependency. The recording module owns the on-disk format. The replay module validates and compares captures from the original and the candidate.
+| `anything/analysis/c/inventory.tg` | Explicit translation-unit inventory for a C or C++ dependency scan. | built-in `fs`, `anything.analysis.c.symbols`, `anything.wire.json_wire`, `tigr_json` |
+| `anything/analysis/c/make_dependencies.tg` | Read the single Make dependency rule emitted by GCC -MM. | None |
+| `anything/analysis/c/symbols.tg` | GNU nm symbol inventory and conservative object-level provider matching. | None |
+| `anything/analysis/c/workspace.tg` | Build C and C++ port groups from compiler-observed header ownership. | `anything.analysis.graph`, `anything.plan.port_plan`, `anything.analysis.c.inventory`, `anything.analysis.c.symbols`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |
+| `anything/analysis/go/build.tg` | Select Go source files for an explicit target and build-tag set. | `anything.analysis.go.tag_chars` |
+| `anything/analysis/go/profile.tg` | Read sampled CPU stacks from Go pprof and attribute them to a migration plan. | `anything.analysis.go.project` |
+| `anything/analysis/go/project.tg` | Build the package graph and migration waves for one listed Go module. | built-in `fs`, `anything.analysis.graph`, `anything.analysis.go.build`, `anything.analysis.go.scan`, `anything.plan.port_plan` |
+| `anything/analysis/go/scan.tg` | Read package declarations and import specs from Go source without executing it. | None |
+| `anything/analysis/go/tag_chars.tg` | Unicode letter and decimal digit ranges for Go tag syntax; generated by `tests/e2e/go_build_oracle.go --unicode-table`. | None |
+| `anything/analysis/graph.tg` | Condense a directed dependency graph and compute dependency-first waves. | None |
+| `anything/analysis/python/bridge.tg` | Generate Python bindings and native Tigr scaffolding for explicit i64 signatures. | built-in `ctypes`, built-in `functools`, built-in `inspect`, built-in `sys`, built-in `threading`, `pathlib` |
+| `anything/analysis/python/bridge_abi.tg` | Internal buffer writer for generated, native Python bridge exports. | built-in `mem` |
+| `anything/analysis/python/profile.tg` | Join measured Python functions to a static migration plan. | `anything.plan.port_plan`, `anything.process.core.result`, `anything.analysis.python.pstats`, built-in `fs`, built-in `cProfile`, built-in `os`, built-in `runpy`, built-in `sys` |
+| `anything/analysis/python/project.tg` | Resolve Python project imports without loading its code, then plan native ports. | built-in `fs`, `anything.analysis.graph`, `anything.plan.port_plan`, `anything.analysis.python.scan` |
+| `anything/analysis/python/pstats.tg` | Portable readers for CPython cProfile recordings. | built-in `fs`, `anything.analysis.python.pstats_marshal` |
+| `anything/analysis/python/pstats_marshal.tg` | Read the bounded subset of CPython marshal used by cProfile stats. | None |
+| `anything/analysis/python/scan.tg` | Lexical Python facts for migration planning. The scanner never executes source. | None |
+| `anything/analysis/rust/cargo_resolution.tg` | Selected feature and dependency facts from Cargo format 1 resolution. | `anything.wire.json_wire`, `tigr_json` |
+| `anything/analysis/rust/cargo_workspace.tg` | Cargo workspace source inventory and dependency-first migration ranking. | `anything.analysis.graph`, `anything.plan.port_plan`, `anything.analysis.rust.project`, `anything.analysis.rust.cargo_resolution`, `anything.wire.json_wire`, `tigr_json` |
+| `anything/analysis/rust/cargo_workspace_json.tg` | Machine-readable package, target and migration group reports. | `anything.analysis.rust.cargo_resolution`, `anything.analysis.rust.cargo_workspace`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |
+| `anything/analysis/rust/project.tg` | Discover conventional Rust crate modules and plan a dependency-first port. | built-in `fs`, `anything.analysis.graph`, `anything.plan.port_plan`, `anything.analysis.rust.scan` |
+| `anything/analysis/rust/scan.tg` | Conservative lexical facts for file-backed Rust modules. | None |
+| `anything/bench/benchmark.tg` | Behavior-checked elapsed-time comparison for native executable workloads. | `anything.record.cases`, `anything.record.comparison`, `anything.process.core.result` |
+| `anything/library/call.tg` | Separate unit-call metadata from the byte streams observed by a process runner. | `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
+| `anything/library/recording.tg` | Versioned reference suites for signed-integer library calls. | built-in `fs`, `anything.library.call`, `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
+| `anything/library/verify.tg` | Compare observed signed-integer calls at a library API boundary. | `anything.record.comparison`, `anything.record.replay` |
+| `anything/plan/port_plan.tg` | Public records and ranking for a Python migration plan. | None |
+| `anything/plan/project.tg` | Inventory common project manifests and plan a CLI port. | built-in `fs` |
+| `anything/plan/reports.tg` | Shared actions for the command-line and MCP front ends. | built-in `fs`, `anything.record.comparison`, `anything.record.http_response`, `anything.analysis.go.project`, `anything.library.recording`, `anything.library.verify`, `anything.plan.port_plan`, `anything.analysis.python.project`, `anything.record.recording`, `anything.record.replay`, `anything.analysis.rust.project` |
+| `anything/process/core/result.tg` | Shared result and validation for the native runners. | `anything.record.cases` |
+| `anything/process/linux/benchmark.tg` | Behavior-checked CLI timing on native Linux x64. | `anything.bench.benchmark`, `anything.record.cases`, `anything.record.workflow`, `anything.process.linux.process`, `anything.process.linux.tree`, `anything.process.core.result` |
+| `anything/process/linux/cli.tg` | Record and replay complete CLI suites on native Linux x64. | `anything.record.cases`, `anything.record.workflow`, `anything.process.linux.process`, `anything.process.core.result`, `anything.record.recording` |
+| `anything/process/linux/library.tg` | Capture one native Linux library harness invocation. | `anything.library.call`, `anything.library.verify`, `anything.process.linux.process`, `anything.process.core.result` |
+| `anything/process/linux/process.tg` | Direct process capture for native glibc Linux x64. | built-in `mem`, `anything.record.cases`, `anything.process.core.result`, `anything.process.linux.tree` |
+| `anything/process/linux/profile.tg` | Run a CPython workload under cProfile on native glibc Linux x64. | `anything.process.linux.process`, `anything.process.core.result`, `anything.analysis.python.profile` |
+| `anything/process/linux/tree.tg` | Descendant reaping for a dedicated Linux supervisor process. | built-in `mem`, `anything.record.cases`, `anything.process.core.result` |
+| `anything/process/windows/benchmark.tg` | Behavior-checked CLI timing on native Windows x64. | built-in `mem`, `anything.bench.benchmark`, `anything.record.cases`, `anything.record.workflow`, `anything.process.windows.process`, `anything.process.core.result` |
+| `anything/process/windows/cli.tg` | Record and replay complete CLI suites on native Windows x64. | `anything.record.cases`, `anything.record.workflow`, `anything.process.windows.process`, `anything.process.core.result`, `anything.record.recording` |
+| `anything/process/windows/job.tg` | Win64 Job Object membership and deadline management. | built-in `mem` |
+| `anything/process/windows/library.tg` | Capture one native Windows library harness invocation. | `anything.library.call`, `anything.library.verify`, `anything.process.windows.process`, `anything.process.core.result` |
+| `anything/process/windows/process.tg` | Direct process capture for native Windows x64. | built-in `mem`, `anything.record.cases`, `anything.process.core.result`, `anything.process.windows.job` |
+| `anything/process/windows/profile.tg` | Run a CPython workload under cProfile on native Windows x64. | `anything.process.windows.process`, `anything.process.core.result`, `anything.analysis.python.profile` |
+| `anything/record/cases.tg` | Inputs and captured results for a batch of CLI cases. | None |
+| `anything/record/comparison.tg` | Compare recorded program behavior at a porting boundary. | None |
+| `anything/record/http_response.tg` | Read and compare complete captured HTTP/1.x responses. | `anything.record.comparison` |
+| `anything/record/recording.tg` | Versioned byte encoding and filesystem I/O for CLI recordings. | built-in `fs`, `anything.record.cases` |
+| `anything/record/replay.tg` | Compare completed CLI invocations against a recorded suite. | `anything.record.cases`, `anything.record.comparison` |
+| `anything/record/workflow.tg` | Shared case inputs, results, and comparison for native CLI workflows. | `anything.record.cases`, `anything.process.core.result`, `anything.record.replay` |
+| `anything/wire/bridge_codec.tg` | ASCII JSON values and byte buffers shared by generated unit bridges. | built-in `mem`, `tigr_json` |
+| `anything/wire/json_wire.tg` | UTF-8 framing and JSON strings used by native tooling. | `tigr_json` |
+| `anything/wire/port_plan_json.tg` | Shared JSON output for port plans. | `anything`, `anything.wire.json_wire` |
+| `anything/wire/python_profile_json.tg` | Shared JSON encoding for CLI and MCP Python profile reports. | `anything`, `anything.wire.json_wire` |
+| `anything/wire/toolkit_version.tg` | Version shared by native toolkit entry points. | None |
+| `cli/commands/c_analysis.tg` | Collect compiler dependencies and object symbols without building the project. | `anything.process.core.result`, `anything.analysis.c.inventory`, `anything.analysis.c.symbols`, `anything.analysis.c.workspace`, `anything.wire.json_wire`, `anything.analysis.c.make_dependencies`, `workflow_host` |
+| `cli/commands/cargo_analysis.tg` | Run offline Cargo metadata under the native process deadline. | built-in `fs`, `anything.process.core.result`, `anything.analysis.rust.cargo_resolution`, `anything.analysis.rust.cargo_workspace`, `anything.analysis.rust.cargo_workspace_json`, `anything.wire.json_wire`, `workflow_host` |
+| `cli/commands/case_manifest.tg` | Read exact argv and stdin bytes from a JSON case manifest. | built-in `fs`, `anything.record.workflow`, `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/go_profile_capture.tg` | Collect a Go test or benchmark CPU profile and rank its sampled frames. | built-in `fs`, `anything`, `anything.process.core.result`, `cli.commands.go_profile_command`, `anything.wire.json_wire`, `cli.commands.portable_commands`, `workflow_host` |
+| `cli/commands/go_profile_command.tg` | Rank a saved Go CPU profile using the native migration CLI. | built-in `fs`, `anything`, `anything.wire.json_wire`, `cli.commands.portable_commands` |
+| `cli/commands/http_case_manifest.tg` | Validate HTTP case manifests and construct literal requests. | built-in `fs`, `anything.record.workflow`, `cli.commands.case_manifest`, `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/http_commands.tg` | Record stable HTTP cases and replay their saved wire requests. | built-in `fs`, `anything`, `anything.record.workflow`, `anything.process.core.result`, `anything.record.recording`, `cli.commands.http_case_manifest`, `http_io`, `cli.commands.http_flow`, `cli.commands.http_normalization`, `cli.commands.http_seed`, `workflow_host`, `http_service` |
+| `cli/commands/http_flow.tg` | Validate sequential HTTP bindings and resolve them within one sweep. | `anything`, `anything.record.workflow`, `cli.commands.http_flow_json`, `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/http_flow_json.tg` | Resolve JSON response pointers and project validated binding fields. | `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/http_json.tg` | Compare structured JSON bodies while preserving raw HTTP observations. | `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/http_normalization.tg` | Apply a saved HTTP comparison policy to decoded response fields. | `anything`, `cli.commands.http_json`, `anything.wire.json_wire` |
+| `cli/commands/http_seed.tg` | Snapshot named seed files before running any managed HTTP service. | built-in `fs`, `http_workspace_io`, `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/http_worker.tg` | One loopback HTTP byte exchange in the timeout-controlled worker. | `http_io` |
+| `cli/commands/library_commands.tg` | Native recording and verification for signed-integer harness suites. | `anything`, `anything.plan.reports`, `cli.commands.library_manifest`, `workflow_host` |
+| `cli/commands/library_manifest.tg` | Read named vectors of signed integer arguments from JSON. | built-in `fs`, `anything.library.recording`, `anything.wire.json_wire`, `tigr_json` |
+| `cli/commands/portable_commands.tg` | Native entry point for inspecting and verifying Tigr ports. | `anything`, `anything.plan.reports` |
+| `cli/commands/profile_commands.tg` | Run and report a Python source workload through the native migration CLI. | `anything`, `anything.wire.python_profile_json`, `cli.commands.portable_commands`, `workflow_host` |
+| `cli/linux/http_io.tg` | glibc byte I/O and executable discovery for the local HTTP worker. | built-in `mem` |
+| `cli/linux/http_service.tg` | Linux service lifetime in the native CLI's dedicated subreaper. | built-in `mem`, `anything.process.linux.process`, `anything.process.linux.tree` |
+| `cli/linux/http_workspace_io.tg` | Linux path resolution and exclusive seed-file transfer. | built-in `mem`, `anything.process.linux.process`, `anything.wire.json_wire` |
+| `cli/linux/workflow_host.tg` | Native Linux actions for the port workflow. | `anything.process.linux.benchmark`, `anything.process.linux.cli`, `anything.process.linux.library`, `anything.process.linux.process`, `anything.process.linux.profile` |
+| `cli/main.tg` | Portable entry point for read-only migration commands. | built-in `sys`, `cli.commands.portable_commands` |
+| `cli/native.tg` | Native entry point for recording, replaying and gating CLI ports. | built-in `fs`, built-in `sys`, `anything`, `cli.commands.c_analysis`, `cli.commands.case_manifest`, `cli.commands.cargo_analysis`, `cli.commands.library_commands`, `cli.commands.portable_commands`, `workflow_host`, `anything.wire.toolkit_version`, `cli.commands.profile_commands`, `cli.commands.go_profile_command`, `cli.commands.go_profile_capture`, `cli.commands.http_case_manifest`, `cli.commands.http_seed`, `cli.commands.http_commands`, `cli.commands.http_worker` |
+| `cli/windows/http_io.tg` | Windows byte I/O and executable discovery for the local HTTP worker. | built-in `mem` |
+| `cli/windows/http_service.tg` | Windows service lifetime under a private Job Object. | built-in `mem`, `anything.process.windows.process`, `anything.process.windows.job` |
+| `cli/windows/http_workspace_io.tg` | Windows path resolution and exclusive seed-file transfer. | built-in `mem`, `anything.process.windows.process`, `http_io` |
+| `cli/windows/workflow_host.tg` | Native Windows actions for the port workflow. | `anything.process.windows.benchmark`, `anything.process.windows.cli`, `anything.process.windows.library`, `anything.process.windows.process`, `anything.process.windows.profile` |
+| `mcp/linux/mcp_stdin.tg` | Native glibc standard input for the MCP transport. | None |
+| `mcp/main.tg` | Read newline-delimited MCP requests from standard input. | `mcp_stdin`, `mcp.session`, `anything.wire.json_wire` |
+| `mcp/session.tg` | JSON-RPC lifecycle and read-only MCP tool dispatch. | built-in `fs`, `tigr_json`, `anything`, `anything.plan.reports`, `anything.wire.json_wire`, `anything.wire.toolkit_version`, `mcp.tools.go`, `mcp.tools.plan`, `mcp.tools.python`, `anything.wire.python_profile_json` |
+| `mcp/tools/go.tg` | Encode Go package graphs for MCP. | `anything`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |
+| `mcp/tools/plan.tg` | Shared inventory input for structured MCP port plans. | `tigr_json`, `anything.wire.json_wire` |
+| `mcp/tools/python.tg` | Encode Python-specific facts for MCP. | `anything`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |
+| `mcp/windows/mcp_stdin.tg` | Native Windows standard input for the MCP transport. | None |
