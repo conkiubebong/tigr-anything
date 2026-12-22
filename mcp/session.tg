@@ -4,13 +4,13 @@ import fs
 from tigr_json import JsonObject
 from anything import CaseMismatch, GoPortPlan, PythonHotspotReport, PythonPortPlan, analyze_go_project, analyze_go_target
 from anything import rank_python_profile, read_python_pstats
-from anything.tool_reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
-from json_wire import framed_object, json_string, json_text
-from toolkit_version import TOOLKIT_VERSION
-from go_tool import go_plan_fields
-from plan_json import path_array
-from python_tool import python_plan_fields
-from python_profile_json import python_profile_fields
+from anything.plan.reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
+from anything.wire.json_wire import framed_object, json_string, json_text
+from anything.wire.toolkit_version import TOOLKIT_VERSION
+from mcp.tools.go import go_plan_fields
+from mcp.tools.plan import path_array
+from mcp.tools.python import python_plan_fields
+from anything.wire.python_profile_json import python_profile_fields
 
 
 _TOOL_CATALOG: str = '{"tools":[' + (

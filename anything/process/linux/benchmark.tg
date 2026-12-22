@@ -1,0 +1,62 @@
+"""Behavior-checked CLI timing on native Linux x64."""
+
+from anything.bench.benchmark import CliBenchmarkReport, CliCommand, timed_side
+from anything.record.cases import CliCase
+from anything.record.workflow import CliInvocation
+from anything.process.linux.process import _allocate, _free, run_process
+from anything.process.linux.tree import monotonic_ms
+from anything.process.core.result import ProcessResult
+
+
+def benchmark_cli(reference: CliCommand, candidate: CliCommand, case: CliInvocation,
+                  repetitions: int, warmups: int, timeout_ms: int) -> CliBenchmarkReport:
+    """Compare both executables on every execution and measure end-to-end elapsed time."""
+    _validate_counts(repetitions, warmups)
+    observed: ProcessResult = run_process(reference.executable, reference.prefix + case.args, case.stdin, timeout_ms)
+    return _benchmark(reference, candidate, case, repetitions, warmups, timeout_ms, observed)
+
+
+def benchmark_recorded_cli(reference: CliCommand, candidate: CliCommand, case: CliCase,
+                           repetitions: int, warmups: int, timeout_ms: int) -> CliBenchmarkReport:
+    """Benchmark both commands against a saved observation for every execution."""
+    _validate_counts(repetitions, warmups)
+    invocation: CliInvocation = CliInvocation(case.name, case.args, case.stdin)
+    initial: ProcessResult = ProcessResult("exit", 0, "", case.result)
+    return _benchmark(reference, candidate, invocation, repetitions, warmups, timeout_ms, initial)
+
+
+def _validate_counts(repetitions: int, warmups: int) -> None:
+    if repetitions < 1 or warmups < 0:
+        raise ValueError("expected at least one benchmark repetition and nonnegative warmups")
+
+
+def _benchmark(reference: CliCommand, candidate: CliCommand, case: CliInvocation,
+               repetitions: int, warmups: int, timeout_ms: int, initial: ProcessResult) -> CliBenchmarkReport:
+    reference_args: list[str] = reference.prefix + case.args
+    candidate_args: list[str] = candidate.prefix + case.args
+    report: CliBenchmarkReport = CliBenchmarkReport(initial)
+    if report.status != "ok":
+        return report
+    clock: int = _allocate(16)
+    try:
+        for index in range(warmups + repetitions):
+            for second in [False, True]:
+                side: str = "reference"
+                executable: str = reference.executable
+                args: list[str] = reference_args
+                if timed_side(index, second):
+                    side = "candidate"
+                    executable = candidate.executable
+                    args = candidate_args
+                start: int = monotonic_ms(clock)
+                result: ProcessResult = run_process(executable, args, case.stdin, timeout_ms)
+                end: int = monotonic_ms(clock)
+                elapsed: int = -1
+                if start >= 0 and end >= start:
+                    elapsed = end - start
+                if not report.observe(side, result, elapsed, index >= warmups):
+                    return report
+        report.summarize()
+        return report
+    finally:
+        _free(clock)

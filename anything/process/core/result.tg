@@ -1,0 +1,72 @@
+"""Shared result and validation for the native runners."""
+
+from anything.record.cases import Capture
+
+MAX_STREAM_BYTES: int = 16777216
+
+
+class ProcessUsage:
+    """OS CPU time in microseconds and peak resident memory in bytes.
+
+    Each unavailable counter is -1. An empty scope denotes no observation.
+    """
+    scope: str
+    user_us: int
+    system_us: int
+    peak_rss_bytes: int
+
+    def __init__(self, scope: str, user_us: int, system_us: int, peak_rss_bytes: int) -> None:
+        """Store the scope and counters reported by the operating system."""
+        self.scope = scope
+        self.user_us = user_us
+        self.system_us = system_us
+        self.peak_rss_bytes = peak_rss_bytes
+
+    def cpu_us(self) -> int:
+        """Return total CPU microseconds, or -1 if either time is unavailable."""
+        if self.user_us < 0 or self.system_us < 0:
+            return -1
+        return self.user_us + self.system_us
+
+
+class ProcessResult:
+    """Outcome of a direct child: exit, timeout, launch, invalid or io.
+
+    Only exit carries a completed Capture. code is an OS error when available,
+    or zero. operation names the stage for a non-exit result.
+    """
+    kind: str
+    code: int
+    operation: str
+    capture: Capture
+    usage: ProcessUsage
+
+    def __init__(self, kind: str, code: int, operation: str, capture: Capture) -> None:
+        """Store the process outcome and its diagnostic data."""
+        self.kind = kind
+        self.code = code
+        self.operation = operation
+        self.capture = capture
+        self.usage = ProcessUsage("", -1, -1, -1)
+
+
+def process_failure(kind: str, operation: str, code: int) -> ProcessResult:
+    """Construct a process diagnostic with no completed capture."""
+    return ProcessResult(kind, code, operation, Capture(0, [], []))
+
+
+def check_process_input(executable: str, args: list[str], stdin: list[int], timeout_ms: int) -> str:
+    """Return the invalid field, or an empty string for valid input."""
+    if executable == "" or "\0" in executable:
+        return "executable"
+    for arg in args:
+        if "\0" in arg:
+            return "argv"
+    if timeout_ms < 1 or timeout_ms > 2147483647:
+        return "timeout_ms"
+    if len(stdin) > MAX_STREAM_BYTES:
+        return "stdin"
+    for byte in stdin:
+        if byte < 0 or byte > 255:
+            return "stdin"
+    return ""

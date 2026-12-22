@@ -1,0 +1,1 @@
+"""JSON wire helpers and report encoders used by the CLI, the MCP server and the adapters."""

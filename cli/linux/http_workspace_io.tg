@@ -1,8 +1,8 @@
 """Linux path resolution and exclusive seed-file transfer."""
 
 import mem
-from anything.process_linux import _allocate, _c_string, _close, _create_file, _free, _read_stream, _write_input
-from json_wire import utf8_line
+from anything.process.linux.process import _allocate, _c_string, _close, _create_file, _free, _read_stream, _write_input
+from anything.wire.json_wire import utf8_line
 
 
 @extern("C", dll="libc.so.6", name="realpath")

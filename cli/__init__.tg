@@ -1,0 +1,1 @@
+"""Command-line entry points. `main.tg` is the portable analysis CLI and `native.tg` the full native CLI."""

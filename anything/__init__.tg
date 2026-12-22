@@ -1,23 +1,23 @@
 """Public API for planning and checking a CLI application port."""
 
-from .cases import Capture, CliCase
-from .benchmark import BenchmarkSummary, CliCommand, CliBenchmarkReport, gate_cli_benchmark, gate_cli_resource
-from .cli_workflow import CliInvocation, CliRunFailure, CliWorkflowResult
-from .comparison import Difference, compare_result, first_difference
-from .project import CliPlan, plan_cli
-from .process_result import ProcessResult, ProcessUsage
-from .port_plan import PortGroup, PythonPortPlan, PythonUnit
-from .python_project import analyze_python_project
-from .python_pstats import PythonProfileLocation, PythonCallMetrics, PythonCallerProfile, PythonFunctionProfile, decode_python_pstats, read_python_pstats
-from .python_profile import PythonProfileRun, PythonHotspot, PythonHotspotReport, rank_python_profile
-from .python_bridge import PythonI64Function, PythonI64BridgeSources, generate_python_i64_bridge
-from .recording import read_recording, write_recording
-from .replay import CaseMismatch, compare_suite
-from .library_call import encode_i64_call_footer, observe_i64_process
-from .library_recording import encode_i64_recording, read_i64_recording
-from .library_verify import I64UnitCase, I64UnitOutcome, verify_i64_unit
-from .go_build import matches_go_file
-from .go_project import GoPackage, GoPortPlan, analyze_go_project, analyze_go_target
-from .go_profile import GoCpuFunction, GoCpuReport, decode_go_cpu_profile
-from .rust_project import RustUnit, RustPortPlan, analyze_rust_project
-from .http_response import HttpResponseCapture, compare_http_response, decode_http_response
+from anything.record.cases import Capture, CliCase
+from anything.bench.benchmark import BenchmarkSummary, CliCommand, CliBenchmarkReport, gate_cli_benchmark, gate_cli_resource
+from anything.record.workflow import CliInvocation, CliRunFailure, CliWorkflowResult
+from anything.record.comparison import Difference, compare_result, first_difference
+from anything.plan.project import CliPlan, plan_cli
+from anything.process.core.result import ProcessResult, ProcessUsage
+from anything.plan.port_plan import PortGroup, PythonPortPlan, PythonUnit
+from anything.analysis.python.project import analyze_python_project
+from anything.analysis.python.pstats import PythonProfileLocation, PythonCallMetrics, PythonCallerProfile, PythonFunctionProfile, decode_python_pstats, read_python_pstats
+from anything.analysis.python.profile import PythonProfileRun, PythonHotspot, PythonHotspotReport, rank_python_profile
+from anything.analysis.python.bridge import PythonI64Function, PythonI64BridgeSources, generate_python_i64_bridge
+from anything.record.recording import read_recording, write_recording
+from anything.record.replay import CaseMismatch, compare_suite
+from anything.library.call import encode_i64_call_footer, observe_i64_process
+from anything.library.recording import encode_i64_recording, read_i64_recording
+from anything.library.verify import I64UnitCase, I64UnitOutcome, verify_i64_unit
+from anything.analysis.go.build import matches_go_file
+from anything.analysis.go.project import GoPackage, GoPortPlan, analyze_go_project, analyze_go_target
+from anything.analysis.go.profile import GoCpuFunction, GoCpuReport, decode_go_cpu_profile
+from anything.analysis.rust.project import RustUnit, RustPortPlan, analyze_rust_project
+from anything.record.http_response import HttpResponseCapture, compare_http_response, decode_http_response

@@ -1,8 +1,8 @@
 """Linux service lifetime in the native CLI's dedicated subreaper."""
 
 import mem
-from anything.process_linux import _allocate, _c_string, _close, _duplicate, _errno, _exit, _fork, _free, _wait
-from anything.process_linux_tree import TREE_SCRATCH_BYTES, monotonic_ms, open_tree, terminate_tree, _sleep
+from anything.process.linux.process import _allocate, _c_string, _close, _duplicate, _errno, _exit, _fork, _free, _wait
+from anything.process.linux.tree import TREE_SCRATCH_BYTES, monotonic_ms, open_tree, terminate_tree, _sleep
 
 
 @extern("C", dll="libc.so.6", name="chdir")

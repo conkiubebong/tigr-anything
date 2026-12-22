@@ -1,9 +1,9 @@
 """Native Linux actions for the port workflow."""
 
-from anything.benchmark_linux import benchmark_recorded_cli
-from anything.cli_linux import record_cli, replay_cli_cases
-from anything.library_linux import capture_i64_unit
-from anything.process_linux import publish_recording_bytes, reserve_new_file, run_process
-from anything.profile_linux import profile_python
+from anything.process.linux.benchmark import benchmark_recorded_cli
+from anything.process.linux.cli import record_cli, replay_cli_cases
+from anything.process.linux.library import capture_i64_unit
+from anything.process.linux.process import publish_recording_bytes, reserve_new_file, run_process
+from anything.process.linux.profile import profile_python
 
 GO_TEST_SUFFIX: str = ".test"

@@ -1,7 +1,7 @@
 """Windows path resolution and exclusive seed-file transfer."""
 
 import mem
-from anything.process_windows import _capture_stream, _close, _open, _wide, _write_input
+from anything.process.windows.process import _capture_stream, _close, _open, _wide, _write_input
 from http_io import wide_path_text
 
 

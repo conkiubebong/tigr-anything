@@ -1,8 +1,8 @@
 """Windows service lifetime under a private Job Object."""
 
 import mem
-from anything.process_windows import _close, _create, _last_error, _open, _quote, _terminate, _wait, _wide
-from anything.process_windows_job import open_job, start_job_process, wait_job, _sleep, _ticks
+from anything.process.windows.process import _close, _create, _last_error, _open, _quote, _terminate, _wait, _wide
+from anything.process.windows.job import open_job, start_job_process, wait_job, _sleep, _ticks
 
 
 class ServiceProcess:

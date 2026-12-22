@@ -1,0 +1,161 @@
+"""Shared actions for the command-line and MCP front ends."""
+
+import fs
+from anything.record.comparison import Difference
+from anything.record.http_response import HttpResponseCapture, compare_http_response, decode_http_response
+from anything.analysis.go.project import GoPortPlan
+from anything.library.recording import read_i64_recording
+from anything.library.verify import verify_i64_unit
+from anything.plan.port_plan import PythonPortPlan
+from anything.analysis.python.project import analyze_python_project
+from anything.record.recording import read_recording
+from anything.record.replay import CaseMismatch, compare_suite
+from anything.analysis.rust.project import RustPortPlan, analyze_rust_project
+
+
+def rust_report(root: str, entry: str) -> str:
+    """Build the text report for one Rust crate. Analysis errors propagate."""
+    plan: RustPortPlan = analyze_rust_project(root, entry)
+    lines: list[str] = ["entry " + plan.entry]
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.units:
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
+        if len(unit.unresolved) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def python_tool_plan(root: str, source_root: str, files: list[str], entries: list[str]) -> PythonPortPlan:
+    """Analyze a caller-supplied Python inventory for the CLI and MCP."""
+    if len(files) == 0 or len(files) > 256 or len(entries) > len(files):
+        raise ValueError("expected 1 to 256 Python file paths and at most that many entries")
+    _path_line(root)
+    _path_line(source_root)
+    for path in files:
+        _path_line(path)
+    for path in entries:
+        _path_line(path)
+    prefix: str = "" if source_root == "." else source_root
+    return analyze_python_project(root, prefix, files, entries)
+
+
+def _path_line(path: str) -> None:
+    if "\0" in path or "\r" in path or "\n" in path:
+        raise ValueError("project paths must be a single line without NUL")
+
+
+def python_report(plan: PythonPortPlan) -> str:
+    """Render dependency waves, migration risks, entry points and starting groups."""
+    lines: list[str] = ["Language Python"]
+    for entry in plan.entry_paths:
+        lines.append("entry " + entry)
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        lines.append("  readiness " + str(group.readiness) + " priority " + str(group.priority))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.units:
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
+        if len(unit.standard_imports) > 0:
+            lines.append("stdlib " + unit.path + " " + ", ".join(unit.standard_imports))
+        if len(unit.external_imports) > 0:
+            lines.append("external " + unit.path + " " + ", ".join(unit.external_imports))
+        if len(unit.unresolved_imports) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved_imports))
+        if len(unit.test_references) > 0:
+            lines.append("tests " + unit.path + " " + ", ".join(unit.test_references))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def go_report(plan: GoPortPlan) -> str:
+    """Render package imports, review risks and dependency-first migration waves."""
+    lines: list[str] = ["module " + plan.module]
+    if plan.goos != "":
+        lines.append("target " + plan.goos + "/" + plan.goarch)
+        if len(plan.tags) > 0:
+            lines.append("tags " + ", ".join(plan.tags))
+        for path in plan.excluded_files:
+            lines.append("excluded " + path)
+    for entry in plan.entries:
+        lines.append("entry " + entry)
+    for group in plan.groups:
+        status: str = group.status
+        if group.dependency_blocked:
+            status += " (blocked dependency)"
+        lines.append("wave " + str(group.wave) + " " + status + " " + group.id)
+        lines.append("  files " + ", ".join(group.files))
+        if len(group.dependencies) > 0:
+            lines.append("  depends " + ", ".join(group.dependencies))
+        if len(group.risks) > 0:
+            lines.append("  review " + ", ".join(group.risks))
+    for unit in plan.packages:
+        if len(unit.nonlocal_imports) > 0:
+            lines.append("nonlocal " + unit.path + " " + ", ".join(unit.nonlocal_imports))
+        if len(unit.unresolved_imports) > 0:
+            lines.append("unresolved " + unit.path + " " + ", ".join(unit.unresolved_imports))
+        if len(unit.exports) > 0:
+            lines.append("exports " + unit.path + " " + ", ".join(unit.exports))
+    for starter in plan.start_here:
+        lines.append("start " + starter)
+    return "\n".join(lines)
+
+
+def diff_recordings(reference: str, candidate: str) -> list[CaseMismatch]:
+    """Read and compare existing CLI recordings. Format and input errors propagate."""
+    for path in [reference, candidate]:
+        if not fs.exists(path) or fs.exists(path + "/"):
+            raise ValueError("recording file does not exist: " + path)
+    return compare_suite(read_recording(reference), read_recording(candidate))
+
+
+def diff_library_recordings(reference: str, candidate: str) -> list[CaseMismatch]:
+    """Compare saved library suites without executing either harness."""
+    return verify_i64_unit(read_i64_recording(reference), read_i64_recording(candidate))
+
+
+def library_diff_report(failures: list[CaseMismatch]) -> str:
+    """Render portable library diagnostics shared by CLI and MCP."""
+    if len(failures) == 0:
+        return "All recorded library cases matched"
+    return diff_report(failures)
+
+
+def diff_report(failures: list[CaseMismatch]) -> str:
+    """Render mismatches in order or report an exact match."""
+    if len(failures) == 0:
+        return "All recorded CLI cases matched"
+    lines: list[str] = []
+    for failure in failures:
+        lines.append(failure.name + " " + failure.channel + " " + str(failure.offset))
+    return "\n".join(lines)
+
+
+def diff_http_responses(reference: str, candidate: str, head_only: bool) -> list[Difference]:
+    """Read two complete saved HTTP responses and compare their semantic fields."""
+    for path in [reference, candidate]:
+        if path == "" or not fs.exists(path) or fs.exists(path + "/"):
+            raise ValueError("HTTP response file does not exist: " + path)
+    expected: HttpResponseCapture = decode_http_response(fs.read_bytes(reference), head_only)
+    actual: HttpResponseCapture = decode_http_response(fs.read_bytes(candidate), head_only)
+    return compare_http_response(expected, actual)

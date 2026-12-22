@@ -4,20 +4,20 @@ import fs
 import sys
 from anything import CliBenchmarkReport, CliCase, CliCommand, CliRunFailure, CliWorkflowResult
 from anything import gate_cli_benchmark, gate_cli_resource, read_recording
-from c_analysis import analyze_c_workspace
-from case_manifest import read_case_manifest
-from cargo_analysis import analyze_rust_workspace
-from library_commands import record_library, verify_library
-from portable_commands import cli_arguments, portable_main, portable_usage
+from cli.commands.c_analysis import analyze_c_workspace
+from cli.commands.case_manifest import read_case_manifest
+from cli.commands.cargo_analysis import analyze_rust_workspace
+from cli.commands.library_commands import record_library, verify_library
+from cli.commands.portable_commands import cli_arguments, portable_main, portable_usage
 from workflow_host import benchmark_recorded_cli, record_cli, replay_cli_cases
-from toolkit_version import TOOLKIT_VERSION
-from profile_commands import profile_command
-from go_profile_command import rank_go_profile
-from go_profile_capture import profile_go
-from http_case_manifest import readiness_request
-from http_seed import read_http_seed
-from http_commands import HttpServiceLaunch, record_http, replay_http
-from http_worker import http_ready_worker, http_worker
+from anything.wire.toolkit_version import TOOLKIT_VERSION
+from cli.commands.profile_commands import profile_command
+from cli.commands.go_profile_command import rank_go_profile
+from cli.commands.go_profile_capture import profile_go
+from cli.commands.http_case_manifest import readiness_request
+from cli.commands.http_seed import read_http_seed
+from cli.commands.http_commands import HttpServiceLaunch, record_http, replay_http
+from cli.commands.http_worker import http_ready_worker, http_worker
 
 
 def _usage() -> None:
