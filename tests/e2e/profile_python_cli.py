@@ -17,7 +17,7 @@ def metrics_match(actual, expected):
 
 def main():
     cli, python, scratch = [Path(arg).resolve() for arg in sys.argv[1:4]]
-    fixture = Path(__file__).parent / "fixtures" / "python_profile"
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "python_profile"
     root = scratch / "Python source project"
     shutil.copytree(fixture, root)
     inventory = ["--entry", "bench.py", "bench.py", "payload.py"]

@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-TOOL = HERE.parent / "adapters" / "python" / "tigr_unit.py"
+TOOL = HERE.parents[1] / "adapters" / "python" / "tigr_unit.py"
 
 TALLY = '''def NAME(words: list[str], totals: dict[str, int]) -> int:
     added: int = 0
@@ -75,7 +75,7 @@ def application(command, project, disabled=False):
 def run(language, daomai, json_dir, scratch):
     setup = LANGUAGES[language]
     project = scratch / language
-    shutil.copytree(HERE / "fixtures" / setup["fixture"], project)
+    shutil.copytree(HERE.parent / "fixtures" / setup["fixture"], project)
     source = project / setup["source"]
     pristine = source.read_bytes()
     before, _ = application(setup["app"], project)

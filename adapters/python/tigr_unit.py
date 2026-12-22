@@ -293,7 +293,7 @@ def command_bridge(args):
     write(folder / "bridge.tg", generate_bridge(args.function, parameters, returns))
     write(folder / "tigr.toml",
           f'[package]\nname = "{unit_name}"\nversion = "0.1.0"\n\n[[lib]]\nname = "{unit_name}"\npath = "bridge.tg"\n')
-    shutil.copyfile(HERE.parents[1] / "tooling" / "bridge_codec.tg", folder / "bridge_codec.tg")
+    shutil.copyfile(HERE.parents[1] / "anything" / "wire" / "bridge_codec.tg", folder / "bridge_codec.tg")
     shutil.copyfile(json_dir / "tigr_json.tg", folder / "tigr_json.tg")
     for license_file in json_dir.glob("LICENSE*"):
         shutil.copyfile(license_file, folder / f"tigr_json.{license_file.name}")

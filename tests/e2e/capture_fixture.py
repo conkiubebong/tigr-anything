@@ -6,7 +6,7 @@ import sys
 
 
 def main():
-    fixture = Path(__file__).resolve().parent / "fixtures" / "echo_cli.py"
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "echo_cli.py"
     phase, scratch_arg = sys.argv[1:]
     scratch = Path(scratch_arg)
     cases = [

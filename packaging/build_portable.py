@@ -62,7 +62,7 @@ def _json(values):
 
 def _build(compiler, source, runtime, entry, adapter, executable):
     arguments = [
-        str(compiler), "build", entry, "--path", ".", "--path", "tooling",
+        str(compiler), "build", entry, "--path", ".",
         "--path", adapter, "--release", "-o", str(executable),
     ]
     if runtime:
@@ -73,7 +73,7 @@ def _build(compiler, source, runtime, entry, adapter, executable):
 def _bundle(args, target, platform_dir, suffix, work):
     src = work / "build"
     src.mkdir()
-    for component in ("anything", "cli", "mcp", "tooling"):
+    for component in ("anything", "cli", "mcp"):
         shutil.copytree(SOURCE / component, src / component)
     json_path = args.json_module / "tigr_json.tg"
     if not json_path.is_file():
@@ -87,7 +87,7 @@ def _bundle(args, target, platform_dir, suffix, work):
         raise FileNotFoundError(f"missing tigr_json license in {args.json_module}")
     json_source = json_path.read_bytes()
     (src / "tigr_json.tg").write_bytes(json_source)
-    (src / "tooling/toolkit_version.tg").write_text(
+    (src / "anything/wire/toolkit_version.tg").write_text(
         f'TOOLKIT_VERSION: str = "{args.version}"\n', encoding="utf-8"
     )
 

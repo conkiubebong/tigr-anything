@@ -17,7 +17,7 @@ def free_port():
 def main():
     cli, candidate, root = [Path(value).resolve() for value in sys.argv[1:4]]
     root.mkdir(exist_ok=True)
-    service = (Path(__file__).parent / "fixtures/http_service/original.py").resolve()
+    service = (Path(__file__).resolve().parents[1] / "fixtures/http_service/original.py").resolve()
     python = Path(sys.executable).resolve()
     original_dir = root / "original state"
     repeat_dir = root / "repeat state"

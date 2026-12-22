@@ -13,7 +13,7 @@ def main():
     cli, go, scratch = [Path(value).resolve() for value in sys.argv[1:4]]
     goos = sys.argv[4]
     root = scratch / "Go source project"
-    fixture = Path(__file__).parent / "fixtures/go_profile"
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/go_profile"
     shutil.copytree(fixture, root)
     inventory = ["--target", goos, "amd64", "hot/hot.go", "hot/hot_test.go", "hot/capture_test.go"]
     workload = ["./hot", "-run=^$", "-bench=^BenchmarkWork$", "-benchtime=500ms"]

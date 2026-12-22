@@ -81,7 +81,7 @@ def assemble(args, root):
     for relative in ("adapters/host_common.py", "adapters/python/tigr_unit.py", "adapters/python/tigr_runtime.py",
                      "adapters/go/go_backend.py", "adapters/go/codec.go", "adapters/go/shim.go",
                      "adapters/rust/rust_backend.py", "adapters/rust/codec.rs", "adapters/rust/shim.rs",
-                     "tooling/bridge_codec.tg"):
+                     "anything/wire/bridge_codec.tg"):
         (plugin / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SOURCE / relative, plugin / relative)
     json_folder = plugin / "modules" / "tigr-json"
