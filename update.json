@@ -5,11 +5,18 @@
     "anything"
   ],
   "verified_targets": [
-    "windows-x64",
-    "linux-x64"
+    "windows-x64"
   ],
-  "latest": "v0.1.5",
+  "latest": "v0.2.0",
   "versions": {
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.2.0/tigr-anything-v0.2.0.zip",
+      "sha256": "fe05877913d87038008ab910ae65382f0654d608b266dd43af32e925bf7afb23",
+      "date": "2026-12-23",
+      "dependencies": {
+        "tigr_json": "v0.4.3"
+      }
+    },
     "v0.1.5": {
       "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.1.5/tigr-anything-v0.1.5.zip",
       "sha256": "ed9d1e0c8c417f9e43123d9026c3592665d9e6f3acdf954feede3194e9774d7b",
