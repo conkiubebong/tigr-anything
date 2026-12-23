@@ -8,6 +8,12 @@ description: Checklist and rules for porting a UI application to Tigr. Use when 
 The original **running** application is the reference — not its source code, not unit tests.
 **A component that exists but is never rendered is not ported.**
 
+When a DaomaiUI debug build exposes the UI Inspector/MCP adapter, use the
+`tigr-anything` workflow alongside this checklist. It provides structured tree
+dumps, click-picking, highlight overlays, screenshots, layout/style comparison,
+event replay, and bounded stress tests. MCP evidence supplements the gates below;
+it does not replace the native build and screenshot requirement.
+
 ## Completion status
 
 Use these states in order. Do not skip or conflate them:
@@ -182,6 +188,16 @@ clean `daomai graph` + passing tigr-anything diff as "logic is wired and correct
 as "looks right" — only a real screenshot against the running original app proves that.
 
 ## Screenshot comparison
+
+Before and after the screenshot steps below, collect MCP evidence for the same
+state when available: `ui.inspect_tree`, `ui.pick`, `ui.inspect_node`, and
+`ui.screenshot`. Use `ui.compare_layout`/`ui.compare_style` or compare the
+recorded fields for bounds, hierarchy, computed style, clipping, layer, and
+interaction state. Use `ui.highlight` only while investigating and clear the
+overlay before the final screenshot. For interactive waves, replay the source
+workflow and the port, capture `ui.watch_events`, then run a bounded stress
+scenario with a fixed seed/timeout. Record failures and the smallest
+reproduction in `work/port-gaps.md`.
 
 Keep one reference screenshot of the original app per major view. After each wave,
 **and after any change that touches wiring, a toggle, or a render function**
