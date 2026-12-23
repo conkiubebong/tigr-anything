@@ -21,7 +21,7 @@ from build_portable import SOURCE, _bundle, host  # noqa: E402
 
 NAME = "tigr-anything"
 MARKET = "tigr-local"
-VERSION = "0.1.5-dev"
+VERSION = json.loads((SOURCE / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
 MINIMUM_DAOMAI = (0, 2, 4)
 
 
