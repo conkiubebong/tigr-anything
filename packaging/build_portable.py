@@ -117,6 +117,8 @@ def _bundle(args, target, platform_dir, suffix, work):
         "skills/tigr-anything/SKILL.md": (SOURCE / "skills/tigr-anything/SKILL.md").read_bytes(),
         "README.md": (SOURCE / "packaging/PORTABLE.md").read_bytes(),
     }
+    for reference in sorted((SOURCE / "skills/tigr-anything/references").glob("*.md")):
+        members["skills/tigr-anything/references/" + reference.name] = reference.read_bytes()
     native_format(members[f"bin/{cli.name}"], target)
     native_format(members[f"bin/{mcp.name}"], target)
     expected_version = "tigr-anything " + args.version

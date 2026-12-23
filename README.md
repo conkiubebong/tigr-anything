@@ -46,7 +46,7 @@ A toolkit ZIP contains the full native CLI, native MCP server, Skill and local C
 To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `tigr_json` source directory with its license (the vendored `modules/tigr_json` works). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
 
 ```sh
-python packaging/build_portable.py --version 0.1.5-dev --daomai /path/to/daomai \
+python packaging/build_portable.py --version 0.2.0 --daomai /path/to/daomai \
   --json-module modules/tigr_json --output /path/to/scratch/artifacts
 ```
 

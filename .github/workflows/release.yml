@@ -1,0 +1,45 @@
+# Pushing a tag vX.Y.Z publishes the module ZIP and then the Windows toolkit ZIP.
+# Other pushes to main only check the layout and run tests.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  module:
+    uses: conkiubebong/Tigr/.github/workflows/module-release.yml@main
+    with:
+      daomai-release: v0.2.37
+
+  toolkit-windows:
+    needs: module
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    env:
+      DAOMAI_RELEASE: v0.2.37
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get DaoMai
+        shell: pwsh
+        run: |
+          gh release download $env:DAOMAI_RELEASE --repo conkiubebong/Tigr --pattern '*-windows-x64-embeddable.zip' --dir "$env:RUNNER_TEMP/daomai"
+          Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP/daomai/*.zip")[0].FullName "$env:RUNNER_TEMP/daomai/x"
+      - name: Build, attach and verify the toolkit ZIP
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP/toolkit"
+          python packaging/build_portable.py --version $env:TAG.Substring(1) --daomai "$env:RUNNER_TEMP/daomai/x/daomai.exe" --json-module modules/tigr_json --output $out
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $zip = (Get-ChildItem "$out/*.zip")[0]
+          gh release upload $env:TAG $zip.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release download $env:TAG --pattern $zip.Name --dir "$env:RUNNER_TEMP/check"
+          if ((Get-FileHash "$env:RUNNER_TEMP/check/$($zip.Name)").Hash -ne (Get-FileHash $zip.FullName).Hash) { throw "uploaded asset differs" }
