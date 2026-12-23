@@ -8,7 +8,6 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 ## 1. Project
 
 - Xác định source, target, base SHA, owner.
-- Làm trong clone hoặc nhánh cục bộ; không tạo nhánh remote.
 - Ghi compiler, lock, target matrix, port gaps.
 - Không trộn fix compiler/module vào project.
 - Cây project: theo skill `tigr-repository-layout` của repo Tigr ("Application (project)"); không tạo `tigr.toml` hoặc `tigr.lock`.
@@ -41,25 +40,24 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Trước merge, fetch lại `main` và đối chiếu phần giao nhau. Giữ các bản vá đã có; chỉ ghép phần còn thiếu nếu main đã sửa một phần, rồi chạy lại gate của mã kết hợp. Không khôi phục file cũ đè cấu trúc mới.
 - Merge vào `main` khi hạng mục đã qua review/gate và được người dùng ủy quyền; kiểm tra lại trên main rồi xóa nhánh/worktree cục bộ đã xong sau khi xác nhận không còn unique work. Giữ nhánh cục bộ còn blocker.
 - Giữ dirty worktree và useful commit của agent khác.
+
 ## 5. Test / gate
 
 - Chạy gate đúng target: Windows, Linux, Android, Web.
 - Công cụ phân tích và kiểm chứng của toolkit: `tigr-anything analyze-rust|analyze-go|analyze-python`, `record` / `replay` / `gate` cho CLI, `record-library` / `verify-library` cho thư viện, và `tigr-unit` để thay từng hàm. Xem skill `tigr-anything:tigr-anything` của plugin và README của repo.
-- UI debug: build → inspect → screenshot → replay → stress. Test UI để dưới `test/<feature>/`, chạy từng ca bằng `daomai run`, lấy cây UI và ảnh thật trước khi khẳng định.
+- UI debug: build → inspect → screenshot → replay → stress. Test UI để dưới `test/ui/`, chạy từng ca bằng `daomai run` (cả bộ bằng `test/run_tests.ps1`), lấy cây UI và ảnh thật trước khi khẳng định.
 - Port từ HTML/CSS sang DaoMaiUI, đo RAM, font registry, dict tạm và các ghi chú gate khác: xem [references/gates.md](references/gates.md) và [quy trình Web → DaoMaiUI](../framework-to-daomaiui/references/web-to-daomaiui.md).
 - Production: build không debug → smoke → scan.
 - Ghi command, version, artifact, checksum, kết quả.
 - Không gọi structural check là runtime test.
 ## 6. Merge / release
 
-- Chỉ merge sau khi diff, license và gate đạt.
+- Chỉ merge sau khi diff, license và gate đạt; nhánh và tag theo mục 4.
 - Test lại trên `main` sau owner merge.
-- Release chính thức chỉ từ `main` đã duyệt; tag từ `main`.
 - Ưu tiên GitHub Action.
 - Rate-limit: đóng ZIP + SHA-256 rồi release thủ công.
 - Cài artifact bằng `daomai install` và smoke test.
 - Contributor được release repo riêng, không gọi là release chính thức.
-
 ## 7. Catalog
 
 - Chỉ cập nhật catalog sau release chính thức.
@@ -68,14 +66,11 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 
 ## 8. Cleanup
 
-- Không để nhánh remote nào ngoài `main`.
-- Nhánh cục bộ hữu ích xong: owner merge → test → xóa nhánh/worktree.
-- Nhánh cục bộ vô ích: xóa sau khi kiểm tra unique work.
+- Xóa nhánh/worktree cục bộ theo mục 4, sau khi kiểm tra không còn unique work.
 - Blocker/review ngoài: giữ nhánh cục bộ và ghi lý do.
 ## 9. Skill maintenance
 
 - Giữ cấu trúc mục lớn → mục con → bullet ngắn.
-- Cập nhật mục lục khi thêm mục.
 - Xóa nội dung cũ, trùng hoặc obsolete.
 - Sau mỗi đợt port UI, cập nhật tài liệu Web → DaoMaiUI nếu có bài học tái hiện được và dùng lại ở dự án khác. Ghi triệu chứng, nguyên nhân đã xác minh, cách sửa và phép kiểm trong một mục ngắn.
 

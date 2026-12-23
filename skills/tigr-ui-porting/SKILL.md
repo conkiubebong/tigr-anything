@@ -233,7 +233,7 @@ mistakes below):
 Keep UI interaction cases out of implementation trees. Use this layout:
 
 ```text
-test/
+test/ui/
 └── <feature-name>/
     ├── test_<case>.tg
     └── README.md              # optional: fixture/state and expected dump
