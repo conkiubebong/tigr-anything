@@ -1,5 +1,5 @@
-# Pushing a tag vX.Y.Z publishes the module ZIP and then the Windows toolkit ZIP.
-# Other pushes to main only check the layout and run tests.
+# Pushing a tag vX.Y.Z publishes the library ZIP and the Windows toolkit ZIP and checks both.
+# Pushes to main and pull requests only check that the library ZIP can be built.
 name: release
 
 on:
@@ -11,35 +11,63 @@ on:
 permissions:
   contents: write
 
-jobs:
-  module:
-    uses: conkiubebong/Tigr/.github/workflows/module-release.yml@main
-    with:
-      daomai-release: v0.2.37
+env:
+  DAOMAI_RELEASE: v0.2.37
 
-  toolkit-windows:
-    needs: module
-    if: github.ref_type == 'tag'
+jobs:
+  release:
     runs-on: windows-latest
     env:
-      DAOMAI_RELEASE: v0.2.37
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: conkiubebong/Tigr
+          path: .tigr-ci
+          sparse-checkout: module/ci
+      - name: Check or build the library ZIP
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
+          $zip = "$env:RUNNER_TEMP/tigr-anything-$(if ($tag) { $tag } else { 'check' }).zip"
+          ./packaging/pack_core.ps1 -Packer ./.tigr-ci/module/ci/pack-module.ps1 -Out $zip -Tag $tag
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "CORE_ZIP=$zip" >> $env:GITHUB_ENV
       - name: Get DaoMai
         shell: pwsh
         run: |
           gh release download $env:DAOMAI_RELEASE --repo conkiubebong/Tigr --pattern '*-windows-x64-embeddable.zip' --dir "$env:RUNNER_TEMP/daomai"
           Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP/daomai/*.zip")[0].FullName "$env:RUNNER_TEMP/daomai/x"
-      - name: Build, attach and verify the toolkit ZIP
+          "DAOMAI=$env:RUNNER_TEMP/daomai/x/daomai.exe" >> $env:GITHUB_ENV
+      - name: Build the toolkit ZIP
         shell: pwsh
         run: |
-          $out = "$env:RUNNER_TEMP/toolkit"
-          python packaging/build_portable.py --version $env:TAG.Substring(1) --daomai "$env:RUNNER_TEMP/daomai/x/daomai.exe" --json-module modules/tigr_json --output $out
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".Substring(1) } else { (Get-Content .codex-plugin/plugin.json -Raw | ConvertFrom-Json).version }
+          python packaging/build_portable.py --version $version --daomai $env:DAOMAI --json-module modules/tigr_json --output "$env:RUNNER_TEMP/toolkit"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $zip = (Get-ChildItem "$out/*.zip")[0]
-          gh release upload $env:TAG $zip.FullName
+      - name: Publish and verify the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = @($env:CORE_ZIP) + @((Get-ChildItem "$env:RUNNER_TEMP/toolkit/*.zip").FullName)
+          $notes = (Get-Content update.json -Raw | ConvertFrom-Json).description
+          gh release create $tag $files --title "tigr-anything $tag" --notes $notes --verify-tag
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh release download $env:TAG --pattern $zip.Name --dir "$env:RUNNER_TEMP/check"
-          if ((Get-FileHash "$env:RUNNER_TEMP/check/$($zip.Name)").Hash -ne (Get-FileHash $zip.FullName).Hash) { throw "uploaded asset differs" }
+          gh release download $tag --dir "$env:RUNNER_TEMP/check"
+          foreach ($file in $files) {
+              $name = Split-Path $file -Leaf
+              if ((Get-FileHash "$env:RUNNER_TEMP/check/$name").Hash -ne (Get-FileHash $file).Hash) { throw "published $name differs" }
+          }
+      - name: Install the published library in a clean folder
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $project = New-Item -ItemType Directory "$env:RUNNER_TEMP/project"
+          Set-Location $project
+          & $env:DAOMAI install "tigr-anything-${{ github.ref_name }}".Replace('-v', '-')
+          if ($LASTEXITCODE -ne 0) { throw 'daomai install failed' }
+          if (-not (Get-ChildItem modules -Recurse -Filter __init__.tg)) { throw 'nothing was installed' }
