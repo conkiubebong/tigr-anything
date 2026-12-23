@@ -13,9 +13,11 @@ $index = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $saved = $env:GIT_INDEX_FILE
 try {
     $env:GIT_INDEX_FILE = $index
-    & $Git -C $repo read-tree --empty
-    $entries = & $Git -C $repo ls-tree -r --full-tree HEAD -- anything tests README.md MODULE_MAP.md LICENSE-APACHE LICENSE-MIT update.json
-    $entries | & $Git -C $repo update-index --index-info
+    & $Git -C $repo read-tree HEAD
+    $keep = 'anything', 'tests', 'README.md', 'MODULE_MAP.md', 'LICENSE-APACHE', 'LICENSE-MIT', 'update.json'
+    $drop = @(& $Git -C $repo ls-tree --name-only HEAD | Where-Object { $keep -notcontains $_ })
+    & $Git -C $repo rm -r -q -f --cached -- $drop
+    if ($LASTEXITCODE -ne 0) { throw 'cannot drop the files that are not part of the library' }
     $tree = & $Git -C $repo write-tree
     if ($LASTEXITCODE -ne 0) { throw 'cannot write the package tree' }
 } finally {
