@@ -1,11 +1,6 @@
 # Module map
 
-`tigr-anything` is an AI agent toolkit for producing and verifying standalone Tigr ports. It includes the Skill at `skills/tigr-anything/SKILL.md`, the native CLI at `cli/native.tg`, the MCP server at `mcp/main.tg` and the Codex plugin at `.codex-plugin/plugin.json`. These tools share the Tigr core under `anything/`. The lightweight analysis and comparison CLI entry is `cli/main.tg`.
-
-CLI verification accepts an executable original from any language. The Python profiling adapter measures Python originals. Final acceptance runs the standalone Tigr executable or calls the direct Tigr import with the original implementation and its runtime absent. The optional Python bridge is an experiment outside this acceptance workflow.
-
-Install the **core API** with `daomai install tigr-anything` and `import anything`. The [portable toolkit bundle](README.md#portable-toolkit-zip) delivers the native CLI, MCP server, Skill and plugin configuration. The verified targets are Windows x64 and glibc Linux x64. Runnable examples and scope are in the [README](README.md).
-
+Where each capability and file lives. What the toolkit is, how to install it and the verified targets are in the [README](README.md).
 ## Layout rules
 
 - `anything/` is the installable core. It never imports `cli/` or `mcp/`.

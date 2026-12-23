@@ -27,7 +27,8 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 | `tests/hosts/` | Platform host files for the unit tests, chosen with `--path`. |
 | `tests/fixtures/` | Owned fixtures. |
 
-Deep imports moved from `anything.<file>` to this tree, for example `anything.process_windows` is now `anything.process.windows.process` and `anything.tool_reports` is `anything.plan.reports`. `from anything import ...` is unchanged.
+Deep imports moved from `anything.<file>` to this tree, for example `anything.process_windows` is now `anything.process.windows.process` and `anything.tool_reports` is `anything.plan.reports`. `from anything import ...` is unchanged. The published v0.1.x packages still use the old flat names (`anything.process_windows`, `anything.cli_linux`, ...); the names in this README are those of this checkout.
+
 ## Toolkit components
 
 | Component | What it provides in this checkout |
@@ -42,11 +43,11 @@ Deep imports moved from `anything.<file>` to this tree, for example `anything.pr
 
 A toolkit ZIP contains the full native CLI, native MCP server, Skill and local Codex plugin manifest. Extract it and run `bin/tigr-anything --version` or `bin/tigr-anything --help`. On Windows use `.exe`. Run either executable by absolute path from your project directory. The plugin's packaged configuration resolves its server relative to the plugin root. The Windows and glibc Linux packages are built separately.
 
-To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `tigr-json` v0.1.1 source directory containing `tigr_json.tg` and its license. The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
+To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `tigr_json` source directory with its license (the vendored `modules/tigr_json` works). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
 
 ```sh
 python packaging/build_portable.py --version 0.1.5-dev --daomai /path/to/daomai \
-  --json-module /path/to/tigr-json --output /path/to/scratch/artifacts
+  --json-module modules/tigr_json --output /path/to/scratch/artifacts
 ```
 
 The command prints the ZIP SHA-256. The archive also contains `bundle.json` with the host target, compiler version and file digests. This toolkit archive is separate from the core source ZIP used by `daomai install tigr-anything`.
@@ -158,10 +159,9 @@ Supply 1 to 256 project-relative Python files, including any tests you want refe
 
 ## Record, replay, and gate a CLI port
 
-Build the full native CLI with the JSON module and your platform's adapter. On Windows replace `cli/linux` with `cli/windows` and use `-o tigr-anything.exe`.
+Build the full native CLI with the vendored JSON module (`modules/tigr_json`) and your platform's adapter. On Windows replace `cli/linux` with `cli/windows` and use `-o tigr-anything.exe`.
 
 ```sh
-daomai install tigr-json-0.1.1
 daomai build cli/native.tg --path . --path modules --path cli/linux --release -o tigr-anything
 ```
 
@@ -186,10 +186,9 @@ Exit status is 0 for pass, 1 for a behavior or measured performance regression, 
 
 ## Run the MCP server and local plugin
 
-MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The MCP build uses [tigr-json](https://github.com/conkiubebong/tigr-json) v0.1.1. The core and portable CLI have no dependency on that package.
+MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The full native CLI and the MCP server use [tigr_json](https://github.com/conkiubebong/tigr_json), vendored in `modules/tigr_json` at the version recorded in `tigr.modules.lock`. The `from anything import ...` API and the portable CLI do not use it.
 
 ```sh
-daomai install tigr-json-0.1.1
 daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
 ```
 
@@ -219,7 +218,7 @@ daomai install tigr-anything
 
 ## Capabilities
 
-The source distribution ID is `tigr-anything`. Its import is `anything` and it has no third-party Tigr module dependencies. For the agent Skill, CLI, MCP server and plugin configuration, use the [portable toolkit bundle](#portable-toolkit-zip). The verified targets are Windows x64 and glibc Linux x64.
+The source distribution ID is `tigr-anything`. Its import is `anything`, and `from anything import ...` needs no third-party Tigr module (`anything.wire` and the C and Cargo analyzers import `tigr_json`). For the agent Skill, CLI, MCP server and plugin configuration, use the [portable toolkit bundle](#portable-toolkit-zip). The verified targets are Windows x64 and glibc Linux x64.
 
 | Task | Public import and runtime |
 | --- | --- |
@@ -446,10 +445,10 @@ Known differences the gate cannot see: a nil slice or map returns as empty; wrap
 
 ## Port one Python function at a time
 
-Source preview, checked on Windows x64 with CPython 3.11 and DaoMai 0.2.4. The adapter runs on the original's Python, builds with DaoMai and needs a [tigr-json](https://github.com/conkiubebong/tigr-json) source folder.
+Source preview, checked on Windows x64 with CPython 3.11 and DaoMai 0.2.4. The adapter runs on the original's Python, builds with DaoMai and needs a [tigr_json](https://github.com/conkiubebong/tigr_json) source folder that contains a single `tigr_json.tg` file (the v0.1.x layout; the vendored package layout is not accepted yet).
 
 ```sh
-export DAOMAI=/path/to/daomai TIGR_JSON=/path/to/tigr-json
+export DAOMAI=/path/to/daomai TIGR_JSON=/path/to/tigr_json
 python adapters/python/tigr_unit.py bridge app/textkit.py word_counts
 python adapters/python/tigr_unit.py record app/tigr/textkit_word_counts
 # write the Tigr code in app/tigr/textkit_word_counts/port.tg
@@ -511,7 +510,7 @@ This experimental adapter compares selected calls during development. The accept
 
 ## Record and replay a complete CLI suite
 
-Version v0.1.3 can drive recording and replay from a native Tigr caller. Import the two functions from `anything.process.windows.cli` on Windows x64 or `anything.process.linux.cli` on glibc Linux x64.
+A native Tigr caller can drive recording and replay (since v0.1.3). Import the two functions from `anything.process.windows.cli` on Windows x64 or `anything.process.linux.cli` on glibc Linux x64 (`anything.cli_windows` / `anything.cli_linux` in the published v0.1.x packages).
 
 ```tigr
 from anything import CliInvocation, CliWorkflowResult
