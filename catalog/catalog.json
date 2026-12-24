@@ -4010,6 +4010,51 @@
     "docs": "https://github.com/conkiubebong/tigr_ocr/tree/main/tigr_ocr/docs"
   },
   {
+    "name": "tigr_ocr_android",
+    "latest": "v0.1.0",
+    "domain": "vision",
+    "summary": "Reads the text of an Android screenshot with the position of every line and word. No native library and no runtime dependency: a compact CNN with CTC decoding on SIMD integer kernels, fuzzy text search that returns the tap point, and forked workers. The model is trained by a Tigr program and its compressed weights are Tigr source.",
+    "use_when": "Read or locate text on an Android screen, on the phone itself, for UI automation.",
+    "keywords": [
+      "ocr",
+      "text recognition",
+      "android",
+      "screen",
+      "screenshot",
+      "vietnamese",
+      "cnn",
+      "ctc",
+      "automation",
+      "training"
+    ],
+    "description": "OCR in pure Tigr for Android screens: text lines and word positions, Vietnamese and ASCII, trained in Tigr on the Android fonts.",
+    "import": "tigr_ocr_android",
+    "imports": [
+      "tigr_ocr_android"
+    ],
+    "install": "daomai install tigr_ocr_android",
+    "dependencies": [],
+    "verified_targets": [
+      "android-arm64",
+      "android-armv7"
+    ],
+    "api": [
+      "Box",
+      "grey_from_pixels",
+      "find_lines",
+      "cut",
+      "signature",
+      "Network",
+      "Reading",
+      "recognise",
+      "Word",
+      "split_words",
+      "TextLine",
+      "Reader"
+    ],
+    "docs": "https://github.com/conkiubebong/tigr_ocr_android/tree/main/tigr_ocr_android/docs"
+  },
+  {
     "name": "tigr_otel",
     "latest": "v0.2.1",
     "domain": "observability",
