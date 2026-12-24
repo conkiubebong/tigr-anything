@@ -35,7 +35,9 @@ foreach ($name in $Only) {
 if ($selected.Count -gt 0) {
     $baseline = Join-Path $Out 'catalog.json'
     if (-not (Test-Path -LiteralPath $baseline -PathType Leaf)) { throw '-Only requires an existing output catalog.json' }
-    foreach ($entry in @([IO.File]::ReadAllText($baseline) | ConvertFrom-Json)) {
+    # assigned first: Windows PowerShell 5.1 hands @( ... | ConvertFrom-Json) over as one item
+    $old = [IO.File]::ReadAllText($baseline) | ConvertFrom-Json
+    foreach ($entry in @($old)) {
         if (-not $selected.Contains([string]$entry.name)) { $entries.Add($entry) }
     }
 }
