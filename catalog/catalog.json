@@ -1142,7 +1142,7 @@
     },
     {
         "name":  "tigr_charset",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "text",
         "summary":  "Charset detection and transcoding between UTF-8, Latin-1, UTF-16, GBK, Shift-JIS and others, ported from encoding_rs.",
         "use_when":  "Detect a text encoding from bytes or BOM or convert between legacy charsets and UTF-8.",
@@ -1270,7 +1270,7 @@
     },
     {
         "name":  "tigr_clipboard",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "system-os",
         "summary":  "Read and write clipboard text and RGBA images on Windows and Linux, with format check and clear.",
         "use_when":  "Copy or paste text or images through the system clipboard; import clipboard_win or clipboard_linux per platform.",
@@ -1352,6 +1352,142 @@
                     "gzip_decompress"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_compression/tree/main/compression/docs"
+    },
+    {
+        "name":  "tigr_compute",
+        "latest":  "v0.1.1",
+        "domain":  "math-data",
+        "summary":  "Contract-v1 BackendDesc/Claim probing, op-DAG execution plans and a cpu-scalar-ref backend over tigr_tensor kernels; no GPU/NPU/SIMD acceleration.",
+        "use_when":  "Run small tensor op plans on the CPU reference backend and report measured backend capability claims.",
+        "keywords":  [
+                         "compute",
+                         "backend",
+                         "dispatch",
+                         "execution-plan",
+                         "capability",
+                         "claim",
+                         "fence",
+                         "cpu"
+                     ],
+        "description":  "Backend capability claims, bounded execution plans, a synchronous CPU scalar reference backend and claim-based dispatch for TANN contract v1, on tigr_tensor.",
+        "import":  "compute",
+        "imports":  [
+                        "compute"
+                    ],
+        "install":  "daomai install tigr_compute",
+        "dependencies":  [
+                             "tigr_tensor"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "Claim",
+                    "Measurement",
+                    "ProbeEvidence",
+                    "validate_claim",
+                    "claim_from_probe",
+                    "json_str",
+                    "BackendDesc",
+                    "BackendClaims",
+                    "BackendInfo",
+                    "DTypeSupport",
+                    "OpSupport",
+                    "contract_dispatchable",
+                    "kernel_ready",
+                    "ExecutionPlan",
+                    "PlanLimits",
+                    "op_name",
+                    "HARD_MAX_OPS",
+                    "HARD_MAX_DEPTH",
+                    "Fence",
+                    "pending_fences",
+                    "CpuReferenceBackend",
+                    "ExecResult",
+                    "ErrorInfo",
+                    "CPU_BACKEND_ID",
+                    "estimate_temp_bytes",
+                    "Dispatcher",
+                    "NPU_BACKEND_ID",
+                    "NPU_UNAVAILABLE_REASON",
+                    "probe_npu",
+                    "matmul_tiled",
+                    "VULKAN_BACKEND_ID",
+                    "VULKAN_COMPUTE_DISPATCH_BLOCKER",
+                    "build_vulkan_backend_desc",
+                    "probe_vulkan_instance"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_compute/tree/main/compute/docs"
+    },
+    {
+        "name":  "tigr_context",
+        "latest":  "v0.1.0",
+        "domain":  "ai",
+        "summary":  "In-memory reference ContextStore for TigrAI: wire.md section 4 snapshot/ref shapes with canonical digest, CONTEXT_REPLY-style bounded excerpts (truncate or reject), compaction placeholder, pin-aware retention sweep and per-tenant scoping.",
+        "use_when":  "Use it to hold per-request session context for TigrAI/TigrClusterAI and hand tasks only the Refs and bounded excerpts they are allowed to see.",
+        "keywords":  [
+                         "context",
+                         "snapshot",
+                         "ref",
+                         "budget",
+                         "retention",
+                         "tenant",
+                         "tann"
+                     ],
+        "description":  "TANN v1 context service: versioned immutable ContextSnapshot and Ref, scoped budgeted retrieval, placeholder compaction, retention with pins, tenant isolation.",
+        "import":  "tigr_context",
+        "imports":  [
+                        "tigr_context"
+                    ],
+        "install":  "daomai install tigr_context",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "sha256_hex_bytes",
+                    "canonical_sha256",
+                    "SNAPSHOT_SCHEMA",
+                    "VERIFIED",
+                    "UNVERIFIED",
+                    "FAILED",
+                    "Ref",
+                    "Label",
+                    "Span",
+                    "SnapHead",
+                    "ContextSnapshot",
+                    "SnapResult",
+                    "Chk",
+                    "byte_len",
+                    "ref_to_json",
+                    "ref_from_json",
+                    "snapshot_to_json",
+                    "snapshot_from_json",
+                    "snapshot_digest",
+                    "verify_snapshot",
+                    "PERM_READ",
+                    "PERM_WRITE",
+                    "BUDGET_TRUNCATE",
+                    "BUDGET_REJECT",
+                    "DEFAULT_MAX_REPLY_BYTES",
+                    "MAX_QUERY_REFS",
+                    "estimate_tokens",
+                    "on_boundary",
+                    "cut_back",
+                    "snapshot_ref_bytes",
+                    "Caller",
+                    "Budget",
+                    "Excerpt",
+                    "ContextReply",
+                    "ContextQuery",
+                    "RetentionPolicy",
+                    "SweepReport",
+                    "ContextStore"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_context/tree/main/tigr_context/docs"
     },
     {
         "name":  "tigr_cookie",
@@ -1492,7 +1628,7 @@
     },
     {
         "name":  "tigr_curl",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "http-web",
         "summary":  "HTTP/HTTPS client with cookie session and TLS control, using WinHttp on Windows and libcurl on Linux.",
         "use_when":  "Make HTTPS requests quickly with system TLS; for browser TLS fingerprints use tigr_curl_impersonate.",
@@ -1725,27 +1861,50 @@
                     "view_set_role",
                     "view_style",
                     "view_render_web",
-                    "view_render_native"
+                    "view_render_native",
+                    "view_row",
+                    "view_column",
+                    "view_grid",
+                    "view_dialog",
+                    "view_image",
+                    "view_video",
+                    "view_on",
+                    "DuiEvent",
+                    "DuiApp",
+                    "DuiViewHost",
+                    "PHASE_CLICK",
+                    "PHASE_DOWN",
+                    "PHASE_MOVE",
+                    "PHASE_UP",
+                    "PHASE_KEY",
+                    "view_frame_native",
+                    "view_native_images",
+                    "view_native_set_frame",
+                    "view_native_rect",
+                    "view_encode_tree",
+                    "view_decode_tree",
+                    "view_encode_event",
+                    "view_decode_event"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_daomaiui/tree/main/daomaiui/docs"
     },
     {
         "name":  "tigr_darray",
-        "latest":  "v0.2.0",
+        "latest":  "v0.3.5",
         "domain":  "math-data",
-        "summary":  "Native float64 arrays with broadcasting, matrix products, histograms, strided views, stable sorting, insertion search and 1-D FFT.",
-        "use_when":  "Do numpy-style numeric array, matrix or FFT work; for image-focused ops use tigr_dvision.",
+        "summary":  "Native float64 arrays with broadcasting, reductions, linear solves, matrix products, views, stable sorting, 1-D FFT, packed NPY interchange and axis joins.",
+        "use_when":  "Read and write NumPy arrays or run linear systems, matrix products, reductions and FFTs in native Tigr.",
         "keywords":  [
                          "numpy",
                          "array",
                          "matrix",
                          "float64",
                          "fft",
-                         "broadcasting",
+                         "reduction",
                          "sort",
-                         "histogram"
+                         "npy"
                      ],
-        "description":  "Tigr DArray provides float64 arrays, matrix operations, byte histograms, Fourier transforms, sorting, and insertion search.",
+        "description":  "Tigr DArray adds dense float64 concatenation and stacking with reusable outputs. Verified with DaoMai v0.2.23 and NumPy 2.5.5.",
         "import":  "darray",
         "imports":  [
                         "darray"
@@ -1755,7 +1914,12 @@
 
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64",
+                                 "macos-x64",
+                                 "macos-arm64",
+                                 "android-arm64",
+                                 "android-armv7"
                              ],
         "api":  [
                     "ArrayF64",
@@ -1765,6 +1929,12 @@
                     "sum_f64",
                     "histogram_rank_u8",
                     "histogram_u8",
+                    "concatenate_f64",
+                    "concatenate_f64_into",
+                    "concatenate_flat_f64",
+                    "concatenate_flat_f64_into",
+                    "stack_f64",
+                    "stack_f64_into",
                     "MatrixF64",
                     "dot_f64",
                     "matmul_f64",
@@ -1775,6 +1945,58 @@
                     "matmul_array_f64_into"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_darray/tree/main/darray/docs"
+    },
+    {
+        "name":  "tigr_dataset",
+        "latest":  "v0.1.1",
+        "domain":  "math-data",
+        "summary":  "Dataset manifest/split/dedupe/shard/shuffle primitives, with a real tigr_tokenizer pipeline step for bilingual Vietnamese/English text.",
+        "use_when":  "Build a versioned, deduped, deterministically split dataset manifest; stream records out of JSONL shards; resume a seeded shuffle from a checkpoint; tokenize a record with tigr_tokenizer.",
+        "keywords":  [
+                         "dataset",
+                         "manifest",
+                         "dedupe",
+                         "split",
+                         "shard",
+                         "shuffle",
+                         "provenance",
+                         "tokenizer"
+                     ],
+        "description":  "Versioned dataset manifest, deterministic source-family splitting, exact-duplicate dedupe, streaming shard reader and resumable deterministic shuffle for Tigr ML/data workloads.",
+        "import":  "dataset",
+        "imports":  [
+                        "dataset"
+                    ],
+        "install":  "daomai install tigr_dataset",
+        "dependencies":  [
+                             "tigr_sha256",
+                             "tigr_tokenizer"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "DatasetManifest",
+                    "ManifestEntry",
+                    "MANIFEST_VERSION",
+                    "DedupeIndex",
+                    "deterministic_split",
+                    "SPLIT_TRAIN",
+                    "SPLIT_VAL",
+                    "SPLIT_TEST",
+                    "Record",
+                    "parse_record_line",
+                    "ShardReader",
+                    "ShardSetReader",
+                    "open_shard",
+                    "ResumableShuffle",
+                    "resume_from",
+                    "Rng",
+                    "TokenizedRecord",
+                    "tokenize_record"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_dataset/tree/main/dataset/docs"
     },
     {
         "name":  "tigr_datetime",
@@ -2184,10 +2406,10 @@
     },
     {
         "name":  "tigr_dvision",
-        "latest":  "v0.3.6",
+        "latest":  "v0.3.7",
         "domain":  "vision",
-        "summary":  "Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
-        "use_when":  "Measure Gray8 contours or analyze images with morphology, connected components or template matching.",
+        "summary":  "Video background subtraction, Gray8 contours, Canny, morphology, connected components, template matching, image codecs and matrix helpers.",
+        "use_when":  "Separate video foreground or analyze images with contours, morphology, connected components or template matching.",
         "keywords":  [
                          "computer vision",
                          "opencv",
@@ -2196,9 +2418,10 @@
                          "template matching",
                          "gray8",
                          "histogram",
-                         "contours"
+                         "contours",
+                         "background subtraction"
                      ],
-        "description":  "TigrDaoMaiVison accelerates Gray8 contour scans and retains four retrieval modes, two path encodings, reusable buffers and geometry measurements.",
+        "description":  "TigrDaoMaiVison adds adaptive Gaussian background subtraction for Gray8 and BGR8 video with configurable learning, shadow masks and reusable outputs.",
         "import":  "dvision",
         "imports":  [
                         "dvision",
@@ -2233,6 +2456,9 @@
                     "TemplateMatch",
                     "find_template",
                     "match_template_gray8",
+                    "Mog2Background",
+                    "Mog2Options",
+                    "create_background_mog2",
                     "MaskComponent",
                     "MaskComponents",
                     "component_stats_gray8",
@@ -2858,7 +3084,7 @@
     },
     {
         "name":  "tigr_h264",
-        "latest":  "v0.4.0",
+        "latest":  "v0.4.1",
         "domain":  "video-audio",
         "summary":  "Pure-Tigr H.264 bitstream parser and software decoder for a documented subset of streams, with Annex B splitting.",
         "use_when":  "Parse or decode H.264 Annex B video on any platform; for hardware decoding on Windows use tigr_mfdecode.",
@@ -2866,6 +3092,8 @@
                          "h264",
                          "avc",
                          "video decoder",
+                         "video encoder",
+                         "live streaming",
                          "annex b",
                          "nal",
                          "cavlc",
@@ -2881,6 +3109,8 @@
                         "h264_cavlc",
                         "h264_deblock",
                         "h264_decoder",
+                        "h264_encoder",
+                        "h264_encoder_workers",
                         "h264_info",
                         "h264_inter",
                         "h264_mb",
@@ -3158,7 +3388,7 @@
     },
     {
         "name":  "tigr_http",
-        "latest":  "v0.4.21",
+        "latest":  "v0.4.22",
         "domain":  "http-web",
         "summary":  "HTTP/1.1 with sans-IO parser, streaming bodies, multipart, ranges, server and client over tigr_net, static files, gzip, cookies and routing.",
         "use_when":  "Serve or call HTTP/1.1 natively; needs tigr_net sockets and a native build, and for HTTP/2 use tigr_http2.",
@@ -3278,7 +3508,7 @@
     },
     {
         "name":  "tigr_humanize",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "text",
         "summary":  "Formats byte sizes (IEC and SI), compact durations, one-decimal floats and Rust-style float text for display.",
         "use_when":  "Show sizes like 1.0 GiB or durations like 1d1h1m1s to users; not for parsing or date formatting.",
@@ -3294,7 +3524,8 @@
         "description":  "Format byte counts and durations for display.",
         "import":  "humanize",
         "imports":  [
-                        "humanize"
+                        "humanize",
+                        "floatfmt"
                     ],
         "install":  "daomai install tigr_humanize",
         "dependencies":  [
@@ -3817,7 +4048,7 @@
     },
     {
         "name":  "tigr_mfdecode",
-        "latest":  "v0.3.2",
+        "latest":  "v0.5.0",
         "domain":  "video-audio",
         "summary":  "H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.",
         "use_when":  "Hardware-decode H.264 on Windows x64; for portable pure-Tigr decoding use tigr_h264.",
@@ -3836,7 +4067,9 @@
                         "mfdecode",
                         "mf_com",
                         "mf_h264",
-                        "mf_nv12"
+                        "mf_nv12",
+                        "mf_d3d11",
+                        "mf_batch"
                     ],
         "install":  "daomai install tigr_mfdecode",
         "dependencies":  [
@@ -3849,7 +4082,8 @@
                     "MfDecoder",
                     "MfFrame",
                     "mf_h264_open",
-                    "mf_nv12_to_argb"
+                    "mf_nv12_to_argb",
+                    "mf_nv12_to_argb_smooth"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_mfdecode/tree/main/mfdecode/docs"
     },
@@ -4033,7 +4267,7 @@
     },
     {
         "name":  "tigr_mmdb",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "database",
         "summary":  "MaxMind DB (.mmdb) reader with ranged file reads and page cache; IPv4/IPv6 trees, record sizes 24/28/32, all data types, tolerant of damaged files.",
         "use_when":  "Use it to look up an IP address in a GeoIP or ASN .mmdb file; it cannot write or build mmdb files.",
@@ -4049,7 +4283,9 @@
         "description":  "MaxMind DB (.mmdb) reader: file-backed ranged reads with a page cache, record sizes 24/28/32, IPv4 and IPv6 trees, all data types, safe on damaged files.",
         "import":  "mmdb",
         "imports":  [
-                        "mmdb"
+                        "mmdb",
+                        "mmdb_sys",
+                        "mmdb_sys_linux"
                     ],
         "install":  "daomai install tigr_mmdb",
         "dependencies":  [
@@ -4093,6 +4329,110 @@
                     "mmdb_metadata_json"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_mmdb/tree/main/mmdb/docs"
+    },
+    {
+        "name":  "tigr_modelcache",
+        "latest":  "v0.1.2",
+        "domain":  "math-data",
+        "summary":  "Digest-addressed in-memory and native disk stores for local artifacts.",
+        "use_when":  "Cache model files by digest with quota, pending fetches, and pin-aware eviction.",
+        "keywords":  [
+                         "artifact",
+                         "cache",
+                         "model",
+                         "disk",
+                         "quota"
+                     ],
+        "description":  "Local content-addressed artifact cache with in-flight quotas, leases, and LRU eviction.",
+        "import":  "tigr_modelcache",
+        "imports":  [
+                        "tigr_modelcache"
+                    ],
+        "install":  "daomai install tigr_modelcache",
+        "dependencies":  [
+                             "tigr_sha256"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "(",
+                    "MemStore",
+                    "is_valid_digest",
+                    "object_path",
+                    "tmp_path"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_modelcache/tree/main/tigr_modelcache/docs"
+    },
+    {
+        "name":  "tigr_modelio",
+        "latest":  "v0.1.1",
+        "domain":  "math-data",
+        "summary":  "Safetensors and model manifest validation for TANN on the CPU.",
+        "use_when":  "Load bounded model tensors and validate model metadata.",
+        "keywords":  [
+                         "safetensors",
+                         "model",
+                         "manifest",
+                         "tensor"
+                     ],
+        "description":  "Read-only bounded safetensors reader and TANN ModelManifest validation.",
+        "import":  "tigr_modelio",
+        "imports":  [
+                        "tigr_modelio"
+                    ],
+        "install":  "daomai install tigr_modelio",
+        "dependencies":  [
+                             "tigr_sha256",
+                             "tigr_tensor"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "Limits",
+                    "SafetensorsIndex",
+                    "map_dtype",
+                    "read_header_len",
+                    "parse_header",
+                    "parse",
+                    "check_loadable_dtype",
+                    "load_tensor",
+                    "load_all",
+                    "SCHEMA",
+                    "ArtifactKey",
+                    "ArtifactFile",
+                    "ModelManifest",
+                    "validate_manifest",
+                    "parse_manifest_json",
+                    "check_loadable",
+                    "verify_weights",
+                    "check_digest",
+                    "read_file_bounded",
+                    "verify_and_load",
+                    "QuantRange",
+                    "AffineParams",
+                    "QuantEntry",
+                    "calibrate_range",
+                    "affine_params",
+                    "quantize_values",
+                    "dequantize_values",
+                    "pack_int4",
+                    "unpack_int4",
+                    "calibrate_per_channel",
+                    "quantize_per_channel",
+                    "dequantize_per_channel",
+                    "sqrt_newton",
+                    "max_abs_error",
+                    "rms_error",
+                    "entry_to_json",
+                    "quantize_and_measure_int8_per_tensor",
+                    "quantize_and_measure_int8_per_channel",
+                    "quantize_and_measure_int4_per_tensor"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_modelio/tree/main/tigr_modelio/docs"
     },
     {
         "name":  "tigr_mqtt",
@@ -4375,6 +4715,65 @@
         "docs":  "https://github.com/conkiubebong/tigr_net/tree/main/tigr_net/docs"
     },
     {
+        "name":  "tigr_nn",
+        "latest":  "v0.1.1",
+        "domain":  "math-data",
+        "summary":  "CPU scalar reference autograd (add/mul/scale/sum/dot/matmul) verified by finite-difference gradchecks; bit-exact checkpoint resume; no acceleration.",
+        "use_when":  "Train or gradient-check small models on the CPU reference backend with exact, resumable optimizer and RNG state.",
+        "keywords":  [
+                         "nn",
+                         "autograd",
+                         "backward",
+                         "optimizer",
+                         "sgd",
+                         "adamw",
+                         "gradient-clipping",
+                         "checkpoint",
+                         "rng"
+                     ],
+        "description":  "Reverse-mode autograd tape, SGD/AdamW optimizers, gradient clipping and checkpointable RNG/optimizer state on tigr_tensor and tigr_compute.",
+        "import":  "nn",
+        "imports":  [
+                        "nn"
+                    ],
+        "install":  "daomai install tigr_nn",
+        "dependencies":  [
+                             "tigr_compute",
+                             "tigr_tensor"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "float_bits",
+                    "bits_float",
+                    "floats_text",
+                    "text_floats",
+                    "Rng",
+                    "RNG_SCHEMA",
+                    "ParamSet",
+                    "PARAMS_SCHEMA",
+                    "matmul",
+                    "run_binary",
+                    "run_scale",
+                    "run_reduce",
+                    "OP_ADD",
+                    "OP_MUL",
+                    "Tape",
+                    "node_op_name",
+                    "SGD",
+                    "AdamW",
+                    "AdamWConfig",
+                    "clip_grad_norm",
+                    "clip_grad_value",
+                    "grad_norm",
+                    "grads_finite",
+                    "is_finite"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_nn/tree/main/nn/docs"
+    },
+    {
         "name":  "tigr_noise",
         "latest":  "v0.1.2",
         "domain":  "crypto",
@@ -4482,6 +4881,56 @@
         "docs":  "https://github.com/conkiubebong/tigr_ntp/tree/main/ntp/docs"
     },
     {
+        "name":  "tigr_observability",
+        "latest":  "v0.1.0",
+        "domain":  "observability",
+        "summary":  "Observability layer over tigr_scheduler, built on tigr_log and tigr_otel, not a reimplementation of either.",
+        "use_when":  "Trace a task\u0027s admit-\u003elease-\u003erun-\u003eresult lifecycle, record scheduler metrics (queue depth, cache hit/miss, quota rejections, retries), compute p50/p95/p99 latency, or log without leaking prompt content.",
+        "keywords":  [
+                         "observability",
+                         "metrics",
+                         "tracing",
+                         "logging",
+                         "percentile",
+                         "scheduler"
+                     ],
+        "description":  "Metrics, bounded structured logging and per-task tracing for a TANN cluster coordinator, wiring real tigr_scheduler events into tigr_otel spans and counters/gauges.",
+        "import":  "tigr_observability",
+        "imports":  [
+                        "tigr_observability"
+                    ],
+        "install":  "daomai install tigr_observability",
+        "dependencies":  [
+                             "tigr_log",
+                             "tigr_otel",
+                             "tigr_scheduler",
+                             "tigr_wire"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "MetricsRegistry",
+                    "LatencyWindow",
+                    "STATUS_OK",
+                    "STATUS_NOT_PROBED",
+                    "STATUS_UNSUPPORTED",
+                    "KIND_COUNTER",
+                    "KIND_GAUGE",
+                    "TaskTrace",
+                    "LogRecord",
+                    "BoundedLog",
+                    "record_admission",
+                    "record_placement",
+                    "record_admit_result",
+                    "record_retry",
+                    "record_node_thermal",
+                    "record_node_memory"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_observability/tree/main/tigr_observability/docs"
+    },
+    {
         "name":  "tigr_ocr",
         "latest":  "v0.1.0",
         "domain":  "vision",
@@ -4574,7 +5023,7 @@
     },
     {
         "name":  "tigr_otel",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "observability",
         "summary":  "OpenTelemetry traces: create spans and encode them as OTLP protobuf bytes (port of opentelemetry-rust); no metrics, logs, propagation or network export.",
         "use_when":  "Use it to build trace spans and OTLP bytes; the encoding is incomplete (no end time, status, attributes), so check limits first.",
@@ -5101,7 +5550,7 @@
     },
     {
         "name":  "tigr_process",
-        "latest":  "v0.4.0",
+        "latest":  "v0.4.1",
         "domain":  "system-os",
         "summary":  "Start programs on Windows and Linux with Rust/Go argument, environment and PATH rules, bounded output, timeouts and tree kill; parses process snapshots.",
         "use_when":  "Use it to run external programs and capture output; Linux adapter also needs tigr_posix on the path.",
@@ -5288,10 +5737,10 @@
     },
     {
         "name":  "tigr_proxy",
-        "latest":  "v0.2.1",
+        "latest":  "v0.3.4",
         "domain":  "networking",
-        "summary":  "Sans-IO SOCKS5 (RFC 1928/1929) and HTTP CONNECT proxy handshake state machines for both client and server sides.",
-        "use_when":  "Use it to tunnel connections through a SOCKS5 or HTTP CONNECT proxy, or to build one; you supply the socket I/O.",
+        "summary":  "Sans-IO SOCKS5/HTTP CONNECT protocol support and a non-blocking TCP core for long-lived PPPoE and group-port tunnels.",
+        "use_when":  "Use it to build SOCKS5 or HTTP CONNECT TCP relays with stable per-tunnel egress selection; advanced UDP/TUN/TLS transports remain outside this API.",
         "keywords":  [
                          "proxy",
                          "socks5",
@@ -5302,7 +5751,7 @@
                          "tunnel",
                          "handshake"
                      ],
-        "description":  "Sans-IO SOCKS5 (RFC 1928/1929) and HTTP CONNECT proxy handshake state machines.",
+        "description":  "SOCKS5 and HTTP CONNECT handshakes plus a bounded TCP proxy core with sticky weighted route snapshots.",
         "import":  "proxy",
         "imports":  [
                         "proxy"
@@ -5310,10 +5759,12 @@
         "install":  "daomai install tigr_proxy",
         "dependencies":  [
                              "tigr_http",
+                             "tigr_net",
                              "tigr_url"
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64"
                              ],
         "api":  [
                     "ConnectRequest",
@@ -5347,7 +5798,12 @@
                     "Socks5Client",
                     "Socks5Server",
                     "encode_address",
-                    "reply_message"
+                    "reply_message",
+                    "Route",
+                    "RouteSnapshot",
+                    "TcpRelay",
+                    "ProxyListener",
+                    "ProxyCore"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_proxy/tree/main/proxy/docs"
     },
@@ -5385,46 +5841,7 @@
     },
     {
         "name":  "tigr_quic",
-        "latest":  "v0.3.1",
-        "domain":  "networking",
-        "summary":  "QUIC variable-length integers and Initial-style long packet headers; no connection handling, TLS or packet protection.",
-        "use_when":  "Use it to encode QUIC varints or build packet headers; it is not a working QUIC client or server.",
-        "keywords":  [
-                         "quic",
-                         "varint",
-                         "packet header",
-                         "rfc 9000",
-                         "udp",
-                         "http3",
-                         "initial packet"
-                     ],
-        "description":  "Encode QUIC variable integers and construct packet headers.",
-        "import":  "tigr_quic",
-        "imports":  [
-                        "tigr_quic",
-                        "packet",
-                        "varint"
-                    ],
-        "install":  "daomai install tigr_quic",
-        "dependencies":  [
-
-                         ],
-        "verified_targets":  [
-                                 "windows-x64"
-                             ],
-        "api":  [
-                    "VARINT_MAX",
-                    "quic_decode_varint",
-                    "quic_encode_varint",
-                    "varint_len_from_prefix",
-                    "build_long_header",
-                    "parse_long_header"
-                ],
-        "docs":  "https://github.com/conkiubebong/tigr_quic/tree/main/tigr_quic/docs"
-    },
-    {
-        "name":  "tigr_quic",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "networking",
         "summary":  "QUIC variable-length integers and Initial-style long packet headers; no connection handling, TLS or packet protection.",
         "use_when":  "Use it to encode QUIC varints or build packet headers; it is not a working QUIC client or server.",
@@ -5591,7 +6008,7 @@
     },
     {
         "name":  "tigr_regex",
-        "latest":  "v0.2.1",
+        "latest":  "v0.2.2",
         "domain":  "text",
         "summary":  "RE2-syntax regular expressions with linear-time matching (Pike VM, lazy DFA): captures, find all, replace, split, text and bytes modes, Unicode classes.",
         "use_when":  "Use it for safe regex matching on untrusted input; no backreferences or lookaround are supported.",
@@ -5737,6 +6154,105 @@
                     "verify_pss_message"
                 ],
         "docs":  "https://github.com/conkiubebong/tigr_rsa/tree/main/rsa/docs"
+    },
+    {
+        "name":  "tigr_scheduler",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Single-process scheduler core over tigr_wire errors and tigr_modelcache cache states.",
+        "use_when":  "Place tasks on workers by verified capability and cache state, fence stale results, and apply admission backpressure.",
+        "keywords":  [
+                         "scheduler",
+                         "lease",
+                         "fence",
+                         "placement",
+                         "admission",
+                         "cache"
+                     ],
+        "description":  "Coordinator scheduling logic for TANN v1: leases with fences and epochs, reservation ledger, bounded admission, cache-aware placement, prefetch/evict hooks, bounded retry, thermal and memory quotas.",
+        "import":  "tigr_scheduler",
+        "imports":  [
+                        "tigr_scheduler"
+                    ],
+        "install":  "daomai install tigr_scheduler",
+        "dependencies":  [
+                             "tigr_modelcache",
+                             "tigr_wire"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "TASK_PENDING",
+                    "TASK_READY",
+                    "TASK_LEASED",
+                    "TASK_RUNNING",
+                    "TASK_SUCCEEDED",
+                    "TASK_FAILED",
+                    "TASK_CANCELLED",
+                    "TASK_EXPIRED",
+                    "TASK_TYPES",
+                    "DISPOSITION_ACCEPTED",
+                    "DISPOSITION_DUPLICATE",
+                    "DISPOSITION_STALE",
+                    "MAX_ATTEMPTS_LIMIT",
+                    "Reservation",
+                    "ArtifactRef",
+                    "TaskBudget",
+                    "TaskNeeds",
+                    "TaskSpec",
+                    "CostComponent",
+                    "is_terminal",
+                    "CLAIM_TARGET",
+                    "CLAIM_FEATURE",
+                    "CLAIM_MODULE",
+                    "CLAIM_BACKEND",
+                    "AVAILABILITY_AVAILABLE",
+                    "AVAILABILITY_DRAINING",
+                    "AVAILABILITY_QUARANTINED",
+                    "ClaimEntry",
+                    "CacheView",
+                    "NodeMemory",
+                    "NodeThermal",
+                    "NodeLoad",
+                    "NodeReport",
+                    "status_lower",
+                    "DEFAULT_MAX_LEASE_TTL_MS",
+                    "Lease",
+                    "LeaseIds",
+                    "LeaseTable",
+                    "QueuedTask",
+                    "AdmissionQueue",
+                    "QuotaPolicy",
+                    "AdmitContext",
+                    "thermal_rank",
+                    "eligibility",
+                    "thermal_check",
+                    "memory_check",
+                    "tenant_check",
+                    "admit",
+                    "CostModel",
+                    "Placement",
+                    "score",
+                    "total_ms",
+                    "admit_context",
+                    "choose",
+                    "round_robin_pick",
+                    "mib_ceil",
+                    "RetryPolicy",
+                    "RetryDecision",
+                    "Forecast",
+                    "PrepareCmd",
+                    "prefetch",
+                    "evict_candidates",
+                    "TaskRecord",
+                    "Offer",
+                    "SchedConfig",
+                    "NodeBook",
+                    "TaskBook",
+                    "Scheduler"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_scheduler/tree/main/tigr_scheduler/docs"
     },
     {
         "name":  "tigr_serial",
@@ -5947,7 +6463,7 @@
     },
     {
         "name":  "tigr_single_instance",
-        "latest":  "v0.1.0",
+        "latest":  "v0.1.1",
         "domain":  "system-os",
         "summary":  "Keep only one instance of an app running and forward arguments to the first one: named mutex and pipe on Windows, different mechanism on Linux.",
         "use_when":  "Use it to prevent duplicate app launches and pass command-line args to the running instance; forwarding differs per platform.",
@@ -6072,7 +6588,7 @@
     },
     {
         "name":  "tigr_sqlite",
-        "latest":  "v0.2.3",
+        "latest":  "v0.2.4",
         "domain":  "database",
         "summary":  "SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.",
         "use_when":  "Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.",
@@ -6089,7 +6605,8 @@
         "description":  "SQLite binding for Tigr over the system SQLite library (winsqlite3.dll, sqlite3.dll, libsqlite3.so.0): open, prepare, bind, step, columns, transactions, pragmas, errors with codes, busy timeout, backup, VACUUM INTO, serialize.",
         "import":  "sqlite",
         "imports":  [
-                        "sqlite"
+                        "sqlite",
+                        "sqlite_sys"
                     ],
         "install":  "daomai install tigr_sqlite",
         "dependencies":  [
@@ -6305,8 +6822,80 @@
         "docs":  "https://github.com/conkiubebong/tigr_task/tree/main/task/docs"
     },
     {
+        "name":  "tigr_tensor",
+        "latest":  "v0.1.1",
+        "domain":  "math-data",
+        "summary":  "Contract-v1 typed tensors over mem buffers with checked shapes and strides, views, arenas and deterministic scalar f32/f64 kernels.",
+        "use_when":  "Hold model tensors in raw host buffers with explicit lifetimes; for numpy-style list-backed float64 math use tigr_darray.",
+        "keywords":  [
+                         "tensor",
+                         "buffer",
+                         "dtype",
+                         "strides",
+                         "view",
+                         "arena",
+                         "f32",
+                         "f64"
+                     ],
+        "description":  "Typed host tensors for TANN contract v1: BufferDesc, TensorDesc, dtype registry, checked views, explicit close and scalar CPU kernels.",
+        "import":  "tensor",
+        "imports":  [
+                        "tensor"
+                    ],
+        "install":  "daomai install tigr_tensor",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "TensorError",
+                    "error_category",
+                    "check_dtype",
+                    "dtype_bytes",
+                    "dtype_is_float",
+                    "dtype_status",
+                    "BufferDesc",
+                    "buffer_alloc",
+                    "checked_add",
+                    "checked_mul",
+                    "live_buffer_count",
+                    "MAX_RANK",
+                    "TensorDesc",
+                    "get_f",
+                    "get_i",
+                    "row_major_strides",
+                    "set_f",
+                    "set_i",
+                    "slice_view",
+                    "tensor_empty",
+                    "tensor_on_buffer",
+                    "tensor_span_bytes",
+                    "transpose_view",
+                    "live_tensor_count",
+                    "tensor_snapshot",
+                    "validate_tensor_desc",
+                    "view",
+                    "add",
+                    "clone",
+                    "copy_tensor",
+                    "dot",
+                    "fill_f",
+                    "from_list_f",
+                    "from_list_i",
+                    "mul",
+                    "sum_f",
+                    "to_list_f",
+                    "to_list_i",
+                    "Arena"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_tensor/tree/main/tensor/docs"
+    },
+    {
         "name":  "tigr_thread",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "concurrency-utils",
         "summary":  "Joinable native OS-thread handles with deterministic cleanup over Windows threads or Linux pthreads.",
         "use_when":  "Use it for CPU-bound or blocking native work that must run on a verified OS thread.",
@@ -6341,7 +6930,7 @@
     },
     {
         "name":  "tigr_tls",
-        "latest":  "v0.2.0",
+        "latest":  "v0.2.1",
         "domain":  "networking",
         "summary":  "TLS 1.3 (RFC 8446) sans-IO client and server handshake and record layer with certificate checks via tigr_x509, plus a blocking socket adapter.",
         "use_when":  "Use it to secure a connection with TLS 1.3 or build HTTPS clients; it does not support TLS 1.2 and older.",
@@ -6424,92 +7013,139 @@
         "docs":  "https://github.com/conkiubebong/tigr_tls/tree/main/tls/docs"
     },
     {
-        "name":  "tigr_tls",
-        "latest":  "v0.2.0",
-        "domain":  "networking",
-        "summary":  "TLS 1.3 (RFC 8446) sans-IO client and server handshake and record layer with certificate checks via tigr_x509, plus a blocking socket adapter.",
-        "use_when":  "Use it to secure a connection with TLS 1.3 or build HTTPS clients; it does not support TLS 1.2 and older.",
+        "name":  "tigr_tokenizer",
+        "latest":  "v0.1.1",
+        "domain":  "text",
+        "summary":  "Codepoint-level BPE encode/decode with byte-offset mapping, for bilingual (Vietnamese/English) and mixed text.",
+        "use_when":  "Encode/decode text against a given BPE vocab+merges file and need exact UTF-8 byte offsets per token.",
         "keywords":  [
-                         "tls",
-                         "tls 1.3",
-                         "ssl",
-                         "https",
-                         "handshake",
-                         "rfc 8446",
-                         "certificate",
-                         "secure socket"
+                         "tokenizer",
+                         "bpe",
+                         "encode",
+                         "decode",
+                         "utf-8",
+                         "vietnamese",
+                         "offsets"
                      ],
-        "description":  "TLS 1.3: sans-IO client and server handshake, record layer and certificate verification.",
-        "import":  "tls",
+        "description":  "Codepoint BPE tokenizer for Tigr with validated, bounded vocabulary metadata, UTF-8 byte offsets, and unknown-token fallback.",
+        "import":  "tokenizer",
         "imports":  [
-                        "tls",
-                        "tls_net"
+                        "tokenizer"
                     ],
-        "install":  "daomai install tigr_tls",
+        "install":  "daomai install tigr_tokenizer",
         "dependencies":  [
-                             "tigr_aead",
-                             "tigr_asn1",
-                             "tigr_ed25519",
-                             "tigr_hmac",
-                             "tigr_net",
-                             "tigr_p256",
-                             "tigr_p384",
-                             "tigr_rsa",
-                             "tigr_sha256",
-                             "tigr_x25519",
-                             "tigr_x509"
+                             "tigr_charset"
                          ],
         "verified_targets":  [
-                                 "windows-x64"
+                                 "windows-x64",
+                                 "linux-x64"
                              ],
         "api":  [
-                    "TlsError",
-                    "alert_name",
-                    "ALERT_CLOSE_NOTIFY",
-                    "ALERT_UNEXPECTED_MESSAGE",
-                    "ALERT_BAD_RECORD_MAC",
-                    "ALERT_HANDSHAKE_FAILURE",
-                    "ALERT_BAD_CERTIFICATE",
-                    "ALERT_ILLEGAL_PARAMETER",
-                    "ALERT_UNKNOWN_CA",
-                    "ALERT_DECODE_ERROR",
-                    "ALERT_DECRYPT_ERROR",
-                    "ALERT_PROTOCOL_VERSION",
-                    "ALERT_INTERNAL_ERROR",
-                    "ALERT_NO_APPLICATION_PROTOCOL",
-                    "ALERT_CERTIFICATE_EXPIRED",
-                    "ALERT_CERTIFICATE_REQUIRED",
-                    "TLS_AES_128_GCM_SHA256",
-                    "TLS_AES_256_GCM_SHA384",
-                    "TLS_CHACHA20_POLY1305_SHA256",
-                    "suite_name",
-                    "GROUP_X25519",
-                    "GROUP_SECP256R1",
-                    "SIG_ED25519",
-                    "SIG_ECDSA_SECP256R1_SHA256",
-                    "system_roots",
-                    "load_roots_pem",
-                    "PrivateKey",
-                    "ed25519_key",
-                    "p256_key",
-                    "load_private_key_pem",
-                    "KEY_ED25519",
-                    "KEY_P256",
-                    "ClientConfig",
-                    "ServerConfig",
-                    "ServerCert",
-                    "Session",
-                    "Connection",
-                    "new_client",
-                    "new_server",
-                    "scripted_entropy",
-                    "Entropy"
+                    "Tokenizer",
+                    "EncodeResult",
+                    "load_metadata",
+                    "load_metadata_text",
+                    "TokenizerError",
+                    "load",
+                    "load_text",
+                    "encode",
+                    "decode"
                 ],
-        "docs":  "https://github.com/conkiubebong/tigr_tls/tree/main/tls/docs"
+        "docs":  "https://github.com/conkiubebong/tigr_tokenizer/tree/main/tokenizer/docs"
+    },
+    {
+        "name":  "tigr_transformer",
+        "latest":  "v0.1.0",
+        "domain":  "math-data",
+        "summary":  "Llama-style FP32/FP64 decoder with incremental KV attention and a bounded f64 reverse-mode reference.",
+        "use_when":  "Run a supported decoder on the CPU or verify tiny decoder gradients against finite differences.",
+        "keywords":  [
+                         "transformer",
+                         "decoder",
+                         "attention",
+                         "kv-cache",
+                         "autograd"
+                     ],
+        "description":  "Tigr CPU decoder, bounded KV inference, and full scalar reference gradients for small fixtures.",
+        "import":  "transformer",
+        "imports":  [
+                        "transformer"
+                    ],
+        "install":  "daomai install tigr_transformer",
+        "dependencies":  [
+                             "tigr_compute",
+                             "tigr_modelio",
+                             "tigr_tensor"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64",
+                                 "linux-x64"
+                             ],
+        "api":  [
+                    "exp_f",
+                    "sin_f",
+                    "cos_f",
+                    "silu_f",
+                    "rsqrt_f",
+                    "ModelDims",
+                    "ModelConfig",
+                    "make_config",
+                    "validate_config",
+                    "copy_config",
+                    "config_from_manifest",
+                    "MAX_CONTEXT",
+                    "MAX_WIDTH",
+                    "MAX_LAYERS",
+                    "shape1",
+                    "shape2",
+                    "row_view",
+                    "full_view",
+                    "linear",
+                    "add_t",
+                    "mul_t",
+                    "rmsnorm",
+                    "rope_angle",
+                    "rope",
+                    "softmax_list",
+                    "attention",
+                    "silu_t",
+                    "gated_mlp",
+                    "embed",
+                    "TransformerModel",
+                    "load_model",
+                    "check_weights_index",
+                    "weight_name",
+                    "weight_shape",
+                    "weight_count",
+                    "W_EMBED",
+                    "W_FINAL_NORM",
+                    "W_LM_HEAD",
+                    "W_GLOBAL",
+                    "W_PER_LAYER",
+                    "L_IN_NORM",
+                    "L_Q",
+                    "L_K",
+                    "L_V",
+                    "L_O",
+                    "L_POST_NORM",
+                    "L_GATE",
+                    "L_UP",
+                    "L_DOWN",
+                    "KVCache",
+                    "MAX_CACHE_BYTES",
+                    "greedy_token",
+                    "sample_token",
+                    "DecoderGradient",
+                    "decoder_vjp",
+                    "MAX_VJP_TOKENS",
+                    "MAX_VJP_WEIGHTS",
+                    "MAX_VJP_NODES"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_transformer/tree/main/transformer/docs"
     },
     {
         "name":  "tigr_tray",
-        "latest":  "v0.1.1",
+        "latest":  "v0.1.2",
         "domain":  "ui-desktop",
         "summary":  "System tray (notification area) icon with context menu and click events; Windows x64 only.",
         "use_when":  "Use it to add a Windows tray icon and menu to a background app; for one-off popups use tigr_notify.",
@@ -6754,7 +7390,7 @@
     },
     {
         "name":  "tigr_websocket",
-        "latest":  "v0.6.11",
+        "latest":  "v0.6.13",
         "domain":  "http-web",
         "summary":  "WebSocket (RFC 6455) and permessage-deflate (RFC 7692): sans-IO frame codec and state machine plus client and server socket adapters on tigr-net.",
         "use_when":  "Use it for WebSocket clients or servers; the core is sans-IO and compression and sockets need extra modules.",
@@ -7033,6 +7669,122 @@
         "docs":  "https://github.com/conkiubebong/tigr_winsock/tree/main/winsock/docs"
     },
     {
+        "name":  "tigr_wire",
+        "latest":  "v0.1.0",
+        "domain":  "networking",
+        "summary":  "Strict bounded JSON decoder, canonical JSON encoder (sorted UTF-8 keys, minimal escapes, no floats), length-prefixed frames, TANN v1 envelope validation, plus TCP (tigr_net) and mutual-TLS (tigr_tls) frame transports.",
+        "use_when":  "Use it to send and receive TANN/TigrClusterAI v1 control messages, or to compute digests over canonical JSON (manifest_digest, idempotency_digest).",
+        "keywords":  [
+                         "canonical json",
+                         "framing",
+                         "length prefix",
+                         "envelope",
+                         "protocol",
+                         "digest",
+                         "cluster",
+                         "wire"
+                     ],
+        "description":  "TANN v1 control-plane wire format: strict JSON, canonical JSON, u32 big-endian framing with size caps checked before allocation, the closed Envelope, version negotiation and session checks.",
+        "import":  "tigr_wire",
+        "imports":  [
+                        "tigr_wire"
+                    ],
+        "install":  "daomai install tigr_wire",
+        "dependencies":  [
+                             "tigr_sha256"
+                         ],
+        "verified_targets":  [
+                                 "windows-x64"
+                             ],
+        "api":  [
+                    "WireError",
+                    "no_error",
+                    "wire_error",
+                    "category_of",
+                    "is_known_code",
+                    "is_known_category",
+                    "ERROR_CODES",
+                    "JVal",
+                    "JResult",
+                    "JBytes",
+                    "JV_NONE",
+                    "JV_BOOL",
+                    "JV_INT",
+                    "JV_FLOAT",
+                    "JV_STR",
+                    "JV_ARR",
+                    "JV_OBJ",
+                    "MAX_DEPTH",
+                    "MAX_COLLECTION",
+                    "INT_MAX",
+                    "jv_none",
+                    "jv_bool",
+                    "jv_int",
+                    "jv_float",
+                    "jv_str",
+                    "jv_arr",
+                    "jv_obj",
+                    "jv_push",
+                    "jv_push_take",
+                    "jv_find",
+                    "jv_set",
+                    "jv_set_take",
+                    "jv_get",
+                    "jv_has",
+                    "jv_without",
+                    "decode_json",
+                    "decode_object",
+                    "decode_text",
+                    "canonical_bytes",
+                    "encode_bytes",
+                    "str_bytes",
+                    "bytes_text",
+                    "hex_bytes",
+                    "unhex",
+                    "bytes_equal",
+                    "utf8_valid",
+                    "jv_get_copy",
+                    "jv_without_copy",
+                    "DEFAULT_MAX_FRAME",
+                    "HARD_MAX_FRAME",
+                    "FD_NEED_MORE",
+                    "FD_FRAME",
+                    "FD_ERROR",
+                    "FrameBytes",
+                    "FrameDecoder",
+                    "zero_bytes",
+                    "clamp_max_frame",
+                    "frame_length",
+                    "check_length",
+                    "encode_frame",
+                    "PROTOCOL_MAJOR",
+                    "PROTOCOL_MINOR",
+                    "CONTRACT_SET",
+                    "ROLE_WORKER",
+                    "ROLE_COORDINATOR",
+                    "MESSAGE_KINDS",
+                    "EnvIds",
+                    "Envelope",
+                    "Session",
+                    "EnvResult",
+                    "VersionPick",
+                    "is_valid_id",
+                    "is_valid_digest",
+                    "validate_envelope",
+                    "parse_envelope",
+                    "envelope_value",
+                    "encode_envelope",
+                    "error_value",
+                    "validate_error_object",
+                    "validate_claim",
+                    "validate_expert_result",
+                    "negotiate_version",
+                    "negotiate_hello",
+                    "local_deadline_ms"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_wire/tree/main/tigr_wire/docs"
+    },
+    {
         "name":  "tigr_wireguard",
         "latest":  "v0.1.4",
         "domain":  "security-auth",
@@ -7256,7 +8008,7 @@
     },
     {
         "name":  "tigr_yescrypt",
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.1",
         "domain":  "crypto",
         "summary":  "Create and verify yescrypt $y$ password hashes as used in Linux /etc/shadow; derive keys with yescrypt, scrypt or PBKDF2-HMAC-SHA256; single lane only.",
         "use_when":  "Use it to hash or verify passwords and derive keys from passwords; it is deliberately slow and memory-hard.",
@@ -7299,7 +8051,7 @@
     },
     {
         "name":  "tigr_zip",
-        "latest":  "v0.3.1",
+        "latest":  "v0.3.2",
         "domain":  "compression",
         "summary":  "ZIP archives: writer (stored, DEFLATE, descriptors, UTF-8, ZIP64), file-backed reader, streaming extraction with zip-slip protection, in-memory reader.",
         "use_when":  "Use it to create or extract .zip files; for tar archives use tigr_tar. Depends on tigr_deflate, tigr_checksums, tigr_bytesutil.",
