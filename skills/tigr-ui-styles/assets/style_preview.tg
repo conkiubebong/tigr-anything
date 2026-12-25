@@ -1,0 +1,105 @@
+import tigrfs_windows as fs
+from daomaiui.core.context import Ui
+from daomaiui.core.types import UiInput
+from daomaiui.render.raster import UiFramebuffer, dui_render
+from daomaiui.theme.viewphone import dui_viewphone_light, dui_viewphone_dark
+from daomaiui.text.font_registry import dui_fonts_load_file
+from daomaiui.kit.constants import DK_BTN_DEFAULT, DK_BTN_PRIMARY, DK_BTN_DANGER, DK_BTN_PLAIN, DK_BTN_GHOST
+from daomaiui.kit.button import dk_button
+from daomaiui.kit.labels import dk_caption, dk_label
+from daomaiui.kit.tabs import dk_tabs
+from daomaiui.kit.segmented import dk_segmented
+from daomaiui.kit.switch import dk_switch
+from daomaiui.kit.chip import dk_chip
+from daomaiui.kit.progress import dk_progress
+from daomaiui.kit.card import dk_card_begin, dk_card_end
+from daomaiui.kit.search_field import dk_search_field
+from daomaiui.kit.badge import dk_badge
+from ui.style import style_names, style_apply
+
+W: int = 380
+H: int = 330
+
+
+def draw_sample(ui: Ui, title: str):
+    dk_caption(ui, title)
+    dk_search_field(ui, "q", "", "Tim kiem...")
+    ui.begin_row()
+    dk_button(ui, "Giai nen", DK_BTN_PRIMARY)
+    dk_button(ui, "Dong goi", DK_BTN_DEFAULT)
+    dk_button(ui, "Huy", DK_BTN_PLAIN)
+    dk_button(ui, "Xoa", DK_BTN_DANGER)
+    ui.end_row()
+    dk_tabs(ui, "t", 0, ["Du an", "Boot", "Super"])
+    dk_segmented(ui, "s", 1, ["ext4", "erofs", "f2fs"])
+    ui.begin_row()
+    dk_chip(ui, "img", True, 0)
+    dk_chip(ui, "new.dat", False, 0)
+    dk_badge(ui, "3", 0xFF5E6AD2)
+    ui.end_row()
+    dk_switch(ui, "sw", True)
+    dk_card_begin(ui, "c", 340)
+    dk_label(ui, "system.img  2.4 GB", 14, True, 0, "")
+    dk_progress(ui, "p", 640)
+    dk_card_end(ui)
+
+
+def render(name: str, dark: bool, font: int, bold: int) -> list[int]:
+    ui: Ui = Ui()
+    if dark:
+        ui.style = dui_viewphone_dark()
+    else:
+        ui.style = dui_viewphone_light()
+    if font > 0:
+        ui.style.set_fonts_px(font, bold, 14)
+    ui.style.margin_pt = 14
+    errs: int = style_apply(ui, name, dark)
+    if errs != 0:
+        print("sheet errors: " + str(errs) + " in " + name)
+    inp: UiInput = UiInput()
+    inp.screen_w = W
+    inp.screen_h = H
+    f: int = 0
+    fb: UiFramebuffer = UiFramebuffer()
+    fb.resize(W, H)
+    while f < 3:
+        ui.begin_frame(inp)
+        draw_sample(ui, name)
+        ui.end_frame()
+        inp.frame_done()
+        dui_render(fb, ui.draw)
+        f += 1
+    out: list[int] = []
+    y: int = 0
+    while y < H:
+        x: int = 0
+        while x < W:
+            p: int = fb.pixel(x, y)
+            out.append((p >> 16) & 255)
+            out.append((p >> 8) & 255)
+            out.append(p & 255)
+            x += 1
+        y += 1
+    return out
+
+
+def main():
+    font: int = dui_fonts_load_file("C:\\Windows\\Fonts\\segoeui.ttf")
+    bold: int = dui_fonts_load_file("C:\\Windows\\Fonts\\segoeuib.ttf")
+    names: list[str] = style_names()
+    i: int = 0
+    while i < len(names):
+        k: int = 0
+        while k < 2:
+            dark: bool = k == 1
+            px: list[int] = render(names[i], dark, font, bold)
+            tag: str = "light"
+            if dark:
+                tag = "dark"
+            fs.write_file("work\\prev_" + names[i] + "_" + tag + ".rgb", px)
+            k += 1
+        i += 1
+    print("done")
+
+
+main()

@@ -11,6 +11,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Ghi compiler, lock, target matrix, port gaps.
 - Không trộn fix compiler/module vào project.
 - Cây project: theo skill `tigr-repository-layout` của repo Tigr ("Application (project)"); không tạo `tigr.toml` hoặc `tigr.lock`.
+- Dự án có giao diện: chọn style bằng skill `tigr-ui-styles` trước khi dựng màn hình đầu tiên, rồi ghi style đã chọn vào README.
 
 ## 2. Module
 
@@ -82,3 +83,14 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Dùng source/test/helper `.tg` và chạy bằng `daomai run`.
 - Python chỉ dùng khi gate ngoài bắt buộc làm oracle/host tool.
 - Không dùng binary, cache hoặc seed không rõ commit.
+
+## 11. DaoMaiUI: khả năng có sẵn (kiểm ở tigr_daomaiui 0.3.39)
+
+- Đọc `daomaiui/docs/` (`web.md`, `web-boundary.md`, `debug-inspector.md`) trước khi kết luận là thiếu.
+- Web `--web` (mặc định): HTML/CSS render ở server, không có JavaScript. Đây không phải giao diện thời gian thực.
+- Web `--web=enhanced`: thêm đúng các khả năng được yêu cầu (`page.enhance(...)`), gồm realtime và debug-inspector.
+- Web `--wasm`: chạy mã Tigr trong trình duyệt. Lõi `Ui` và `UiFramebuffer` build được (đã thử build, chưa chạy trong trình duyệt). Trình biên dịch chỉ sinh file `.wasm`, không sinh HTML/JS: cần lớp chủ cung cấp import `tigr` (vẽ canvas, sự kiện, WebSocket). Entry có import cửa sổ Win32 không build được, cần entry riêng.
+- Chưa thấy giải mã video cho web. Màn hình điện thoại trên web cần nâng module (lớp chủ WASM và canvas/WebCodecs).
+- MCP native: app mở `UiDebugServer`, client dùng `daomaiui/debug/mcp/main.tg` (Windows). MCP web: `daomai bridge-mcp-web`, trang phải bật debug-inspector.
+- Một app cho native, web, wasm và gateway: API view ở `daomaiui/view_model.tg` (trên `main`, chưa phát hành), MCP chung `daomaiui/docs/mcp.md`, gateway `daomaiui/docs/remote.md`. Video mới có ở web (WebCodecs); native và wasm chưa giải mã.
+- Port UI: chụp ảnh bản đang chạy và so với bản gốc trước khi báo là xong hoặc bảo người dùng mở xem.

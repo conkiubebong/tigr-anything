@@ -1,0 +1,195 @@
+"""Selectable visual styles for a DaoMaiUI application.
+
+A style is a palette (`:root` variables of the toolkit's style sheets) plus a
+few shape rules (corner radius, density). Pick one by name:
+
+    style_apply(ui, "linear", True)      # name, dark
+
+`style_names()` lists the names. Token values follow the public look of each
+system (see skills/tigr-ui-styles/references/presets.md); they are design
+starting points, not official token exports.
+"""
+
+from daomaiui.theme.style_sheet import dss_clear, dss_load, dss_error_count, dss_style_from_sheet
+from daomaiui.theme.widgets import dui_all_sheets
+from daomaiui.kit.sheet import dk_sheet_vars
+
+
+STYLE_DEFAULT: str = "daomai"       # white and red, the look of the toolkit's ViewPhone preset
+STYLE_DEFAULT_DARK: bool = False
+
+
+def style_names() -> list[str]:
+    """Names accepted by `style_apply`."""
+    return ["daomai", "ruby", "zinc", "linear", "github", "material", "fluent", "geist", "emerald"]
+
+
+def style_resolve(name: str) -> str:
+    """`name` when it is a known style, else the default (`STYLE_DEFAULT`).
+    An empty or misspelt name therefore never leaves the app unstyled."""
+    if name == "coral":
+        return "daomai"          # the old name of the same preset
+    names: list[str] = style_names()
+    i: int = 0
+    while i < len(names):
+        if names[i] == name:
+            return name
+        i += 1
+    return STYLE_DEFAULT
+
+
+def style_title(name: str) -> str:
+    """Human title of a style."""
+    if name == "daomai":
+        return "DaoMai (white and red, default)"
+    if name == "ruby":
+        return "Ruby (red, dark first)"
+    if name == "zinc":
+        return "Zinc (shadcn/ui neutral)"
+    if name == "linear":
+        return "Linear (indigo, calm)"
+    if name == "github":
+        return "GitHub Primer (developer)"
+    if name == "material":
+        return "Material 3 (violet)"
+    if name == "fluent":
+        return "Fluent 2 (Windows blue)"
+    if name == "geist":
+        return "Geist (black and white)"
+    if name == "emerald":
+        return "Emerald (utility, finance)"
+    return "DaoMai (white and red, default)"
+
+
+def _root(page: str, surface: str, surface2: str, sunken: str, border: str, border_strong: str,
+          ink: str, muted: str, accent: str, accent_strong: str, accent_soft: str, on_accent: str,
+          dark: bool) -> str:
+    """One `:root` block. Status colours, states and shadows derive from the
+    mode so a preset only has to give the twelve colours that carry its look."""
+    danger: str = "#e5484d"
+    danger_soft: str = "#fde7e8"
+    ok: str = "#23a55a"
+    ok_soft: str = "#dcf5e6"
+    warn: str = "#e5930f"
+    hover: str = "rgba(15, 23, 42, 0.05)"
+    press: str = "rgba(15, 23, 42, 0.10)"
+    shadow: str = "rgba(15, 23, 42, 0.08)"
+    shadow2: str = "rgba(15, 23, 42, 0.16)"
+    disabled_bg: str = "rgba(15, 23, 42, 0.05)"
+    disabled_ink: str = "rgba(15, 23, 42, 0.35)"
+    track: str = border
+    if dark:
+        danger = "#ff6b6f"
+        danger_soft = "#3b2227"
+        ok = "#3ccf7f"
+        ok_soft = "#1d3a2b"
+        warn = "#f5b342"
+        hover = "rgba(255, 255, 255, 0.06)"
+        press = "rgba(255, 255, 255, 0.11)"
+        shadow = "rgba(0, 0, 0, 0.35)"
+        shadow2 = "rgba(0, 0, 0, 0.55)"
+        disabled_bg = "rgba(255, 255, 255, 0.05)"
+        disabled_ink = "rgba(255, 255, 255, 0.30)"
+        track = border_strong
+    return (":root {\n"
+        + "  --page: " + page + "; --surface: " + surface + "; --surface-2: " + surface2 + "; --sunken: " + sunken + ";\n"
+        + "  --border: " + border + "; --border-strong: " + border_strong + "; --ink: " + ink + "; --muted: " + muted + ";\n"
+        + "  --accent: " + accent + "; --accent-strong: " + accent_strong + "; --accent-soft: " + accent_soft + "; --on-accent: " + on_accent + ";\n"
+        + "  --danger: " + danger + "; --danger-soft: " + danger_soft + "; --ok: " + ok + "; --ok-soft: " + ok_soft + "; --warn: " + warn + ";\n"
+        + "  --hover: " + hover + "; --press: " + press + "; --focus: " + accent + ";\n"
+        + "  --shadow: " + shadow + "; --shadow-2: " + shadow2 + ";\n"
+        + "  --disabled-bg: " + disabled_bg + "; --disabled-ink: " + disabled_ink + "; --track: " + track + ";\n"
+        + "}\n")
+
+
+def style_vars(name: str, dark: bool) -> str:
+    """The `:root` palette of style `name`, light or dark."""
+    if name == "daomai":
+        if dark:
+            return _root("#0f151b", "#161e26", "#1b242e", "#0b1015", "#2b3846", "#364657", "#e6edf3", "#7f8e9b", "#ec6b68", "#f08784", "#3a1d22", "#1a0b0b", True)
+        return _root("#faf3f2", "#ffffff", "#fbf6f5", "#f2e4e1", "#eedfdc", "#e3cdc9", "#2b2b2b", "#857070", "#d03d3d", "#b52f2f", "#fbeceb", "#ffffff", False)
+    if name == "ruby":
+        if dark:
+            return _root("#0c0a0a", "#151212", "#1d1919", "#080606", "#2c2626", "#403838", "#fafaf9", "#a8a29e", "#ef4444", "#f87171", "#3b1517", "#ffffff", True)
+        return _root("#fafafa", "#ffffff", "#f5f4f4", "#ebe8e8", "#e7e2e2", "#d6cfcf", "#1c1917", "#78716c", "#dc2626", "#b91c1c", "#fee2e2", "#ffffff", False)
+    if name == "zinc":
+        if dark:
+            return _root("#09090b", "#111113", "#18181b", "#050506", "#27272a", "#3f3f46", "#fafafa", "#a1a1aa", "#fafafa", "#e4e4e7", "#27272a", "#18181b", True)
+        return _root("#fafafa", "#ffffff", "#f4f4f5", "#e4e4e7", "#e4e4e7", "#d4d4d8", "#09090b", "#71717a", "#18181b", "#27272a", "#f4f4f5", "#fafafa", False)
+    if name == "linear":
+        if dark:
+            return _root("#08090a", "#101113", "#17181b", "#050506", "#23252a", "#34363c", "#f7f8f8", "#8a8f98", "#5e6ad2", "#7c86e0", "#1e2140", "#ffffff", True)
+        return _root("#f7f8f8", "#ffffff", "#f1f2f4", "#e6e7ea", "#e6e6e6", "#d0d1d6", "#1c1d1f", "#6b6f76", "#5e6ad2", "#4c57bd", "#eceefb", "#ffffff", False)
+    if name == "github":
+        if dark:
+            return _root("#0d1117", "#161b22", "#21262d", "#010409", "#30363d", "#484f58", "#e6edf3", "#8d96a0", "#2f81f6", "#58a6ff", "#12263f", "#ffffff", True)
+        return _root("#f6f8fa", "#ffffff", "#f6f8fa", "#eaeef2", "#d1d9e0", "#b6bfc9", "#1f2328", "#59636e", "#0969da", "#0550ae", "#ddf4ff", "#ffffff", False)
+    if name == "material":
+        if dark:
+            return _root("#141218", "#1d1b20", "#211f26", "#0f0d13", "#49454f", "#938f99", "#e6e0e9", "#cac4d0", "#d0bcff", "#e8def8", "#4f378b", "#381e72", True)
+        return _root("#fef7ff", "#ffffff", "#f3edf7", "#e6e0e9", "#cac4d0", "#79747e", "#1d1b20", "#49454f", "#6750a4", "#4f378b", "#eaddff", "#ffffff", False)
+    if name == "fluent":
+        if dark:
+            return _root("#1f1f1f", "#292929", "#333333", "#141414", "#424242", "#5c5c5c", "#ffffff", "#adadad", "#479ef5", "#62abf5", "#0c3b5e", "#001b3a", True)
+        return _root("#f5f5f5", "#ffffff", "#fafafa", "#ebebeb", "#e0e0e0", "#c7c7c7", "#242424", "#616161", "#0f6cbd", "#115ea3", "#ebf3fc", "#ffffff", False)
+    if name == "geist":
+        if dark:
+            return _root("#000000", "#0a0a0a", "#111111", "#000000", "#2e2e2e", "#454545", "#ededed", "#a1a1a1", "#ededed", "#ffffff", "#1f1f1f", "#0a0a0a", True)
+        return _root("#fafafa", "#ffffff", "#f5f5f5", "#ebebeb", "#ebebeb", "#d4d4d4", "#171717", "#666666", "#171717", "#000000", "#f0f0f0", "#ffffff", False)
+    if name == "emerald":
+        if dark:
+            return _root("#0b1210", "#111a17", "#17231f", "#070d0b", "#22332d", "#33493f", "#e8f3ee", "#8fa89d", "#34d399", "#6ee7b7", "#0f3a2b", "#04231a", True)
+        return _root("#f4f8f6", "#ffffff", "#eef4f1", "#e1ebe6", "#d6e3dc", "#b5c9be", "#13201b", "#5b6f66", "#059669", "#047857", "#d9f4e8", "#ffffff", False)
+    # unreachable for a resolved name; keeps the function total
+    return style_vars("daomai", dark)
+
+
+def style_shape(name: str) -> str:
+    """Shape rules of a style: corner radius and button padding."""
+    r: int = 8
+    pad: str = "6px 12px"
+    if name == "zinc" or name == "geist":
+        r = 6
+    elif name == "linear":
+        r = 6
+        pad = "6px 12px"
+    elif name == "github":
+        r = 6
+        pad = "5px 12px"
+    elif name == "material":
+        r = 20
+        pad = "8px 20px"
+    elif name == "fluent":
+        r = 4
+    elif name == "emerald":
+        r = 10
+    s: str = str(r)
+    cr: str = str(r + 2)
+    return ("button, icon-button { border-radius: " + s + "px; padding: " + pad + "; }\n"
+        + "icon-button { padding: 6px; }\n"
+        + "stepper { border-radius: " + s + "px; }\n"
+        + "card { border-radius: " + cr + "px; }\n"
+        + "modal { border-radius: " + cr + "px; }\n"
+        + "segmented { border-radius: " + s + "px; }\n"
+        + "segmented::segment { border-radius: " + str(r - 2) + "px; }\n")
+
+
+def style_sheet(name: str, dark: bool) -> str:
+    """Every toolkit sheet with the palette of style `name`, then its shape."""
+    name = style_resolve(name)
+    base: str = dui_all_sheets(dark)
+    swapped: str = base.replace(dk_sheet_vars(dark), style_vars(name, dark))
+    return swapped + "\n" + style_shape(name)
+
+
+def style_apply(ui, name: str = "", dark: bool = False) -> int:
+    """Load style `name` into the global rules and refresh `ui.style` from its
+    palette. With no arguments it applies the default (`daomai`, light); an
+    unknown name falls back to the default. Returns the number of sheet
+    errors (0 when clean)."""
+    dss_clear()
+    dss_load(style_sheet(name, dark))
+    errors: int = dss_error_count()
+    dss_style_from_sheet(ui)
+    ui.request_repaint(0)
+    return errors

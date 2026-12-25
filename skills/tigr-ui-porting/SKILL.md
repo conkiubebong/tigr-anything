@@ -55,6 +55,10 @@ For a browser-based source, use the [Web → DaoMaiUI workflow](../framework-to-
 
 ## Extract the design system before touching code
 
+For a new application with no original to copy, pick a visual style with the
+`tigr-ui-styles` skill first (palette, radius, light/dark, preview montage).
+For a port, the original's real values always win over a preset.
+
 Before writing or changing any Tigr UI code, read the original source (and, where
 possible, inspect the live running original) and extract exact values — do not
 eyeball them from a screenshot when the source has the real number:
