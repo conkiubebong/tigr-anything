@@ -127,7 +127,7 @@ Read, list and extract EROFS images (system, vendor, product), including LZ4 com
 - **API:** `utf8_decode`, `utf8_encode`, `crc32c_raw`, `lz4_block_decompress`, `inflate_raw`, `Reader`, `ErofsImage`, `ZHead`, `ErofsInode`, `ErofsEntry`, `ErofsXattr`, `ErofsNode`, `erofs_open_reader`, `erofs_open`, `erofs_kind`, `erofs_rdev`, `erofs_inode`, `erofs_inode_alg`, `erofs_read`, `erofs_read_all`, `erofs_readlink`, `erofs_dir_entries`, `erofs_list_dir`, `erofs_lookup`, and 3 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_erofs/tree/main/erofs/docs
 
-### tigr_ext4 v0.5.0
+### tigr_ext4 v0.6.0
 
 Read, extract and build ext4 images (Android system/vendor/odm/product) without loading them: superblock, extents, block maps, directories, symlinks, xattrs (security.selinux, security.capability), inline data; extract to a folder with a manifest of modes, owners, links, devices and attributes.
 
@@ -139,7 +139,7 @@ Read, extract and build ext4 images (Android system/vendor/odm/product) without 
 - **API:** `u16le`, `u32le`, `put16`, `put32`, `str_of`, `bytes_of`, `Ext4Source`, `MemSource`, `Xattr`, `Inode`, `DirEntry`, `Ext4Fs`, `Ext4Entry`, `hex_of`, `bytes_of_hex`, `ext4_open`, `ext4_open_bytes`, `ext4_inode`, `inode_kind`, `inode_rdev`, `inode_extents`, `ext4_read_range`, `ext4_read_inode`, `ext4_readlink`, and 15 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_ext4/tree/main/ext4/docs
 
-### tigr_f2fs v0.3.0
+### tigr_f2fs v0.4.0
 
 Read, extract, build and check F2FS images (Android userdata) in pure Tigr: superblock, checkpoint, SIT/NAT/SSA, inodes, inline data and dentries, xattrs; pack a folder with a manifest (mode, uid, gid, symlinks, SELinux labels) into an image; structural fsck-like check. Linux mount of written images not yet verified.
 
