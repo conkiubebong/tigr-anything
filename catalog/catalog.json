@@ -1780,7 +1780,7 @@
     },
     {
         "name":  "tigr_daomaiui",
-        "latest":  "v0.3.39",
+        "latest":  "v0.4.0",
         "domain":  "ui-desktop",
         "summary":  "Immediate-mode native UI toolkit: widgets, layout, dialogs, item views, styles, own text engine, software renderer and Win32 back end.",
         "use_when":  "Build a desktop GUI or headless-rendered interface in Tigr; for only native file dialogs use tigr_dialog.",
@@ -1801,9 +1801,11 @@
                     ],
         "install":  "daomai install tigr_daomaiui",
         "dependencies":  [
+                             "tigr_base64",
                              "tigr_image",
                              "tigr_json",
-                             "tigr_net"
+                             "tigr_net",
+                             "tigr_sha256"
                          ],
         "verified_targets":  [
                                  "windows-x64",
