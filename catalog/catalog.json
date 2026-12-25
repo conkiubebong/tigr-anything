@@ -2417,7 +2417,7 @@
     },
     {
         "name":  "tigr_ext4",
-        "latest":  "v0.4.0",
+        "latest":  "v0.5.0",
         "domain":  "android-device",
         "summary":  "Read, extract and build ext4 images (Android system/vendor/odm/product) without loading them: superblock, extents, block maps, directories, symlinks, xattrs (security.selinux, security.capability), inline data; extract to a folder with a manifest of modes, owners, links, devices and attributes.",
         "use_when":  "Open an ext4 partition image (raw, or converted from sparse with tigr_sparse_img), list its tree with mode/uid/gid/SELinux label, read files, or extract it to a folder plus manifest, edit, and build the image again (make_ext4fs style) for a ROM.",
