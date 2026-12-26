@@ -1628,7 +1628,7 @@ Native Tigr toolkit for H.264, MS ADPCM, ALAC, WAVE, AIFF, Ogg Opus, image codec
 - **API:** `MediaInfo`, `MediaTrack`, `probe_bytes`, `probe_file`, `mp4_faststart`, `mp4_track_packets`, `Mp4Packet`, `Mp4PacketIndex`, `Mp4SampleDescription`, `MatroskaInfo`, `matroska_track_packets`, `probe_matroska`, `MatroskaPacket`, `MatroskaPacketIndex`, `MatroskaTrack`, `mp4_to_matroska`, `mp4_avc_annexb`, `JpegImage`, `PngImage`, `decode_image`, `decode_png_image`, `ImageCorrelationOptions`, `ImageDetection`, `ImageDetections`, and 73 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_dmiv/tree/main/dmiv/docs
 
-### tigr_h264 v0.4.1
+### tigr_h264 v0.5.0
 
 Pure-Tigr H.264 bitstream parser and software decoder for a documented subset of streams, with Annex B splitting.
 
