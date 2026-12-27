@@ -191,6 +191,38 @@
         "docs":  "https://github.com/conkiubebong/tigr_aead/tree/main/aead/docs"
     },
     {
+        "name":  "tigr_android",
+        "latest":  "v0.1.0",
+        "domain":  "android-device",
+        "summary":  "JNI bridge to any Java API plus logcat, assets, overlay windows, gestures and accessibility service entry points for android-arm64.",
+        "use_when":  "Write an Android app or app_process program in Tigr that calls Java APIs.",
+        "keywords":  [
+                         "android",
+                         "jni",
+                         "logcat",
+                         "overlay",
+                         "accessibility",
+                         "gesture",
+                         "apk"
+                     ],
+        "description":  "Android from Tigr: JNI, logcat, assets, overlay windows, gestures and app entry points.",
+        "import":  "android",
+        "imports":  [
+                        "android"
+                    ],
+        "install":  "daomai install tigr_android",
+        "dependencies":  [
+
+                         ],
+        "verified_targets":  [
+                                 "android-arm64"
+                             ],
+        "api":  [
+
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_android/tree/main/android/docs"
+    },
+    {
         "name":  "tigr_android_lpd",
         "latest":  "v0.3.0",
         "domain":  "android-device",
