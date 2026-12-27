@@ -1617,7 +1617,7 @@ Native windows on Windows x64 via user32.dll: create and control windows, close,
 
 ## video-audio
 
-### tigr_dmiv v0.3.14
+### tigr_dmiv v0.3.17
 
 Native Tigr toolkit for H.264, MS ADPCM, ALAC, WAVE, AIFF, Ogg Opus, image codecs, and MP4, Matroska and MPEG-TS workflows.
 
