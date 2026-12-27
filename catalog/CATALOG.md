@@ -57,7 +57,7 @@ Encodes and parses ADB host, shell v2 and sync protocol frames in memory; the ca
 - **API:** `POW2_32`, `adb_hex_byte_at`, `adb_hex_digit_value`, `adb_hex_to_str`, `byte_to_hex`, `hex4_of_int`, `hex_byte_len`, `hex_slice`, `int_of_hex_text`, `str_to_hex`, `u32_le_at`, `u32_le_hex`, `STATUS_FAIL`, `STATUS_OKAY`, `adb_version_of`, `hex4_len_of`, `host_request_frame`, `is_fail_status`, `is_okay_status`, `payload_text_of`, `request_cmd_len`, `request_cmd_text`, `SHELL_HEADER_LEN`, `SHELL_ID_CLOSE_STDIN`, and 47 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_adb/tree/main/adb/docs
 
-### tigr_android v0.1.0
+### tigr_android v0.1.1
 
 JNI bridge to any Java API plus logcat, assets, overlay windows, gestures and accessibility service entry points for android-arm64.
 
@@ -65,6 +65,7 @@ JNI bridge to any Java API plus logcat, assets, overlay windows, gestures and ac
 - **Install:** `daomai install tigr_android`; **import:** `from android import ...`
 - **Keywords:** android, jni, logcat, overlay, accessibility, gesture, apk
 - **Platforms:** android-arm64
+- **API:** `Jni`, `jfloat`, `c_text`, `log_info`, `log_error`, `read_asset`, `OverlayWindow`, `Scheduler`, `Surface`, `gesture`, `open_settings`, `set_content`, `new_view`, `set_visible`, `invalidate`, `screen_position`, `view_size`, `density_permille`, `sdk_int`, `safe_area`, `view_insets`, `blur_available`, `light_system_bars`, `fill_canvas`, and 11 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_android/tree/main/android/docs
 
 ### tigr_android_lpd v0.3.0
