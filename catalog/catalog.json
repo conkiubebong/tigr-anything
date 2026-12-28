@@ -7008,7 +7008,7 @@
     },
     {
         "name":  "tigr_thread",
-        "latest":  "v0.2.1",
+        "latest":  "v0.3.0",
         "domain":  "concurrency-utils",
         "summary":  "Joinable native OS-thread handles with deterministic cleanup over Windows threads or Linux pthreads.",
         "use_when":  "Use it for CPU-bound or blocking native work that must run on a verified OS thread.",
@@ -7036,6 +7036,7 @@
                              ],
         "api":  [
                     "Thread",
+                    "ThreadGroup",
                     "spawn",
                     "join"
                 ],

@@ -403,7 +403,7 @@ Cooperative single-thread scheduler: tasks, timer wheel, Go-style channels and s
 - **API:** `Runtime`, `PENDING`, `WOULD_BLOCK`, `OK`, `ABORTED`, `POLL_DONE`, `POLL_PENDING`, `POLL_YIELD`, `Chans`, `Cases`, `SEL_PENDING`, `SEL_DEFAULT`, `CASE_RECV`, `CASE_SEND`, `ERR_NONE`, `ERR_CANCELED`, `ERR_DEADLINE`, `NO_DEADLINE`, `Wheel`, `Ops`, `run_ready`, `run_virtual`
 - **Docs:** https://github.com/conkiubebong/tigr_task/tree/main/task/docs
 
-### tigr_thread v0.2.1
+### tigr_thread v0.3.0
 
 Joinable native OS-thread handles with deterministic cleanup over Windows threads or Linux pthreads.
 
@@ -411,7 +411,7 @@ Joinable native OS-thread handles with deterministic cleanup over Windows thread
 - **Install:** `daomai install tigr_thread`; **import:** `from tigr_thread import ...`
 - **Keywords:** thread, concurrency, join, native, windows, linux, pthread
 - **Platforms:** windows-x64, linux-x64
-- **API:** `Thread`, `spawn`, `join`
+- **API:** `Thread`, `ThreadGroup`, `spawn`, `join`
 - **Docs:** https://github.com/conkiubebong/tigr_thread/tree/main/tigr_thread/docs
 
 ## crypto
