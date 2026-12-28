@@ -4067,6 +4067,51 @@
         "docs":  "https://github.com/conkiubebong/tigr_lzma/tree/main/lzma/docs"
     },
     {
+        "name":  "tigr_mediacodec",
+        "latest":  "v0.1.0",
+        "domain":  "video-audio",
+        "summary":  "H.264 decoding on Android with MediaCodec hardware and automatic software fallback: feed access units, pull I420 or NV12 frames with timestamps.",
+        "use_when":  "Decode H.264 on Android using the hardware codec without losing pictures when it is unavailable or fails; for Windows hardware decoding use tigr_mfdecode.",
+        "keywords":  [
+                         "mediacodec",
+                         "android",
+                         "h264",
+                         "hardware decode",
+                         "video decoder",
+                         "nv12",
+                         "i420",
+                         "annex b",
+                         "avcc"
+                     ],
+        "description":  "Android hardware H.264 decoding through NDK AMediaCodec, with fallback to the tigr_dmiv software decoder.",
+        "import":  "mediacodec",
+        "imports":  [
+                        "mediacodec"
+                    ],
+        "install":  "daomai install tigr_mediacodec",
+        "dependencies":  [
+                             "tigr_dmiv"
+                         ],
+        "verified_targets":  [
+                                 "android-arm64"
+                             ],
+        "api":  [
+                    "Backend",
+                    "AvcConfig",
+                    "parse_avcc",
+                    "split_access_units",
+                    "H264Decoder",
+                    "Frame",
+                    "FramePool",
+                    "I420",
+                    "NV12",
+                    "frame_from_i420",
+                    "frame_from_nv12",
+                    "SoftwareBackend"
+                ],
+        "docs":  "https://github.com/conkiubebong/tigr_mediacodec/tree/main/mediacodec/docs"
+    },
+    {
         "name":  "tigr_memprofile",
         "latest":  "v0.1.1",
         "domain":  "testing-dev",
