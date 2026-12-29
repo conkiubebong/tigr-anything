@@ -7044,7 +7044,7 @@
     },
     {
         "name":  "tigr_tls",
-        "latest":  "v0.2.1",
+        "latest":  "v0.3.0",
         "domain":  "networking",
         "summary":  "TLS 1.3 (RFC 8446) sans-IO client and server handshake and record layer with certificate checks via tigr_x509, plus a blocking socket adapter.",
         "use_when":  "Use it to secure a connection with TLS 1.3 or build HTTPS clients; it does not support TLS 1.2 and older.",
@@ -7121,6 +7121,8 @@
                     "Connection",
                     "new_client",
                     "new_server",
+                    "new_client_quic",
+                    "new_server_quic",
                     "scripted_entropy",
                     "Entropy"
                 ],

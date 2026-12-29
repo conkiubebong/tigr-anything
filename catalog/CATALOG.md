@@ -1191,7 +1191,7 @@ Sans-IO SMTP/ESMTP reply parser and command builder with AUTH PLAIN, STARTTLS an
 - **API:** `SmtpReply`, `smtp_reply`, `ehlo`, `helo`, `starttls`, `auth_plain`, `mail_from`, `rcpt_to`, `data_start`, `data_body`, `quit`, `SmtpSession`
 - **Docs:** https://github.com/conkiubebong/tigr_smtp/tree/main/smtp/docs
 
-### tigr_tls v0.2.1
+### tigr_tls v0.3.0
 
 TLS 1.3 (RFC 8446) sans-IO client and server handshake and record layer with certificate checks via tigr_x509, plus a blocking socket adapter.
 
@@ -1200,7 +1200,7 @@ TLS 1.3 (RFC 8446) sans-IO client and server handshake and record layer with cer
 - **Keywords:** tls, tls 1.3, ssl, https, handshake, rfc 8446, certificate, secure socket
 - **Needs:** tigr_aead, tigr_asn1, tigr_ed25519, tigr_hmac, tigr_net, tigr_p256, tigr_p384, tigr_rsa, tigr_sha256, tigr_x25519, tigr_x509
 - **Platforms:** windows-x64
-- **API:** `TlsError`, `alert_name`, `ALERT_CLOSE_NOTIFY`, `ALERT_UNEXPECTED_MESSAGE`, `ALERT_BAD_RECORD_MAC`, `ALERT_HANDSHAKE_FAILURE`, `ALERT_BAD_CERTIFICATE`, `ALERT_ILLEGAL_PARAMETER`, `ALERT_UNKNOWN_CA`, `ALERT_DECODE_ERROR`, `ALERT_DECRYPT_ERROR`, `ALERT_PROTOCOL_VERSION`, `ALERT_INTERNAL_ERROR`, `ALERT_NO_APPLICATION_PROTOCOL`, `ALERT_CERTIFICATE_EXPIRED`, `ALERT_CERTIFICATE_REQUIRED`, `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `suite_name`, `GROUP_X25519`, `GROUP_SECP256R1`, `SIG_ED25519`, `SIG_ECDSA_SECP256R1_SHA256`, and 17 more (see catalog.json)
+- **API:** `TlsError`, `alert_name`, `ALERT_CLOSE_NOTIFY`, `ALERT_UNEXPECTED_MESSAGE`, `ALERT_BAD_RECORD_MAC`, `ALERT_HANDSHAKE_FAILURE`, `ALERT_BAD_CERTIFICATE`, `ALERT_ILLEGAL_PARAMETER`, `ALERT_UNKNOWN_CA`, `ALERT_DECODE_ERROR`, `ALERT_DECRYPT_ERROR`, `ALERT_PROTOCOL_VERSION`, `ALERT_INTERNAL_ERROR`, `ALERT_NO_APPLICATION_PROTOCOL`, `ALERT_CERTIFICATE_EXPIRED`, `ALERT_CERTIFICATE_REQUIRED`, `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `suite_name`, `GROUP_X25519`, `GROUP_SECP256R1`, `SIG_ED25519`, `SIG_ECDSA_SECP256R1_SHA256`, and 19 more (see catalog.json)
 - **Docs:** https://github.com/conkiubebong/tigr_tls/tree/main/tls/docs
 
 ### tigr_winsock v0.3.0
