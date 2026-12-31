@@ -12,13 +12,14 @@ permissions:
   contents: write
 
 env:
-  DAOMAI_RELEASE: v0.2.37
+  DAOMAI_RELEASE: v0.2.71
 
 jobs:
   release:
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      DAOMAI_GITHUB_AUTH: "Authorization: Bearer ${{ github.token }}"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,11 +43,27 @@ jobs:
           gh release download $env:DAOMAI_RELEASE --repo conkiubebong/Tigr --pattern '*-windows-x64-embeddable.zip' --dir "$env:RUNNER_TEMP/daomai"
           Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP/daomai/*.zip")[0].FullName "$env:RUNNER_TEMP/daomai/x"
           "DAOMAI=$env:RUNNER_TEMP/daomai/x/daomai.exe" >> $env:GITHUB_ENV
+      - name: Install the pinned modules
+        shell: pwsh
+        run: |
+          $lock = Get-Content tigr.modules.lock -Raw
+          $pins = [regex]::Matches($lock, 'name = "([^"]+)"\s+version = "v([^"]+)"')
+          if ($pins.Count -eq 0) { throw 'tigr.modules.lock pins no module' }
+          foreach ($pin in $pins) {
+              $module = "$($pin.Groups[1].Value)-$($pin.Groups[2].Value)"
+              # The download goes over the network: try a few times before giving up.
+              foreach ($attempt in 1..3) {
+                  & $env:DAOMAI install -y $module
+                  if ($LASTEXITCODE -eq 0) { break }
+                  if ($attempt -eq 3) { throw "daomai install $module failed" }
+                  Start-Sleep -Seconds (10 * $attempt)
+              }
+          }
       - name: Build the toolkit ZIP
         shell: pwsh
         run: |
           $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".Substring(1) } else { (Get-Content .codex-plugin/plugin.json -Raw | ConvertFrom-Json).version }
-          python packaging/build_portable.py --version $version --daomai $env:DAOMAI --json-module modules/tigr_json --output "$env:RUNNER_TEMP/toolkit"
+          python packaging/build_portable.py --version $version --daomai $env:DAOMAI --modules modules --output "$env:RUNNER_TEMP/toolkit"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish and verify the release
         if: github.ref_type == 'tag'
