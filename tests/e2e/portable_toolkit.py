@@ -23,7 +23,12 @@ def unpack(archive_path, bundle):
         assert manifest["target"] == target
         assert archive_path.name == f'tigr-anything-v{manifest["version"]}-{target}.zip'
         assert set(archive.namelist()) == {"bundle.json"} | manifest["files"].keys()
-        assert {"README.md", "LICENSE-APACHE", "LICENSE-MIT", "licenses/tigr-json-MIT"} <= manifest["files"].keys()
+        assert {"README.md", "LICENSE-APACHE", "LICENSE-MIT"} <= manifest["files"].keys()
+        assert set(manifest["modules"]) == {"tigr_json", "tigr_fs", "tigr_win32", "tigr_xxhash"}
+        for module, pin in manifest["modules"].items():
+            assert pin["version"].startswith("v") and len(pin["source_sha256"]) == 64
+            prefix = "licenses/" + module.replace("_", "-") + "/LICENSE"
+            assert any(name.startswith(prefix) for name in manifest["files"]), module
         for member in members:
             data = archive.read(member)
             if member.filename != "bundle.json":
@@ -64,6 +69,21 @@ def main(archive_path, fixture, capture, scratch, original_library=None, candida
     assert command(cli, 0, "--version").strip() == expected_version
     assert "gate <reference.tac>" in command(cli, 0, "--help")
     assert "Usage:" in command(cli, 2, "unknown")
+
+    source = project / "indexed"
+    (source / "pkg").mkdir(parents=True)
+    (source / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (source / "pkg" / "a.py").write_text("from pkg import b\n", encoding="utf-8")
+    (source / "pkg" / "b.py").write_text("x = 1\n", encoding="utf-8")
+    assert json.loads(command(cli, 0, "scan", source))["totals"]["files"] == 3
+    # A set TIGRGRAPH must name a tigrgraph 0.1.x executable.
+    if env.get("TIGRGRAPH"):
+        report = json.loads(command(cli, 0, "graph", "build", source, "--state", "graph-state"))
+        assert report["nodes"] == 4 and report["edgeKinds"]["IMPORTS"] == 2
+        impact = json.loads(command(cli, 0, "graph", "impact", "--state", "graph-state", "file:pkg/b.py"))
+        assert "file:pkg/a.py" in [item["key"] for item in impact["impacted"]]
+    else:
+        assert "TigrGraph" in command(cli, 2, "graph", "build", source, "--state", "graph-state")
 
     inputs = project / "cases.json"
     for recording, argument in [("reference.tac", "original"), ("matching.tac", "original"), ("regressed.tac", "changed")]:

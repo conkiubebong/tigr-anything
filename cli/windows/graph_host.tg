@@ -1,0 +1,19 @@
+"""Windows process and environment access for the `graph` command."""
+
+from win32.process import get_env
+from anything.process.core.result import ProcessResult
+from anything.process.windows.process import run_process
+
+
+def run_tool(executable: str, args: list[str], timeout_ms: int) -> ProcessResult:
+    """Run `executable` without stdin. A bare name means a file in the working directory."""
+    path: str = executable
+    if "/" not in path and "\\" not in path:
+        path = ".\\" + path
+    nothing: list[int] = []
+    return run_process(path, args, nothing, timeout_ms)
+
+
+def environment_value(name: str) -> str:
+    """The variable, or "" when it is unset."""
+    return get_env(name)

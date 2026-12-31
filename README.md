@@ -43,31 +43,31 @@ Deep imports moved from `anything.<file>` to this tree, for example `anything.pr
 
 A toolkit ZIP contains the full native CLI, native MCP server, Skill and local Codex plugin manifest. Extract it and run `bin/tigr-anything --version` or `bin/tigr-anything --help`. On Windows use `.exe`. Run either executable by absolute path from your project directory. The plugin's packaged configuration resolves its server relative to the plugin root. The Windows and glibc Linux packages are built separately.
 
-To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `tigr_json` source directory with its license (the vendored `modules/tigr_json` works). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
+To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `modules` directory holding `tigr_json`, `tigr_fs`, `tigr_win32` and `tigr_xxhash` at the versions in `tigr.modules.lock` (`daomai install tigr_json-0.4.5` and so on, on either host). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
 
 ```sh
 python packaging/build_portable.py --version 0.2.0 --daomai /path/to/daomai \
-  --json-module modules/tigr_json --output /path/to/scratch/artifacts
+  --modules modules --output /path/to/scratch/artifacts
 ```
 
-The command prints the ZIP SHA-256. The archive also contains `bundle.json` with the host target, compiler version and file digests. This toolkit archive is separate from the core source ZIP used by `daomai install tigr-anything`.
+The command prints the ZIP SHA-256. The archive also contains `bundle.json` with the host target, compiler version, module versions and digests, and file digests; module licenses are under `licenses/`. This toolkit archive is separate from the core source ZIP used by `daomai install tigr-anything`.
 
 ### Build the portable analysis CLI from source
 
-Build the CLI from the repository root with DaoMai. The [`scan`](#inventory-a-project) command needs `tigr_json`, `tigr_fs` and `tigr_xxhash` in `modules/` and a host directory. On Windows replace `anything/scan/linux` with `anything/scan/windows` and choose `-o tigr-anything.exe`.
+Build the CLI from the repository root with DaoMai. The [`scan`](#inventory-a-project) command needs `tigr_json`, `tigr_fs` and `tigr_xxhash` in `modules/` and a host directory. On Windows replace `linux` with `windows` in both `--path` values and choose `-o tigr-anything.exe`.
 
 ```sh
 daomai install tigr_json
 daomai install tigr_fs
 daomai install tigr_xxhash
-daomai build cli/main.tg --path . --path anything/scan/linux --release -o tigr-anything
+daomai build cli/main.tg --path . --path anything/scan/linux --path cli/linux --release -o tigr-anything
 ./tigr-anything analyze-rust ./tests/fixtures/rust_analysis
 ./tigr-anything diff reference.tac candidate.tac
 ```
 
 The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
 
-The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . --path anything/scan/windows cli/main.tg -- …` (`anything/scan/linux` with `--native` on Linux).
+The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . --path anything/scan/windows --path cli/windows cli/main.tg -- …` (the `linux` directories with `--native` on Linux). `graph` needs a built executable.
 
 ### Inventory a project
 
@@ -84,6 +84,34 @@ The `tigr-anything/scan@1` JSON summary counts files and bytes by kind (`source`
 `.git`, `.hg` and `.svn` are skipped, and links and junctions are never followed. Vendor and build output files are counted and listed but not read; ambiguous names such as `build` or `target` count as output only beside a build file. `--max-files` (100000), `--max-file-bytes` (64 MiB) and `--max-depth` (64) report what they leave out. Nothing is written unless `--state DIR` is given. The index in that directory lets the next scan hash only files whose size or modification time changed, and report added, changed, removed and unchanged files. `--verify` hashes everything again. A damaged index is reported and rebuilt.
 
 Tigr programs call `anything.scan.engine.scan_project(root, options)` and receive a `ScanInventory`, with `--path anything/scan/windows` or `anything/scan/linux`. The Linux host has not been run.
+
+### Build a project graph
+
+`graph` turns the inventory into a graph and hands it to [TigrGraph](https://github.com/conkiubebong/TigrGraph) 0.1.x, a separate executable. Give its path with `--tigrgraph PATH` or the `TIGRGRAPH` environment variable.
+
+```sh
+./tigr-anything graph build /workspace/project --state /scratch/graph --tigrgraph /opt/tigrgraph
+./tigr-anything graph impact --state /scratch/graph file:src/util.py
+./tigr-anything graph query find --state /scratch/graph --name util
+```
+
+`build` writes the scan index, `graph.jsonl` and `graph.db` into `--state` and nothing else; `graph.db` is replaced. It prints `tigr-anything/graph-build@1`. `node`, `neighbors`, `find`, `path`, `impact`, `sccs`, `stats` and `export` (optionally after `query`) pass their arguments to `tigrgraph` with `--db`, and return its output and exit status. Another `tigrgraph` version or answer schema is refused with exit 2.
+
+| Node key | Kind | Meaning |
+| --- | --- | --- |
+| `workspace` | `workspace` | the project root; `CONTAINS` every file |
+| `file:<path>` | `file`, or `asset` for assets and binaries | `status` holds the scan kind, `hash` the XXH64 |
+| `package:<dir>` | `package` | a Go package (`.` for the root); `CONTAINS` its non-test files |
+
+`IMPORTS` edges exist for three languages:
+
+| Language | Edge | Provenance |
+| --- | --- | --- |
+| Go | file to package, for import paths under the nearest `go.mod` module | `static` (`inferred` from a test to its own package) |
+| Python | file to file, resolved from the project root; test files only as importers | `inferred` |
+| Rust | file to file, for crates with `src/lib.rs` or `src/main.rs` | `inferred` |
+
+No edge is ever `verified`. Tigr, C, C++, JavaScript and the other languages get file nodes only; the report names them in `noImportEdges` and counts per language what was analyzed, unresolved or failed. A missing edge therefore does not prove that a change is safe. Vendor files are listed but not analyzed, and build output is only counted. The Rust analyzer limits (256 files, 65,536 characters each) apply per crate, and Python packages under a `src/` layout stay unresolved.
 
 ### Plan a Cargo workspace port
 
@@ -178,10 +206,10 @@ Supply 1 to 256 project-relative Python files, including any tests you want refe
 
 ## Record, replay, and gate a CLI port
 
-Build the full native CLI with the vendored JSON module (`modules/tigr_json`) and your platform's adapter. On Windows replace `cli/linux` with `cli/windows` and use `-o tigr-anything.exe`.
+Build the full native CLI with `tigr_json`, `tigr_fs`, `tigr_xxhash` (and `tigr_win32` on Windows) in `modules/` and your platform's adapters. On Windows replace `linux` with `windows` and use `-o tigr-anything.exe`.
 
 ```sh
-daomai build cli/native.tg --path . --path modules --path cli/linux --release -o tigr-anything
+daomai build cli/native.tg --path . --path modules --path cli/linux --path anything/scan/linux --release -o tigr-anything
 ```
 
 Save a UTF-8 case manifest. Every case has a unique `id`, an `argv` array of literal arguments, and optional `stdin` bytes.
@@ -369,7 +397,7 @@ Compare two complete HTTP/1.0 or HTTP/1.1 wire captures from the same request:
 ./tigr-anything diff-http reference-head.http candidate-head.http --head
 ```
 
-Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . --path anything/scan/windows cli/main.tg -- diff-http …`.
+Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . --path anything/scan/windows --path cli/windows cli/main.tg -- diff-http …`.
 
 The comparison checks the final status, relevant headers and exact decoded body bytes. It treats header names case-insensitively, ignores framing and volatile fields such as Date, checks the presence of ETag and Last-Modified, and compares Content-Type parameters independently of their order. It reports status and header differences and the first differing body byte. Exit status is 0 for a match, 1 for differences and 2 for invalid input. A capture may use Content-Length, chunked transfer or connection-close framing. Use `--head` for HEAD responses. Capture one final response per file, with at most 4 MiB on the wire and 1 MiB of decoded body. Interim responses and content decompression remain outside scope. Use the [HTTP case workflow](#record-and-replay-http-cases) for live replay.
 

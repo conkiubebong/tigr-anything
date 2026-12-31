@@ -1,0 +1,3 @@
+"""Project graph from the scanner and analyzers, in the `tigrgraph` input format.
+
+Needs the `scan_host` directory of `anything.scan` on the module path."""

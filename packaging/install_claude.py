@@ -64,7 +64,7 @@ def assemble(args, root):
     if plugin.exists() and any(plugin.iterdir()) and not (root / ".claude-plugin" / "marketplace.json").is_file():
         raise ValueError(f"{plugin} exists and is not an earlier install")
     with tempfile.TemporaryDirectory(prefix="tigr-install-") as work:
-        build = argparse.Namespace(version=VERSION, daomai=args.daomai, json_module=args.json_module,
+        build = argparse.Namespace(version=VERSION, daomai=args.daomai, modules=args.modules,
                                    runtime=args.daomai.parent)
         members = _bundle(build, target, platform_dir, suffix, Path(work))
     if plugin.exists():
@@ -132,7 +132,8 @@ def main():
     """Parse the sources of the install, assemble it and register it."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--daomai", required=True, type=Path, help="DaoMai 0.2.4+ from an extracted release")
-    parser.add_argument("--json-module", required=True, type=Path, help="tigr-json source folder")
+    parser.add_argument("--json-module", required=True, type=Path, help="tigr-json source folder for tigr-unit")
+    parser.add_argument("--modules", required=True, type=Path, help="daomai modules directory for the CLI build")
     parser.add_argument("--claude", default=shutil.which("claude"), help="the Claude Code command")
     parser.add_argument("--root", type=Path, default=default_root())
     args = parser.parse_args()
@@ -141,6 +142,7 @@ def main():
     try:
         args.daomai = args.daomai.resolve(strict=True)
         args.json_module = args.json_module.resolve(strict=True)
+        args.modules = args.modules.resolve(strict=True)
         root = args.root.resolve()
         check_compiler(args.daomai)
         assemble(args, root)

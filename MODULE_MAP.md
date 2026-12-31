@@ -8,11 +8,15 @@ Where each capability and file lives. What the toolkit is, how to install it and
 - Modules under `anything/wire/`, `anything/analysis/c/`, the Cargo modules in `anything/analysis/rust/` and some `cli/` and `mcp/` modules need `tigr_json` (vendored under `modules/`, recorded in `tigr.modules.lock`). The `from anything import ...` facade does not import them.
 - `anything/scan/` needs `tigr_fs` (with `tigr_win32` on Windows) and `tigr_xxhash`, and `tigr_json` for its report. Its `windows/` and `linux/` directories hold the bare `scan_host` module selected with `--path`. The facade does not import it.
 
+- `anything/index/` builds the project graph from the scan inventory and needs the `scan_host` directory. `cli/{linux,windows}/graph_host.tg` runs `tigrgraph`.
+- `anything/process/windows/` and `cli/windows/` declare kernel32 imports as `dll="kernel32"`: `tigr_win32` declares the same symbols with other parameter types, and DaoMai rejects two signatures for one library spelling.
+
 ## Capabilities
 
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Project inventory, hashes, image sizes and incremental index | CLI `scan`, `anything.scan.engine.scan_project` | `anything/scan/`, `cli/commands/scan_commands.tg` |
+| Project graph and impact queries through `tigrgraph` | CLI `graph` | `anything/index/`, `cli/commands/graph_commands.tg`, `cli/{linux,windows}/graph_host.tg` |
 | Rust crate discovery, module references, cycle grouping and port waves | CLI `analyze-rust`, `anything.analyze_rust_project` | `anything/analysis/rust/`, `anything/analysis/graph.tg` |
 | Cargo workspace inventory and ranked dependency waves | Native CLI `analyze-rust-workspace` | `cli/commands/cargo_analysis.tg`, `anything/analysis/rust/cargo_*.tg` |
 | C and C++ include scan, owner cycles and port starters | Native CLI `analyze-c` | `cli/commands/c_analysis.tg`, `anything/analysis/c/` |
@@ -30,13 +34,13 @@ Where each capability and file lives. What the toolkit is, how to install it and
 | Compare saved HTTP responses | CLI `diff-http` | `anything/record/http_response.tg`, `anything/plan/reports.tg` |
 | MCP tools over stdio | `tigr-anything-mcp` | `mcp/main.tg`, `mcp/session.tg`, `mcp/tools/` |
 | Python, Go and Rust unit adapters | `tigr-unit` | `adapters/`, `anything/wire/bridge_codec.tg` |
-| Portable toolkit bundle | `packaging/build_portable.py` | `packaging/` |
+| Portable toolkit bundle, built from the modules pinned in `tigr.modules.lock` | `packaging/build_portable.py --modules DIR`, checked by `tests/e2e/portable_toolkit.py` | `packaging/` |
 
 ## Tests
 
 | Path | Contents |
 | --- | --- |
-| `tests/unit/` | Tigr tests, run with `daomai run --path .`; `scan.tg` also needs `--path anything/scan/windows` or `linux` |
+| `tests/unit/` | Tigr tests, run with `daomai run --path .`; `scan.tg` and `graph_index.tg` also need `--path anything/scan/windows` or `linux`; `graph_commands.tg` is native only, needs a `--path cli/...` directory too and a `tigrgraph` executable |
 | `tests/e2e/` | Drivers for built executables, with Python or Go oracles |
 | `tests/hosts/{benchmark,process,profile}/{linux,windows}/` | Host files for unit tests, selected with `--path` |
 | `tests/fixtures/` | Owned fixtures |
@@ -68,6 +72,10 @@ Where each capability and file lives. What the toolkit is, how to install it and
 | `anything/analysis/rust/project.tg` | Discover conventional Rust crate modules and plan a dependency-first port. | built-in `fs`, `anything.analysis.graph`, `anything.plan.port_plan`, `anything.analysis.rust.scan` |
 | `anything/analysis/rust/scan.tg` | Conservative lexical facts for file-backed Rust modules. | None |
 | `anything/bench/benchmark.tg` | Behavior-checked elapsed-time comparison for native executable workloads. | `anything.record.cases`, `anything.record.comparison`, `anything.process.core.result` |
+| `anything/index/build.tg` | Nodes and `CONTAINS` edges from a scan inventory. | `anything.scan.model`, `anything.index.model`, `anything.index.imports` |
+| `anything/index/imports.tg` | `IMPORTS` edges from the Go, Python and Rust analyzers. | built-in `fs`, `anything.analysis.*`, `anything.plan.port_plan`, `anything.index.model` |
+| `anything/index/jsonl.tg` | `tigrgraph` JSON Lines and the build report. | `anything.index.*`, `anything.wire.json_wire` |
+| `anything/index/model.tg` | Graph records and coverage. | None |
 | `anything/library/call.tg` | Separate unit-call metadata from the byte streams observed by a process runner. | `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/recording.tg` | Versioned reference suites for signed-integer library calls. | built-in `fs`, `anything.library.call`, `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/verify.tg` | Compare observed signed-integer calls at a library API boundary. | `anything.record.comparison`, `anything.record.replay` |
@@ -110,6 +118,7 @@ Where each capability and file lives. What the toolkit is, how to install it and
 | `cli/commands/case_manifest.tg` | Read exact argv and stdin bytes from a JSON case manifest. | built-in `fs`, `anything.record.workflow`, `anything.wire.json_wire`, `tigr_json` |
 | `cli/commands/go_profile_capture.tg` | Collect a Go test or benchmark CPU profile and rank its sampled frames. | built-in `fs`, `anything`, `anything.process.core.result`, `cli.commands.go_profile_command`, `anything.wire.json_wire`, `cli.commands.portable_commands`, `workflow_host` |
 | `cli/commands/go_profile_command.tg` | Rank a saved Go CPU profile using the native migration CLI. | built-in `fs`, `anything`, `anything.wire.json_wire`, `cli.commands.portable_commands` |
+| `cli/commands/graph_commands.tg` | Build the graph and forward queries to `tigrgraph`. | `anything.index.*`, `anything.scan.*`, `anything.wire.json_wire`, `graph_host`, `scan_host`, `tigr_json` |
 | `cli/commands/http_case_manifest.tg` | Validate HTTP case manifests and construct literal requests. | built-in `fs`, `anything.record.workflow`, `cli.commands.case_manifest`, `anything.wire.json_wire`, `tigr_json` |
 | `cli/commands/http_commands.tg` | Record stable HTTP cases and replay their saved wire requests. | built-in `fs`, `anything`, `anything.record.workflow`, `anything.process.core.result`, `anything.record.recording`, `cli.commands.http_case_manifest`, `http_io`, `cli.commands.http_flow`, `cli.commands.http_normalization`, `cli.commands.http_seed`, `workflow_host`, `http_service` |
 | `cli/commands/http_flow.tg` | Validate sequential HTTP bindings and resolve them within one sweep. | `anything`, `anything.record.workflow`, `cli.commands.http_flow_json`, `anything.wire.json_wire`, `tigr_json` |
@@ -123,12 +132,13 @@ Where each capability and file lives. What the toolkit is, how to install it and
 | `cli/commands/portable_commands.tg` | Native entry point for inspecting and verifying Tigr ports. | `anything`, `anything.plan.reports` |
 | `cli/commands/scan_commands.tg` | Parse the `scan` flags and print the inventory report. | `anything.scan.engine`, `anything.scan.model`, `anything.scan.report`, `scan_host` |
 | `cli/commands/profile_commands.tg` | Run and report a Python source workload through the native migration CLI. | `anything`, `anything.wire.python_profile_json`, `cli.commands.portable_commands`, `workflow_host` |
+| `cli/linux/graph_host.tg`, `cli/windows/graph_host.tg` | Run `tigrgraph` and read `TIGRGRAPH`. | `anything.process.*`, built-in `mem` (Linux), `win32.process` (Windows) |
 | `cli/linux/http_io.tg` | glibc byte I/O and executable discovery for the local HTTP worker. | built-in `mem` |
 | `cli/linux/http_service.tg` | Linux service lifetime in the native CLI's dedicated subreaper. | built-in `mem`, `anything.process.linux.process`, `anything.process.linux.tree` |
 | `cli/linux/http_workspace_io.tg` | Linux path resolution and exclusive seed-file transfer. | built-in `mem`, `anything.process.linux.process`, `anything.wire.json_wire` |
 | `cli/linux/workflow_host.tg` | Native Linux actions for the port workflow. | `anything.process.linux.benchmark`, `anything.process.linux.cli`, `anything.process.linux.library`, `anything.process.linux.process`, `anything.process.linux.profile` |
-| `cli/main.tg` | Portable entry point for read-only migration commands. | built-in `sys`, `cli.commands.portable_commands`, `cli.commands.scan_commands` |
-| `cli/native.tg` | Native entry point for recording, replaying and gating CLI ports. | built-in `fs`, built-in `sys`, `anything`, `cli.commands.c_analysis`, `cli.commands.case_manifest`, `cli.commands.cargo_analysis`, `cli.commands.library_commands`, `cli.commands.portable_commands`, `workflow_host`, `anything.wire.toolkit_version`, `cli.commands.profile_commands`, `cli.commands.go_profile_command`, `cli.commands.go_profile_capture`, `cli.commands.http_case_manifest`, `cli.commands.http_seed`, `cli.commands.http_commands`, `cli.commands.http_worker` |
+| `cli/main.tg` | Portable entry point for read-only migration commands. | built-in `sys`, `cli.commands.portable_commands`, `cli.commands.scan_commands`, `cli.commands.graph_commands` |
+| `cli/native.tg` | Native entry point for recording, replaying and gating CLI ports. | built-in `fs`, built-in `sys`, `anything`, `cli.commands.c_analysis`, `cli.commands.case_manifest`, `cli.commands.cargo_analysis`, `cli.commands.library_commands`, `cli.commands.portable_commands`, `workflow_host`, `anything.wire.toolkit_version`, `cli.commands.profile_commands`, `cli.commands.go_profile_command`, `cli.commands.go_profile_capture`, `cli.commands.http_case_manifest`, `cli.commands.http_seed`, `cli.commands.http_commands`, `cli.commands.http_worker`, `cli.commands.scan_commands`, `cli.commands.graph_commands` |
 | `cli/windows/http_io.tg` | Windows byte I/O and executable discovery for the local HTTP worker. | built-in `mem` |
 | `cli/windows/http_service.tg` | Windows service lifetime under a private Job Object. | built-in `mem`, `anything.process.windows.process`, `anything.process.windows.job` |
 | `cli/windows/http_workspace_io.tg` | Windows path resolution and exclusive seed-file transfer. | built-in `mem`, `anything.process.windows.process`, `http_io` |

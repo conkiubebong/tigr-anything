@@ -51,7 +51,7 @@ def _errno_location() -> int:
 
 
 @extern("C", dll="libc.so.6", name="clock_gettime")
-def _clock(clock_id: int, timespec: int) -> i32:
+def _clock(clock_id: i32, timespec: int) -> i32:
     pass
 
 
@@ -67,7 +67,7 @@ def tree_errno() -> int:
 
 def monotonic_ms(block: int) -> int:
     """Read monotonic milliseconds into a two-word scratch timespec; return -1 on error."""
-    if _clock(1, block) != i32(0):
+    if _clock(i32(1), block) != i32(0):
         return -1
     return mem.read_i64(block) * 1000 + mem.read_i64(block + 8) // 1000000
 

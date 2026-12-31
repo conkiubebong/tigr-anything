@@ -1,0 +1,61 @@
+"""Build a project graph from a scan inventory and the lexical analyzers."""
+
+from anything.scan.model import ScanFile, ScanInventory
+from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
+from anything.index.imports import add_go_imports, add_python_imports, add_rust_imports
+
+
+def _code_language(language: str) -> bool:
+    return language in ["tigr", "rust", "go", "python", "c", "cpp", "zig", "lua", "ruby", "php", "java", "kotlin",
+                        "csharp", "javascript", "typescript", "jsx", "tsx", "vue", "svelte", "shell", "powershell",
+                        "batch", "sql", "glsl", "hlsl", "wgsl", "html", "css", "scss"]
+
+
+def extracts_imports(language: str) -> bool:
+    """True for the languages whose imports become edges."""
+    return language in ["go", "python", "rust"]
+
+
+def build_graph(inventory: ScanInventory) -> ProjectGraph:
+    """One `workspace` node that CONTAINS a `file` or `asset` node per inventory file, plus
+    the IMPORTS edges of Go, Python and Rust. Build output is counted and left out; vendor
+    files are listed with status `vendor` and never analyzed."""
+    graph: ProjectGraph = ProjectGraph(inventory.root)
+    trimmed: str = inventory.root.rstrip("/")
+    graph.add_node(GraphNode("workspace", "workspace", trimmed[trimmed.rfind("/") + 1:], "", "", ""))
+    go_files: list[str] = []
+    go_modules: list[str] = []
+    python_files: list[str] = []
+    rust_files: list[str] = []
+    for file in inventory.files:
+        if file.kind == "build-output":
+            graph.omitted_build_output += 1
+            continue
+        name: str = file.path[file.path.rfind("/") + 1:]
+        kind: str = "asset" if file.kind in ["asset", "binary"] else "file"
+        graph.add_node(GraphNode("file:" + file.path, kind, name, file.path, file.hash, file.kind))
+        graph.add_edge("workspace", "file:" + file.path, "CONTAINS", "static")
+        if file.kind == "vendor":
+            continue
+        if name == "go.mod":
+            go_modules.append(file.path)
+        if not _code_language(file.language):
+            continue
+        if file.language not in graph.coverage:
+            graph.coverage[file.language] = LanguageCoverage(file.language)
+        graph.coverage[file.language].files += 1
+        if file.note != "":
+            continue
+        if file.language == "go" and file.path.endswith(".go"):
+            go_files.append(file.path)
+        elif file.language == "python" and file.path.endswith(".py"):
+            python_files.append(file.path)
+        elif file.language == "rust":
+            rust_files.append(file.path)
+    if len(go_files) > 0:
+        add_go_imports(graph, go_files, go_modules)
+    if len(python_files) > 0:
+        add_python_imports(graph, python_files)
+    if len(rust_files) > 0:
+        add_rust_imports(graph, rust_files)
+    return graph

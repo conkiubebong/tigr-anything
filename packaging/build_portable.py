@@ -14,6 +14,8 @@ import zipfile
 
 
 SOURCE = Path(__file__).resolve().parents[1]
+# Every Tigr module the native CLI and MCP server are built from.
+MODULES = ("tigr_json", "tigr_fs", "tigr_win32", "tigr_xxhash")
 
 
 def host():
@@ -60,11 +62,43 @@ def _json(values):
     return (json.dumps(values, sort_keys=True, indent=2) + "\n").encode()
 
 
-def _build(compiler, source, runtime, entry, adapter, executable):
-    arguments = [
-        str(compiler), "build", entry, "--path", ".",
-        "--path", adapter, "--release", "-o", str(executable),
-    ]
+def locked_modules():
+    """Version and archive SHA-256 of each bundled module, from tigr.modules.lock."""
+    text = (SOURCE / "tigr.modules.lock").read_text(encoding="utf-8")
+    locked = {}
+    for block in text.split("[[package]]")[1:]:
+        fields = dict(re.findall(r'^(\w+) = "([^"]*)"', block, re.MULTILINE))
+        locked[fields.get("name")] = fields
+    missing = [name for name in MODULES if name not in locked]
+    if missing:
+        raise ValueError(f"tigr.modules.lock does not pin {', '.join(missing)}")
+    return locked
+
+
+def module_payload(folder):
+    """Source digest and license files of one installed module."""
+    if not folder.is_dir():
+        raise FileNotFoundError(f"missing module {folder}; run daomai install")
+    digest = hashlib.sha256()
+    licenses = {}
+    # Deeper files sort last here, so the license next to the sources wins over the root copy.
+    files = sorted((path for path in folder.rglob("*") if path.is_file() and "__tgcache__" not in path.parts),
+                   key=lambda path: (len(path.parts), path.relative_to(folder).as_posix()))
+    for path in files:
+        content = path.read_bytes()
+        digest.update(path.relative_to(folder).as_posix().encode() + b"\0" + hashlib.sha256(content).digest())
+        if path.name.startswith("LICENSE"):
+            licenses[path.name] = content
+    if not licenses:
+        raise FileNotFoundError(f"missing license in {folder}")
+    return digest.hexdigest(), licenses
+
+
+def _build(compiler, source, runtime, entry, adapters, executable):
+    arguments = [str(compiler), "build", entry, "--path", "."]
+    for adapter in adapters:
+        arguments.extend(["--path", adapter])
+    arguments.extend(["--release", "-o", str(executable)])
     if runtime:
         arguments.extend(["--path", str(runtime)])
     subprocess.run(arguments, cwd=source, check=True)
@@ -75,18 +109,18 @@ def _bundle(args, target, platform_dir, suffix, work):
     src.mkdir()
     for component in ("anything", "cli", "mcp"):
         shutil.copytree(SOURCE / component, src / component)
-    json_path = args.json_module / "tigr_json.tg"
-    if not json_path.is_file():
-        json_path = args.json_module / "tigr_json" / "__init__.tg"
-    if not json_path.is_file():
-        raise FileNotFoundError(f"missing tigr_json source in {args.json_module}")
-    license_path = args.json_module / "LICENSE"
-    if not license_path.is_file():
-        license_path = args.json_module / "tigr_json" / "LICENSE"
-    if not license_path.is_file():
-        raise FileNotFoundError(f"missing tigr_json license in {args.json_module}")
-    json_source = json_path.read_bytes()
-    (src / "tigr_json.tg").write_bytes(json_source)
+    # The lock file makes daomai search src/modules.
+    shutil.copyfile(SOURCE / "tigr.modules.lock", src / "tigr.modules.lock")
+    locked = locked_modules()
+    modules = {}
+    license_members = {}
+    for name in MODULES:
+        source_digest, licenses = module_payload(args.modules / name)
+        shutil.copytree(args.modules / name, src / "modules" / name, ignore=shutil.ignore_patterns("__tgcache__"))
+        modules[name] = {"version": locked[name]["version"], "archive_sha256": locked[name]["sha256"],
+                         "source_sha256": source_digest}
+        for file_name, content in licenses.items():
+            license_members[f"licenses/{name.replace('_', '-')}/{file_name}"] = content
     (src / "anything/wire/toolkit_version.tg").write_text(
         f'TOOLKIT_VERSION: str = "{args.version}"\n', encoding="utf-8"
     )
@@ -99,8 +133,9 @@ def _bundle(args, target, platform_dir, suffix, work):
     ).strip()
     cli = work / f"tigr-anything{suffix}"
     mcp = work / f"tigr-anything-mcp{suffix}"
-    _build(args.daomai, src, args.runtime, "cli/native.tg", f"cli/{platform_dir}", cli)
-    _build(args.daomai, src, args.runtime, "mcp/main.tg", f"mcp/{platform_dir}", mcp)
+    _build(args.daomai, src, args.runtime, "cli/native.tg",
+           (f"cli/{platform_dir}", f"anything/scan/{platform_dir}"), cli)
+    _build(args.daomai, src, args.runtime, "mcp/main.tg", (f"mcp/{platform_dir}",), mcp)
 
     manifest = json.loads((SOURCE / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
     manifest["version"] = args.version
@@ -113,7 +148,7 @@ def _bundle(args, target, platform_dir, suffix, work):
         f"bin/{mcp.name}": mcp.read_bytes(),
         "LICENSE-APACHE": (SOURCE / "LICENSE-APACHE").read_bytes(),
         "LICENSE-MIT": (SOURCE / "LICENSE-MIT").read_bytes(),
-        "licenses/tigr-json-MIT": license_path.read_bytes(),
+        **license_members,
         "skills/tigr-anything/SKILL.md": (SOURCE / "skills/tigr-anything/SKILL.md").read_bytes(),
         "README.md": (SOURCE / "packaging/PORTABLE.md").read_bytes(),
     }
@@ -131,7 +166,7 @@ def _bundle(args, target, platform_dir, suffix, work):
         "target": target,
         "source_commit": source_commit,
         "compiler": compiler_version,
-        "json_source_sha256": hashlib.sha256(json_source).hexdigest(),
+        "modules": modules,
         "files": {name: hashlib.sha256(content).hexdigest() for name, content in members.items()},
     })
     return members
@@ -142,7 +177,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--daomai", required=True, type=Path)
-    parser.add_argument("--json-module", required=True, type=Path, help="tigr-json source directory (legacy tigr_json.tg or tigr_json/__init__.tg)")
+    parser.add_argument("--modules", required=True, type=Path,
+                        help="modules directory that daomai install filled with the versions in tigr.modules.lock")
     parser.add_argument("--runtime", type=Path, help="additional native runtime search directory")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -151,7 +187,7 @@ def main():
     try:
         target, platform_dir, suffix = host()
         args.daomai = args.daomai.resolve(strict=True)
-        args.json_module = args.json_module.resolve(strict=True)
+        args.modules = args.modules.resolve(strict=True)
         if args.runtime:
             args.runtime = args.runtime.resolve(strict=True)
         output = args.output.resolve()

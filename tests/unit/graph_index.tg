@@ -1,0 +1,117 @@
+"""Project graph nodes, edges, provenance, coverage and JSONL records.
+
+daomai run --path . --path anything/scan/windows tests/unit/graph_index.tg -- <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.index.build import build_graph
+from anything.index.jsonl import edge_line, graph_jsonl, graph_summary, node_line
+from anything.index.model import GraphEdge, GraphNode, ProjectGraph
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanOptions
+from anything.wire.json_wire import framed_object, utf8_bytes
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def put(root: str, path: str, text: str) -> None:
+    create_dir_all((root + "/" + path)[:(root + "/" + path).rfind("/")])
+    write_atomic(root + "/" + path, utf8_bytes(text))
+
+
+def fixture(root: str) -> None:
+    put(root, "go.mod", "module example.com/m\n\ngo 1.22\n")
+    put(root, "main.go", "package main\n\nimport (\n\t\"fmt\"\n\t\"example.com/m/util\"\n\t\"example.com/m/gone\"\n)\n\nfunc main() { fmt.Println(util.F()) }\n")
+    put(root, "util/util.go", "package util\n\nfunc F() int { return 1 }\n")
+    put(root, "util/util_test.go", "package util\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {}\n")
+    put(root, "pkg/__init__.py", "")
+    put(root, "pkg/a.py", "import os\nfrom pkg import b\n")
+    put(root, "pkg/b.py", "def g():\n    return 2\n")
+    put(root, "tests/test_a.py", "from pkg import a\n")
+    put(root, "crate/Cargo.toml", "[package]\nname = \"c\"\n")
+    put(root, "crate/src/lib.rs", "pub mod one;\npub mod two;\n")
+    put(root, "crate/src/one.rs", "use crate::two::f;\npub fn g() { f() }\n")
+    put(root, "crate/src/two.rs", "pub fn f() {}\n")
+    put(root, "crate/loose.rs", "pub fn alone() {}\n")
+    put(root, "app.tg", "from util import f\n")
+    put(root, "logo.svg", "<svg width='1' height='1'/>")
+    put(root, "vendor/x.py", "from pkg import a\n")
+    put(root, "build/out.txt", "built")
+
+
+def has(graph: ProjectGraph, source: str, target: str, kind: str, provenance: str) -> bool:
+    for edge in graph.edges:
+        if edge.source == source and edge.target == target and edge.kind == kind and edge.provenance == provenance:
+            return True
+    return False
+
+
+def kind_of(graph: ProjectGraph, key: str) -> str:
+    for node in graph.nodes:
+        if node.key == key:
+            return node.kind
+    return ""
+
+
+def relations(graph: ProjectGraph) -> None:
+    check(kind_of(graph, "workspace") == "workspace", "workspace node")
+    check(kind_of(graph, "file:pkg/a.py") == "file", "file node")
+    check(kind_of(graph, "file:logo.svg") == "asset", "asset node")
+    check(kind_of(graph, "file:vendor/x.py") == "file", "vendor node")
+    check(kind_of(graph, "file:build/out.txt") == "" and graph.omitted_build_output == 1, "build output omitted")
+    check(has(graph, "workspace", "file:app.tg", "CONTAINS", "static"), "workspace contains")
+    check(has(graph, "package:util", "file:util/util.go", "CONTAINS", "static"), "package contains")
+    check(not has(graph, "package:util", "file:util/util_test.go", "CONTAINS", "static"), "test outside package")
+    check(has(graph, "file:main.go", "package:util", "IMPORTS", "static"), "go import")
+    check(has(graph, "file:util/util_test.go", "package:util", "IMPORTS", "inferred"), "go test import")
+    check(has(graph, "file:pkg/a.py", "file:pkg/b.py", "IMPORTS", "inferred"), "python import")
+    check(has(graph, "file:tests/test_a.py", "file:pkg/a.py", "IMPORTS", "inferred"), "python test import")
+    check(has(graph, "file:crate/src/lib.rs", "file:crate/src/one.rs", "IMPORTS", "inferred"), "rust mod")
+    check(has(graph, "file:crate/src/one.rs", "file:crate/src/two.rs", "IMPORTS", "inferred"), "rust use")
+    for edge in graph.edges:
+        check(edge.provenance != "verified", "nothing is verified")
+        check(edge.source != "file:vendor/x.py" and edge.source != "file:app.tg", "vendor and tigr have no imports")
+
+
+def coverage(graph: ProjectGraph) -> None:
+    check(graph.coverage["go"].analyzed == 3 and graph.coverage["go"].unresolved == 1, "go coverage")
+    check(graph.coverage["rust"].files == 4 and graph.coverage["rust"].analyzed == 3, "rust coverage")
+    check(graph.coverage["python"].analyzed == 3, "python coverage")
+    check(graph.coverage["tigr"].analyzed == 0, "tigr coverage")
+    summary: str = "{" + graph_summary(graph) + "}"
+    framed_object(summary)
+    check("\"noImportEdges\":[\"tigr\"]" in summary, "languages without edges are named: " + summary)
+    check("\"language\":\"rust\",\"status\":\"partial\"" in summary, "partial language")
+
+
+def records() -> None:
+    node: GraphNode = GraphNode("file:a \"b\"", "file", "a", "", "", "")
+    check(node_line(node) == "{\"type\":\"node\",\"key\":\"file:a \\\"b\\\"\",\"kind\":\"file\",\"name\":\"a\"}", node_line(node))
+    edge: GraphEdge = GraphEdge("a", "b", "IMPORTS", "static")
+    check(edge_line(edge) == "{\"type\":\"edge\",\"source\":\"a\",\"target\":\"b\",\"kind\":\"IMPORTS\",\"provenance\":\"static\"}", edge_line(edge))
+
+
+def main(work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    try:
+        fixture(work + "/project")
+        records()
+        first: str = ""
+        for round in range(20):
+            graph: ProjectGraph = build_graph(scan_project(work + "/project", ScanOptions()))
+            relations(graph)
+            coverage(graph)
+            text: str = graph_jsonl(graph)
+            if round == 0:
+                first = text
+            check(text == first, "deterministic output")
+        print("graph index tests passed")
+    finally:
+        remove_all(work)
+
+
+main(sys.argv[len(sys.argv) - 1])

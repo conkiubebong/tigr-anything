@@ -1,0 +1,148 @@
+"""Turn the lexical Go, Python and Rust analyzers into `IMPORTS` edges. No source is executed.
+
+Go import paths are matched against the module path that `go.mod` declares (`static`).
+Python module resolution and Rust `use` paths are lexical guesses (`inferred`)."""
+
+import fs
+from anything.analysis.go.scan import GoFacts, go_module_path, scan_go
+from anything.analysis.python.project import analyze_python_project
+from anything.analysis.rust.project import analyze_rust_project, RustPortPlan
+from anything.plan.port_plan import PythonPortPlan
+from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
+
+
+def _parent(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def _join(left: str, right: str) -> str:
+    if left == "":
+        return right
+    if right == "":
+        return left
+    return left + "/" + right
+
+
+def _file_key(path: str) -> str:
+    return "file:" + path
+
+
+def _go_package(graph: ProjectGraph, directory: str, name: str) -> str:
+    shown: str = directory if directory != "" else "."
+    key: str = "package:" + shown
+    graph.add_node(GraphNode(key, "package", name, directory, "", "go"))
+    return key
+
+
+def add_go_imports(graph: ProjectGraph, files: list[str], manifests: list[str]) -> None:
+    """Link every Go file to the packages it imports from its own module. `manifests` are the
+    `go.mod` paths; a file belongs to the nearest one above it."""
+    coverage: LanguageCoverage = graph.coverage["go"]
+    modules: dict[str, str] = {}
+    for manifest in manifests:
+        try:
+            modules[_parent(manifest)] = go_module_path(fs.read_text(graph.root + "/" + manifest))
+        except ValueError as error:
+            coverage.errors.append(manifest + ": " + str(error))
+        except OSError as error:
+            coverage.errors.append(manifest + ": " + str(error))
+    facts: dict[str, GoFacts] = {}
+    owners: dict[str, str] = {}
+    packages: set[str] = set()
+    for path in files:
+        base: str = _parent(path)
+        while base != "" and base not in modules:
+            base = _parent(base)
+        if base not in modules:
+            continue
+        try:
+            found: GoFacts = scan_go(fs.read_text(graph.root + "/" + path))
+        except ValueError as error:
+            coverage.errors.append(path + ": " + str(error))
+            continue
+        except OSError as error:
+            coverage.errors.append(path + ": " + str(error))
+            continue
+        coverage.analyzed += 1
+        facts[path] = found
+        owners[path] = base
+        if not path.endswith("_test.go"):
+            directory: str = _parent(path)
+            inside: str = directory[len(base):]
+            if inside.startswith("/"):
+                inside = inside[1:]
+            key: str = _go_package(graph, directory, _join(modules[base], inside))
+            graph.add_edge(key, _file_key(path), "CONTAINS", "static")
+            packages.add(key)
+    for path in files:
+        if path not in facts:
+            continue
+        base: str = owners[path]
+        module: str = modules[base]
+        for imported in facts[path].imports:
+            if imported != module and not imported.startswith(module + "/"):
+                continue
+            directory: str = base if imported == module else _join(base, imported[len(module) + 1:])
+            key: str = "package:" + (directory if directory != "" else ".")
+            if key not in packages:
+                coverage.unresolved += 1
+            elif graph.add_edge(_file_key(path), key, "IMPORTS", "static"):
+                coverage.imports += 1
+        # A test depends on its own package without importing it.
+        own: str = "package:" + (_parent(path) if _parent(path) != "" else ".")
+        if path.endswith("_test.go") and own in packages:
+            if graph.add_edge(_file_key(path), own, "IMPORTS", "inferred"):
+                coverage.imports += 1
+
+
+def add_python_imports(graph: ProjectGraph, files: list[str]) -> None:
+    """Link Python files through the project planner, with the root as import base. Test files
+    get edges to the production files they import."""
+    coverage: LanguageCoverage = graph.coverage["python"]
+    try:
+        plan: PythonPortPlan = analyze_python_project(graph.root, "", files, [])
+        for unit in plan.units:
+            coverage.analyzed += 1
+            coverage.unresolved += len(unit.unresolved_imports)
+            for dependency in unit.dependencies:
+                if graph.add_edge(_file_key(unit.path), _file_key(dependency), "IMPORTS", "inferred"):
+                    coverage.imports += 1
+            for test in unit.test_references:
+                if graph.add_edge(_file_key(test), _file_key(unit.path), "IMPORTS", "inferred"):
+                    coverage.imports += 1
+    except ValueError as error:
+        coverage.errors.append(str(error))
+    except OSError as error:
+        coverage.errors.append(str(error))
+
+
+def add_rust_imports(graph: ProjectGraph, files: list[str]) -> None:
+    """Analyze each crate that has `src/lib.rs` or `src/main.rs`. Files no crate reaches keep
+    no import edges."""
+    coverage: LanguageCoverage = graph.coverage["rust"]
+    reached: set[str] = set()
+    for path in files:
+        if not (path == "src/lib.rs" or path == "src/main.rs" or path.endswith("/src/lib.rs") or path.endswith("/src/main.rs")):
+            continue
+        crate: str = _parent(_parent(path))
+        entry: str = path if crate == "" else path[len(crate) + 1:]
+        try:
+            plan: RustPortPlan = analyze_rust_project(_join(graph.root, crate), entry)
+            for unit in plan.units:
+                source: str = _join(crate, unit.path)
+                if source not in reached:
+                    reached.add(source)
+                    coverage.unresolved += len(unit.unresolved)
+                for dependency in unit.dependencies:
+                    if graph.add_edge(_file_key(source), _file_key(_join(crate, dependency)), "IMPORTS", "inferred"):
+                        coverage.imports += 1
+        except ValueError as error:
+            coverage.errors.append(path + ": " + str(error))
+        except OSError as error:
+            coverage.errors.append(path + ": " + str(error))
+    for path in files:
+        if path in reached:
+            coverage.analyzed += 1

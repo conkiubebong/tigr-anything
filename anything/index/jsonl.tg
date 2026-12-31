@@ -1,0 +1,95 @@
+"""The `tigrgraph` input format and the `tigr-anything/graph-build@1` report."""
+
+from anything.index.build import extracts_imports
+from anything.index.model import GraphEdge, GraphNode, LanguageCoverage, ProjectGraph
+from anything.wire.json_wire import json_string
+
+
+def node_line(node: GraphNode) -> str:
+    """One node record. Empty optional fields are left out."""
+    text: str = "{\"type\":\"node\",\"key\":" + json_string(node.key) + ",\"kind\":" + json_string(node.kind)
+    if node.name != "":
+        text += ",\"name\":" + json_string(node.name)
+    if node.path != "":
+        text += ",\"path\":" + json_string(node.path)
+    if node.hash != "":
+        text += ",\"hash\":" + json_string(node.hash)
+    if node.status != "":
+        text += ",\"status\":" + json_string(node.status)
+    return text + "}"
+
+
+def edge_line(edge: GraphEdge) -> str:
+    """One edge record."""
+    text: str = "{\"type\":\"edge\",\"source\":" + json_string(edge.source) + ",\"target\":" + json_string(edge.target)
+    return text + ",\"kind\":" + json_string(edge.kind) + ",\"provenance\":" + json_string(edge.provenance) + "}"
+
+
+def graph_jsonl(graph: ProjectGraph) -> str:
+    """All nodes, then all edges, one per line."""
+    lines: list[str] = []
+    for node in graph.nodes:
+        lines.append(node_line(node))
+    for edge in graph.edges:
+        lines.append(edge_line(edge))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _counts(keys: list[str]) -> str:
+    totals: dict[str, int] = {}
+    names: list[str] = []
+    for key in keys:
+        if key not in totals:
+            totals[key] = 0
+            names.append(key)
+        totals[key] += 1
+    names.sort()
+    output: list[str] = []
+    for name in names:
+        output.append(json_string(name) + ":" + str(totals[name]))
+    return "{" + ",".join(output) + "}"
+
+
+def _language(coverage: LanguageCoverage) -> str:
+    status: str = "not-extracted"
+    if extracts_imports(coverage.language):
+        status = "extracted"
+        if coverage.analyzed < coverage.files or len(coverage.errors) > 0:
+            status = "partial"
+        if coverage.analyzed == 0:
+            status = "failed" if len(coverage.errors) > 0 else "not-extracted"
+    errors: list[str] = []
+    for number in range(min(len(coverage.errors), 10)):
+        errors.append(json_string(coverage.errors[number]))
+    text: str = "{\"language\":" + json_string(coverage.language) + ",\"status\":" + json_string(status)
+    text += ",\"files\":" + str(coverage.files) + ",\"analyzed\":" + str(coverage.analyzed)
+    text += ",\"imports\":" + str(coverage.imports) + ",\"unresolved\":" + str(coverage.unresolved)
+    return text + ",\"errorCount\":" + str(len(coverage.errors)) + ",\"errors\":[" + ",".join(errors) + "]}"
+
+
+def graph_summary(graph: ProjectGraph) -> str:
+    """The members of the build report that describe the graph, without the braces."""
+    node_kinds: list[str] = []
+    for node in graph.nodes:
+        node_kinds.append(node.kind)
+    edge_kinds: list[str] = []
+    provenance: list[str] = []
+    for edge in graph.edges:
+        edge_kinds.append(edge.kind)
+        provenance.append(edge.provenance)
+    names: list[str] = []
+    for name in graph.coverage:
+        names.append(name)
+    names.sort()
+    languages: list[str] = []
+    missing: list[str] = []
+    for name in names:
+        languages.append(_language(graph.coverage[name]))
+        if graph.coverage[name].analyzed == 0:
+            missing.append(json_string(name))
+    text: str = "\"nodes\":" + str(len(graph.nodes)) + ",\"edges\":" + str(len(graph.edges))
+    text += ",\"nodeKinds\":" + _counts(node_kinds) + ",\"edgeKinds\":" + _counts(edge_kinds)
+    text += ",\"provenance\":" + _counts(provenance)
+    text += ",\"omittedBuildOutput\":" + str(graph.omitted_build_output)
+    return text + ",\"noImportEdges\":[" + ",".join(missing) + "],\"languages\":[" + ",".join(languages) + "]"

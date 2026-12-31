@@ -16,7 +16,7 @@ def _stat(fd: i32, info: int) -> i32:
 
 
 @extern("C", dll="libc.so.6", name="mkdir")
-def _mkdir(path: int, mode: i32) -> i32:
+def _mkdir(path: int, mode: u32) -> i32:
     pass
 
 
@@ -62,7 +62,7 @@ def create_seed_directory(path: str) -> None:
     """Create one missing private subdirectory."""
     name: int = _c_string(path)
     try:
-        if _mkdir(name, i32(448)) != i32(0):
+        if _mkdir(name, u32(448)) != i32(0):
             raise OSError("cannot create HTTP seed directory: " + path)
     finally:
         _free(name)

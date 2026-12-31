@@ -5,17 +5,17 @@ from anything.process.windows.process import _capture_stream, _close, _open, _wi
 from http_io import wide_path_text
 
 
-@extern("C", dll="kernel32.dll", name="GetFinalPathNameByHandleW")
+@extern("C", dll="kernel32", name="GetFinalPathNameByHandleW")
 def _final_name(handle: int, buffer: int, size: u32, flags: u32) -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetFileType")
+@extern("C", dll="kernel32", name="GetFileType")
 def _file_type(handle: int) -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="CreateDirectoryW")
+@extern("C", dll="kernel32", name="CreateDirectoryW")
 def _mkdir(path: int, attributes: int) -> i32:
     pass
 

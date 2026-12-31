@@ -6,108 +6,108 @@ from anything.process.core.result import MAX_STREAM_BYTES, ProcessResult, Proces
 from anything.process.windows.job import open_job, start_job_process, wait_job
 
 
-@extern("C", dll="kernel32.dll", name="GetLastError")
+@extern("C", dll="kernel32", name="GetLastError")
 def _last_error() -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetTempPathW")
+@extern("C", dll="kernel32", name="GetTempPathW")
 def _temp_path(size: int, address: int) -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetTempFileNameW")
+@extern("C", dll="kernel32", name="GetTempFileNameW")
 def _temp_file(directory: int, prefix: int, unique: int, address: int) -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="DeleteFileW")
+@extern("C", dll="kernel32", name="DeleteFileW")
 def _delete(path: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="CreateFileW")
+@extern("C", dll="kernel32", name="CreateFileW")
 def _open(path: int, access: int, share: int, security: int, disposition: int, flags: int, template: int) -> int:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="CloseHandle")
+@extern("C", dll="kernel32", name="CloseHandle")
 def _close(handle: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="WriteFile")
+@extern("C", dll="kernel32", name="WriteFile")
 def _write(handle: int, data: int, count: int, written: int, overlapped: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="ReadFile")
+@extern("C", dll="kernel32", name="ReadFile")
 def _read(handle: int, data: int, count: int, received: int, overlapped: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="SetFilePointerEx")
+@extern("C", dll="kernel32", name="SetFilePointerEx")
 def _seek(handle: int, offset: int, new_position: int, method: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetFileSizeEx")
+@extern("C", dll="kernel32", name="GetFileSizeEx")
 def _size(handle: int, size: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="InitializeProcThreadAttributeList")
+@extern("C", dll="kernel32", name="InitializeProcThreadAttributeList")
 def _init_attributes(attributes: int, count: int, flags: int, size: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="UpdateProcThreadAttribute")
+@extern("C", dll="kernel32", name="UpdateProcThreadAttribute")
 def _update_attribute(attributes: int, flags: int, key: int, value: int, size: int, old: int, received: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="DeleteProcThreadAttributeList")
+@extern("C", dll="kernel32", name="DeleteProcThreadAttributeList")
 def _delete_attributes(attributes: int) -> None:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="CreateProcessW")
+@extern("C", dll="kernel32", name="CreateProcessW")
 def _create(application: int, command: int, process_security: int, thread_security: int, inherit: int,
             flags: int, environment: int, directory: int, startup: int, process_info: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="WaitForSingleObject")
+@extern("C", dll="kernel32", name="WaitForSingleObject")
 def _wait(handle: int, timeout: int) -> u32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetExitCodeProcess")
+@extern("C", dll="kernel32", name="GetExitCodeProcess")
 def _exit_code(handle: int, code: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetProcessTimes")
+@extern("C", dll="kernel32", name="GetProcessTimes")
 def _process_times(handle: int, created: int, exited: int, kernel: int, user: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="K32GetProcessMemoryInfo")
+@extern("C", dll="kernel32", name="K32GetProcessMemoryInfo")
 def _process_memory(handle: int, counters: int, size: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="TerminateProcess")
+@extern("C", dll="kernel32", name="TerminateProcess")
 def _terminate(handle: int, code: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="MoveFileExW")
+@extern("C", dll="kernel32", name="MoveFileExW")
 def _move(source: int, destination: int, flags: int) -> i32:
     pass
 
 
-@extern("C", dll="kernel32.dll", name="GetCurrentProcessId")
+@extern("C", dll="kernel32", name="GetCurrentProcessId")
 def _pid() -> u32:
     pass
 

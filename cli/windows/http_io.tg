@@ -3,7 +3,7 @@
 import mem
 
 
-@extern("C", dll="kernel32.dll", name="GetModuleFileNameW")
+@extern("C", dll="kernel32", name="GetModuleFileNameW")
 def _module_name(image: int, buffer: int, size: u32) -> u32:
     pass
 

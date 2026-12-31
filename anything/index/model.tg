@@ -1,0 +1,89 @@
+"""Records of a project graph. Pure data with no file access."""
+
+
+class GraphNode:
+    """A workspace, package, file or asset. `key` is unique in the graph."""
+    key: str
+    kind: str
+    name: str
+    path: str
+    hash: str
+    status: str
+
+    def __init__(self, key: str, kind: str, name: str, path: str, hash: str, status: str) -> None:
+        self.key = key
+        self.kind = kind
+        self.name = name
+        self.path = path
+        self.hash = hash
+        self.status = status
+
+
+class GraphEdge:
+    """A `CONTAINS` or `IMPORTS` relation. `provenance` is `static` for a fact stated by the
+    project itself and `inferred` for a lexical resolution that a build could overrule."""
+    source: str
+    target: str
+    kind: str
+    provenance: str
+
+    def __init__(self, source: str, target: str, kind: str, provenance: str) -> None:
+        self.source = source
+        self.target = target
+        self.kind = kind
+        self.provenance = provenance
+
+
+class LanguageCoverage:
+    """What import extraction reached for one language."""
+    language: str
+    files: int
+    analyzed: int
+    imports: int
+    unresolved: int
+    errors: list[str]
+
+    def __init__(self, language: str) -> None:
+        self.language = language
+        self.files = 0
+        self.analyzed = 0
+        self.imports = 0
+        self.unresolved = 0
+        self.errors = []
+
+
+class ProjectGraph:
+    """Nodes and edges in a deterministic order, without duplicates."""
+    root: str
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    coverage: dict[str, LanguageCoverage]
+    omitted_build_output: int
+    node_keys: set[str]
+    edge_keys: set[str]
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.nodes = []
+        self.edges = []
+        self.coverage = {}
+        self.omitted_build_output = 0
+        self.node_keys = set()
+        self.edge_keys = set()
+
+    def add_node(self, node: GraphNode) -> None:
+        """Keep the first node of a key."""
+        if node.key not in self.node_keys:
+            self.node_keys.add(node.key)
+            self.nodes.append(node)
+
+    def add_edge(self, source: str, target: str, kind: str, provenance: str) -> bool:
+        """Add an edge between two known nodes once. Self imports are dropped."""
+        if source == target or source not in self.node_keys or target not in self.node_keys:
+            return False
+        identity: str = source + "\n" + target + "\n" + kind + "\n" + provenance
+        if identity in self.edge_keys:
+            return False
+        self.edge_keys.add(identity)
+        self.edges.append(GraphEdge(source, target, kind, provenance))
+        return True

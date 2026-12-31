@@ -1,0 +1,39 @@
+"""Linux process and environment access for the `graph` command."""
+
+import mem
+from anything.process.core.result import ProcessResult
+from anything.process.linux.process import run_process
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+
+@extern("C", dll="libc.so.6", name="getenv")
+def _getenv(name: int) -> int:
+    pass
+
+
+def run_tool(executable: str, args: list[str], timeout_ms: int) -> ProcessResult:
+    """Run `executable` without stdin. A bare name means a file in the working directory."""
+    path: str = executable
+    if "/" not in path:
+        path = "./" + path
+    nothing: list[int] = []
+    return run_process(path, args, nothing, timeout_ms)
+
+
+def environment_value(name: str) -> str:
+    """The variable, or "" when it is unset or not UTF-8. `name` is ASCII."""
+    text: int = mem.alloc(len(name) + 1)
+    for index in range(len(name)):
+        mem.write_u8(text + index, ord(name[index]))
+    mem.write_u8(text + len(name), 0)
+    address: int = _getenv(text)
+    mem.free(text)
+    if address == 0:
+        return ""
+    data: list[int] = []
+    while mem.read_u8(address + len(data)) != 0:
+        data.append(mem.read_u8(address + len(data)))
+    try:
+        return utf8_line(data)
+    except ValueError:
+        return ""

@@ -1,0 +1,187 @@
+"""The `graph` commands: build a project graph and ask `tigrgraph` about it.
+
+`graph_host` (cli/windows or cli/linux) runs the tool; `scan_host` reads the project."""
+
+from anything.index.build import build_graph
+from anything.index.jsonl import graph_jsonl, graph_summary
+from anything.index.model import ProjectGraph
+from anything.process.core.result import ProcessResult
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+from graph_host import environment_value, run_tool
+from scan_host import FsError, absolute, create_dir_all, exists, write_atomic
+from tigr_json import JsonObject, parse_object
+
+GRAPH_USAGE: str = "       tigr-anything graph build <project-root> --state DIR [--tigrgraph PATH]\n       tigr-anything graph [query] node|neighbors|find|path|impact|sccs|stats|export --state DIR [--tigrgraph PATH] [tigrgraph arguments...]"
+
+_LINK: str = "https://github.com/conkiubebong/TigrGraph"
+_QUERIES: list[str] = ["node", "neighbors", "find", "path", "impact", "sccs", "stats", "export"]
+_TIMEOUT_MS: int = 600000
+
+
+class _Options:
+    state: str
+    tool: str
+    rest: list[str]
+
+    def __init__(self) -> None:
+        self.state = ""
+        self.tool = ""
+        self.rest = []
+
+
+def _options(args: list[str]) -> _Options:
+    """Take `--state` and `--tigrgraph` out of the arguments; keep the rest in order."""
+    result: _Options = _Options()
+    position: int = 0
+    literal: bool = False
+    while position < len(args):
+        item: str = args[position]
+        position += 1
+        name: str = item
+        value: str = ""
+        inline: bool = False
+        if not literal and (item.startswith("--state=") or item.startswith("--tigrgraph=")):
+            cut: int = item.find("=")
+            name = item[:cut]
+            value = item[cut + 1:]
+            inline = True
+        if literal or (name != "--state" and name != "--tigrgraph"):
+            if item == "--":
+                literal = True
+            result.rest.append(item)
+            continue
+        if not inline:
+            if position == len(args) or args[position].startswith("--"):
+                raise ValueError("missing value after " + name)
+            value = args[position]
+            position += 1
+        if value == "":
+            raise ValueError("missing value after " + name)
+        if name == "--state":
+            result.state = value
+        else:
+            result.tool = value
+    if result.state == "":
+        raise ValueError("graph needs --state DIR")
+    return result
+
+
+def _locate(flag: str) -> str:
+    path: str = flag
+    if path == "":
+        path = environment_value("TIGRGRAPH")
+    if path == "":
+        raise ValueError("tigrgraph not found: pass --tigrgraph PATH or set TIGRGRAPH; get it from " + _LINK)
+    if not exists(path):
+        raise ValueError("tigrgraph does not exist: " + path + "; get it from " + _LINK)
+    return path
+
+
+def _run(tool: str, args: list[str]) -> ProcessResult:
+    result: ProcessResult = run_tool(tool, args, _TIMEOUT_MS)
+    if result.kind != "exit":
+        raise ValueError("cannot run tigrgraph: " + result.kind + " " + result.operation + " " + str(result.code))
+    return result
+
+
+def _field(text: str, name: str) -> str:
+    """A string member of the answer, or "" when the text is not a JSON object with it."""
+    # tigrgraph answers are bounded by the 16 MiB process capture.
+    answer: JsonObject = parse_object(text, 16777216)
+    return answer.text(name, "")
+
+
+def _answer(result: ProcessResult, schema: str) -> str:
+    """The JSON document on stdout, only when it carries the expected schema."""
+    text: str = utf8_line(result.capture.stdout).strip()
+    found: str = _field(text, "schema")
+    # An error without a known command uses the `error` schema.
+    if found != schema and not (found == "tigrgraph/error@1" and result.capture.status != 0):
+        raise ValueError("unsupported tigrgraph answer: expected schema " + schema + ", got " + (found if found != "" else "no JSON schema") + " (exit " + str(result.capture.status) + ")")
+    return text
+
+
+def _version(tool: str) -> str:
+    """Accept tigrgraph 0.1.x only; a newer contract has to be reviewed first."""
+    result: ProcessResult = _run(tool, ["--version"])
+    text: str = _answer(result, "tigrgraph/version@1")
+    version: str = _field(text, "version")
+    if result.capture.status != 0 or not version.startswith("0.1."):
+        raise ValueError("unsupported tigrgraph version \"" + version + "\": this command needs 0.1.x from " + _LINK)
+    return version
+
+def _forward_stderr(result: ProcessResult) -> None:
+    if len(result.capture.stderr) > 0:
+        eprint(utf8_line(result.capture.stderr).strip())
+
+
+def _build(root: str, options: _Options) -> int:
+    tool: str = _locate(options.tool)
+    version: str = _version(tool)
+    scan: ScanOptions = ScanOptions()
+    scan.state_dir = options.state
+    inventory: ScanInventory = scan_project(root, scan)
+    graph: ProjectGraph = build_graph(inventory)
+    state: str = absolute(options.state).replace("\\", "/")
+    create_dir_all(state)
+    input: str = state + "/graph.jsonl"
+    database: str = state + "/graph.db"
+    write_atomic(input, utf8_bytes(graph_jsonl(graph)))
+    result: ProcessResult = _run(tool, ["build", "--input", input, "--db", database, "--replace"])
+    answer: str = _answer(result, "tigrgraph/build@1")
+    _forward_stderr(result)
+    if result.capture.status != 0:
+        print(answer)
+        return result.capture.status
+    text: str = "{\"schema\":\"tigr-anything/graph-build@1\",\"root\":" + json_string(inventory.root)
+    text += ",\"input\":" + json_string(input) + ",\"database\":" + json_string(database)
+    text += ",\"tigrgraphVersion\":" + json_string(version) + "," + graph_summary(graph)
+    print(text + ",\"tigrgraph\":" + answer + "}")
+    return 0
+
+
+def _query(command: str, options: _Options) -> int:
+    tool: str = _locate(options.tool)
+    _version(tool)
+    database: str = absolute(options.state).replace("\\", "/") + "/graph.db"
+    forwarded: list[str] = [command, "--db", database]
+    for item in options.rest:
+        forwarded.append(item)
+    result: ProcessResult = _run(tool, forwarded)
+    print(_answer(result, "tigrgraph/" + command + "@1"))
+    _forward_stderr(result)
+    return result.capture.status
+
+
+def graph_command(args: list[str]) -> int:
+    """Run `graph` with the arguments after the command name. A query returns the exit status
+    of `tigrgraph`; invalid input, a missing tool or an unknown contract return 2."""
+    if len(args) == 0:
+        print("Usage: " + GRAPH_USAGE.strip())
+        return 2
+    command: str = args[0]
+    first: int = 1
+    if command == "query" and len(args) > 1:
+        command = args[1]
+        first = 2
+    try:
+        if command == "build":
+            options: _Options = _options(args[first:])
+            if len(options.rest) != 1 or options.rest[0].startswith("--"):
+                raise ValueError("graph build takes one project directory")
+            return _build(options.rest[0], options)
+        if command in _QUERIES:
+            return _query(command, _options(args[first:]))
+        print("Usage: " + GRAPH_USAGE.strip())
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2
