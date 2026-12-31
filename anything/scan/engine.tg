@@ -1,0 +1,252 @@
+"""Walk a project tree and build its inventory. No source is executed.
+
+The file system comes from the bare `scan_host` module: build or run with
+`--path anything/scan/windows` or `--path anything/scan/linux`."""
+
+from scan_host import FsError, FILE_DIR, FILE_REGULAR, FILE_SYMLINK
+from scan_host import absolute, create_dir_all, exists, is_dir, lstat, path_key, read_dir, read_file, read_range, write_atomic
+from scan_host import DirEntry, FileInfo
+from xxhash import Xxh64, u64_hex
+from anything.scan.model import ScanFile, ScanInventory, ScanOptions, ScanSkip
+from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, name_language, shebang_language, support_level
+from anything.scan.image import ImageSize, image_size
+from anything.scan.index import ScanIndex, decode_index, encode_index, index_row
+
+_CHUNK: int = 1048576
+INDEX_NAME: str = "scan-index.tsv"
+
+
+def _join(left: str, right: str) -> str:
+    if left == "":
+        return right
+    if left.endswith("/") or left.endswith("\\"):
+        return left + right
+    return left + "/" + right
+
+
+def _read_content(full: str, file: ScanFile, language: str, hashed: bool) -> None:
+    """Hash the file in chunks and keep the facts found in its first chunk."""
+    head: list[int] = read_range(full, 0, _CHUNK)
+    if language == "":
+        file.content_language = shebang_language(head)
+    file.binary_content = has_nul(head)
+    if not file.binary_content:
+        file.generated_marker = has_generated_marker(head)
+    if language == "image":
+        size: ImageSize = image_size(extension_of(file.path), head)
+        file.image_format = size.format
+        file.image_width = size.width
+        file.image_height = size.height
+        file.image_error = size.error
+    if not hashed:
+        return
+    state = Xxh64()
+    state.reset(0)
+    state.update(head, 0, len(head))
+    offset: int = len(head)
+    more: bool = len(head) == _CHUNK
+    while more:
+        chunk: list[int] = read_range(full, offset, _CHUNK)
+        state.update(chunk, 0, len(chunk))
+        offset += len(chunk)
+        more = len(chunk) == _CHUNK
+    file.hash = u64_hex(state.digest())
+
+
+def _copy_facts(source: ScanFile, target: ScanFile) -> None:
+    target.hash = source.hash
+    target.content_language = source.content_language
+    target.generated_marker = source.generated_marker
+    target.binary_content = source.binary_content
+    target.image_format = source.image_format
+    target.image_width = source.image_width
+    target.image_height = source.image_height
+    target.image_error = source.image_error
+
+
+def _load_index(path: str, root: str, inventory: ScanInventory) -> list[ScanFile]:
+    empty: list[ScanFile] = []
+    if not exists(path):
+        inventory.index_status = "new"
+        return empty
+    try:
+        index: ScanIndex = decode_index(read_file(path))
+        if path_key(index.root) != path_key(root):
+            inventory.index_status = "other-root"
+            return empty
+        inventory.index_status = "loaded"
+        return index.files[:]
+    except ValueError:
+        inventory.index_status = "corrupt"
+        return empty
+
+
+def scan_project(root: str, options: ScanOptions) -> ScanInventory:
+    """Inventory every file under `root`. Links are never followed, version control
+    directories are skipped, and vendor or build output files are listed without reading
+    their content. Writes only `options.state_dir`, when set.
+    Raise ValueError when `root` is not a directory or a limit is out of range, and
+    FsError when the state directory cannot be written."""
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    if options.max_files < 1 or options.max_file_bytes < 0 or options.max_depth < 0:
+        raise ValueError("scan limits are out of range")
+    full_root: str = absolute(root).replace("\\", "/")
+    inventory: ScanInventory = ScanInventory(full_root, options)
+    state_key: str = ""
+    index_path: str = ""
+    previous: list[ScanFile] = []
+    if options.state_dir != "":
+        state_dir: str = absolute(options.state_dir).replace("\\", "/")
+        state_key = path_key(state_dir)
+        if state_key == path_key(full_root):
+            raise ValueError("the state directory must not be the scanned root")
+        index_path = _join(state_dir, INDEX_NAME)
+        previous = _load_index(index_path, full_root, inventory)
+    known: dict[str, int] = {}
+    seen: list[bool] = []
+    for number in range(len(previous)):
+        known[previous[number].path] = number
+        seen.append(False)
+    # Prefixes whose previous entries cannot be checked this time.
+    hidden: list[str] = []
+    extensions: dict[str, str] = extension_languages()
+    directories: list[str] = [""]
+    zones: list[str] = [""]
+    depths: list[int] = [0]
+    found: list[ScanFile] = []
+    while len(directories) > 0:
+        relative: str = directories.pop()
+        zone: str = zones.pop()
+        depth: int = depths.pop()
+        entries: list[DirEntry] = []
+        try:
+            entries = read_dir(_join(full_root, relative) if relative != "" else full_root)
+        except FsError as failure:
+            del failure
+            inventory.skipped.append(ScanSkip(relative, "unreadable"))
+            hidden.append(relative + "/" if relative != "" else "")
+            continue
+        names: dict[str, bool] = {}
+        for entry in entries:
+            names[entry.name.lower()] = True
+        child_dirs: list[str] = []
+        child_zones: list[str] = []
+        for entry in entries:
+            path: str = _join(relative, entry.name)
+            if entry.name == ".git" or (entry.kind == FILE_DIR and (entry.name == ".hg" or entry.name == ".svn")):
+                inventory.skipped.append(ScanSkip(path, "vcs"))
+            elif entry.kind == FILE_SYMLINK:
+                inventory.skipped.append(ScanSkip(path, "link"))
+            elif entry.kind == FILE_DIR:
+                if state_key != "" and path_key(_join(full_root, path)) == state_key:
+                    inventory.skipped.append(ScanSkip(path, "state"))
+                elif depth >= options.max_depth:
+                    inventory.skipped.append(ScanSkip(path, "depth"))
+                    hidden.append(path + "/")
+                else:
+                    child_dirs.append(path)
+                    child_zones.append(zone if zone != "" else directory_zone(entry.name, names))
+            elif entry.kind != FILE_REGULAR:
+                inventory.skipped.append(ScanSkip(path, "special"))
+            else:
+                before: int = known[path] if path in known else -1
+                if before >= 0:
+                    seen[before] = True
+                if len(found) >= options.max_files:
+                    inventory.omitted_files += 1
+                    if before >= 0:
+                        seen[before] = False
+                        hidden.append(path)
+                    continue
+                full: str = _join(full_root, path)
+                file: ScanFile = ScanFile(path, 0, 0)
+                try:
+                    info: FileInfo = lstat(full)
+                    file.size = info.size
+                    file.mtime_ns = info.mtime_sec * 1000000000 + info.mtime_nsec
+                except FsError as failure:
+                    del failure
+                    inventory.skipped.append(ScanSkip(path, "unreadable"))
+                    if before >= 0:
+                        seen[before] = False
+                        hidden.append(path)
+                    continue
+                language: str = name_language(path, extensions)
+                oversize: bool = file.size > options.max_file_bytes
+                wanted: bool = zone == "" and not oversize
+                if zone == "" and oversize:
+                    inventory.oversize_files += 1
+                    file.note = "not hashed: over max-file-bytes"
+                elif zone != "":
+                    file.note = "not read: " + zone
+                reused: bool = False
+                if before >= 0 and not options.verify and previous[before].size == file.size and previous[before].mtime_ns == file.mtime_ns:
+                    if zone != "" or (wanted and previous[before].hash != ""):
+                        reused = True
+                        if wanted:
+                            _copy_facts(previous[before], file)
+                if not reused and zone == "":
+                    try:
+                        _read_content(full, file, language, wanted)
+                        if wanted:
+                            inventory.rehashed += 1
+                    except FsError as failure:
+                        file.note = "unreadable: " + failure.text
+                if options.state_dir != "":
+                    if before < 0:
+                        inventory.added.append(path)
+                    elif file.hash != "" and previous[before].hash != "":
+                        if file.hash != previous[before].hash:
+                            inventory.changed.append(path)
+                        else:
+                            inventory.unchanged += 1
+                    elif file.size != previous[before].size or file.mtime_ns != previous[before].mtime_ns:
+                        inventory.changed.append(path)
+                    else:
+                        inventory.unchanged += 1
+                if language == "":
+                    language = file.content_language if file.content_language != "" else "unsupported"
+                file.language = language
+                file.kind = file_kind(path, language, zone, file.generated_marker, file.binary_content)
+                file.support = support_level(path, language)
+                found.append(file)
+        number: int = len(child_dirs) - 1
+        while number >= 0:
+            directories.append(child_dirs[number])
+            zones.append(child_zones[number])
+            depths.append(depth + 1)
+            number -= 1
+    order: list[str] = []
+    positions: dict[str, int] = {}
+    for number in range(len(found)):
+        order.append(found[number].path)
+        positions[found[number].path] = number
+    order.sort()
+    rows: list[str] = []
+    for path in order:
+        file: ScanFile = found[positions[path]]
+        copy: ScanFile = ScanFile(path, file.size, file.mtime_ns)
+        _copy_facts(file, copy)
+        copy.language = file.language
+        copy.kind = file.kind
+        copy.support = file.support
+        copy.note = file.note
+        inventory.files.append(copy)
+        if index_path != "":
+            rows.append(index_row(copy))
+    for number in range(len(previous)):
+        if seen[number]:
+            continue
+        unchecked: bool = False
+        for prefix in hidden:
+            if previous[number].path == prefix or prefix == "" or (prefix.endswith("/") and previous[number].path.startswith(prefix)):
+                unchecked = True
+        if unchecked:
+            rows.append(index_row(previous[number]))
+        else:
+            inventory.removed.append(previous[number].path)
+    if index_path != "":
+        create_dir_all(absolute(options.state_dir))
+        write_atomic(index_path, encode_index(full_root, rows))
+    return inventory

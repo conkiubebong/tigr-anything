@@ -1,0 +1,264 @@
+"""Read pixel sizes from image headers. Nothing is guessed: a damaged header is reported."""
+
+
+class ImageSize:
+    """`format` is png, jpeg, gif, bmp, webp, ico, svg, tiff or avif. `error` is "" when
+    `width` and `height` were read."""
+    format: str
+    width: int
+    height: int
+    error: str
+
+    def __init__(self, format: str, width: int, height: int, error: str) -> None:
+        self.format = format
+        self.width = width
+        self.height = height
+        self.error = error
+
+
+def _be16(data: list[int], at: int) -> int:
+    return data[at] * 256 + data[at + 1]
+
+
+def _be32(data: list[int], at: int) -> int:
+    return _be16(data, at) * 65536 + _be16(data, at + 2)
+
+
+def _le16(data: list[int], at: int) -> int:
+    return data[at] + data[at + 1] * 256
+
+
+def _le32(data: list[int], at: int) -> int:
+    return _le16(data, at) + _le16(data, at + 2) * 65536
+
+
+def _starts(data: list[int], at: int, text: str) -> bool:
+    if at + len(text) > len(data):
+        return False
+    for index in range(len(text)):
+        if data[at + index] != ord(text[index]):
+            return False
+    return True
+
+
+def _sized(format: str, width: int, height: int) -> ImageSize:
+    if width <= 0 or height <= 0:
+        return ImageSize(format, 0, 0, "header declares no positive size")
+    return ImageSize(format, width, height, "")
+
+
+def _bad(format: str, why: str) -> ImageSize:
+    return ImageSize(format, 0, 0, why)
+
+
+def _png(data: list[int]) -> ImageSize:
+    if len(data) < 24:
+        return _bad("png", "truncated header")
+    if _be32(data, 8) != 13 or not _starts(data, 12, "IHDR"):
+        return _bad("png", "first chunk is not IHDR")
+    return _sized("png", _be32(data, 16), _be32(data, 20))
+
+
+def _jpeg(data: list[int]) -> ImageSize:
+    at: int = 2
+    size: int = len(data)
+    while at + 1 < size:
+        if data[at] != 255:
+            return _bad("jpeg", "broken marker sequence")
+        marker: int = data[at + 1]
+        if marker == 255:
+            at += 1
+            continue
+        if marker == 1 or (marker >= 208 and marker <= 216):
+            at += 2
+            continue
+        if marker == 217 or marker == 218:
+            return _bad("jpeg", "no frame header before image data")
+        if at + 4 > size:
+            break
+        length: int = _be16(data, at + 2)
+        if length < 2:
+            return _bad("jpeg", "invalid segment length")
+        if marker >= 192 and marker <= 207 and marker != 196 and marker != 200 and marker != 204:
+            if length < 7 or at + 9 > size:
+                return _bad("jpeg", "truncated frame header")
+            return _sized("jpeg", _be16(data, at + 7), _be16(data, at + 5))
+        at += 2 + length
+    return _bad("jpeg", "frame header not found in the bytes read")
+
+
+def _bmp(data: list[int]) -> ImageSize:
+    if len(data) < 26:
+        return _bad("bmp", "truncated header")
+    header: int = _le32(data, 14)
+    if header == 12:
+        return _sized("bmp", _le16(data, 18), _le16(data, 20))
+    if header < 40:
+        return _bad("bmp", "unknown DIB header size")
+    width: int = _le32(data, 18)
+    height: int = _le32(data, 22)
+    if width >= 2147483648:
+        width -= 4294967296
+    if height >= 2147483648:
+        height = 4294967296 - height
+    return _sized("bmp", width, height)
+
+
+def _webp(data: list[int]) -> ImageSize:
+    if len(data) < 30:
+        return _bad("webp", "truncated header")
+    if _starts(data, 12, "VP8 "):
+        if data[23] != 157 or data[24] != 1 or data[25] != 42:
+            return _bad("webp", "bad VP8 start code")
+        return _sized("webp", _le16(data, 26) & 16383, _le16(data, 28) & 16383)
+    if _starts(data, 12, "VP8L"):
+        if data[20] != 47:
+            return _bad("webp", "bad VP8L signature")
+        bits: int = _le32(data, 21)
+        return _sized("webp", (bits & 16383) + 1, ((bits >> 14) & 16383) + 1)
+    if _starts(data, 12, "VP8X"):
+        width: int = data[24] + data[25] * 256 + data[26] * 65536 + 1
+        height: int = data[27] + data[28] * 256 + data[29] * 65536 + 1
+        return _sized("webp", width, height)
+    return _bad("webp", "unknown first chunk")
+
+
+def _ico(data: list[int]) -> ImageSize:
+    count: int = _le16(data, 4)
+    if count == 0 or len(data) < 6 + count * 16:
+        return _bad("ico", "truncated directory")
+    width: int = 0
+    height: int = 0
+    for index in range(count):
+        at: int = 6 + index * 16
+        w: int = data[at] if data[at] != 0 else 256
+        h: int = data[at + 1] if data[at + 1] != 0 else 256
+        if w * h > width * height:
+            width = w
+            height = h
+    return _sized("ico", width, height)
+
+
+def _pixels(text: str) -> int:
+    """A unitless or px length rounded to whole pixels, or 0 for anything else."""
+    value: str = text.strip()
+    if value.endswith("px"):
+        value = value[:len(value) - 2]
+    if value == "" or len(value) > 12:
+        return 0
+    whole: int = 0
+    index: int = 0
+    while index < len(value) and value[index] >= "0" and value[index] <= "9":
+        whole = whole * 10 + ord(value[index]) - 48
+        index += 1
+    digits: int = index
+    if index < len(value) and value[index] == ".":
+        index += 1
+        if index < len(value) and value[index] >= "5" and value[index] <= "9":
+            whole += 1
+        while index < len(value) and value[index] >= "0" and value[index] <= "9":
+            index += 1
+            digits += 1
+    if digits == 0 or index != len(value):
+        return 0
+    return whole
+
+
+def _attribute(tag: str, name: str) -> str:
+    index: int = 0
+    size: int = len(tag)
+    while index < size:
+        quote: str = tag[index]
+        if quote != "\"" and quote != "'":
+            index += 1
+            continue
+        end: int = index + 1
+        while end < size and tag[end] != quote:
+            end += 1
+        before: str = tag[:index].rstrip()
+        if before.endswith("="):
+            key: str = before[:len(before) - 1].rstrip()
+            start: int = len(key)
+            while start > 0 and key[start - 1] not in " \t\r\n\"'":
+                start -= 1
+            if key[start:] == name:
+                return tag[index + 1:end]
+        index = end + 1
+    return ""
+
+
+def _svg(data: list[int]) -> ImageSize:
+    chars: list[str] = []
+    limit: int = min(len(data), 65536)
+    for index in range(limit):
+        chars.append(chr(data[index]) if data[index] < 128 else "?")
+    text: str = "".join(chars)
+    while True:
+        opened: int = text.find("<!--")
+        if opened < 0:
+            break
+        closed: int = text[opened + 4:].find("-->")
+        if closed < 0:
+            text = text[:opened]
+            break
+        text = text[:opened] + text[opened + 4 + closed + 3:]
+    start: int = text.find("<svg")
+    if start < 0 or start + 4 >= len(text) or text[start + 4] not in " \t\r\n>/":
+        return _bad("svg", "no svg root element in the first 64 KiB")
+    end: int = start + 4
+    quote: str = ""
+    while end < len(text):
+        char: str = text[end]
+        if quote != "":
+            if char == quote:
+                quote = ""
+        elif char == "\"" or char == "'":
+            quote = char
+        elif char == ">":
+            break
+        end += 1
+    if end >= len(text):
+        return _bad("svg", "unterminated svg element")
+    tag: str = text[start + 4:end]
+    width: int = _pixels(_attribute(tag, "width"))
+    height: int = _pixels(_attribute(tag, "height"))
+    if width > 0 and height > 0:
+        return ImageSize("svg", width, height, "")
+    parts: list[str] = []
+    for part in _attribute(tag, "viewBox").replace(",", " ").split(" "):
+        if part != "":
+            parts.append(part)
+    if len(parts) == 4:
+        width = _pixels(parts[2])
+        height = _pixels(parts[3])
+        if width > 0 and height > 0:
+            return ImageSize("svg", width, height, "")
+    return _bad("svg", "no absolute width/height or viewBox")
+
+
+def image_size(extension: str, data: list[int]) -> ImageSize:
+    """Measure the image in `data`, the leading bytes of a file with the lowercase
+    `extension`. The signature decides the raster format, so a misnamed image is measured
+    as what it is."""
+    if extension == "svg":
+        return _svg(data)
+    if extension == "tif" or extension == "tiff":
+        return _bad("tiff", "dimensions not supported for this format")
+    if extension == "avif":
+        return _bad("avif", "dimensions not supported for this format")
+    if len(data) >= 8 and data[0] == 137 and _starts(data, 1, "PNG\r\n") and data[6] == 26 and data[7] == 10:
+        return _png(data)
+    if len(data) >= 3 and data[0] == 255 and data[1] == 216 and data[2] == 255:
+        return _jpeg(data)
+    if _starts(data, 0, "GIF87a") or _starts(data, 0, "GIF89a"):
+        if len(data) < 10:
+            return _bad("gif", "truncated header")
+        return _sized("gif", _le16(data, 6), _le16(data, 8))
+    if _starts(data, 0, "BM"):
+        return _bmp(data)
+    if _starts(data, 0, "RIFF") and _starts(data, 8, "WEBP"):
+        return _webp(data)
+    if len(data) >= 6 and data[0] == 0 and data[1] == 0 and (data[2] == 1 or data[2] == 2) and data[3] == 0:
+        return _ico(data)
+    name: str = "jpeg" if extension == "jpg" else extension
+    return _bad(name, "bad signature")

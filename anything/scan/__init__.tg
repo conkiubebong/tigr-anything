@@ -1,0 +1,7 @@
+"""Project inventory without AI: pure records and rules.
+
+The scan itself is `anything.scan.engine.scan_project`, which needs a host directory on the
+search path (`anything/scan/windows` or `anything/scan/linux`) and the modules tigr_fs and
+tigr_xxhash. It is not re-exported by `from anything import ...`."""
+
+from anything.scan.model import ScanFile, ScanInventory, ScanOptions, ScanSkip

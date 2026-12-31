@@ -1,0 +1,235 @@
+"""Inventory, image headers, classification and incremental index.
+
+daomai run --path . --path anything/scan/windows tests/unit/scan.tg -- <fixtures/scan> <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, remove_file, write_atomic
+from xxhash import u64_hex, xxh64
+from anything.scan.classify import directory_zone, extension_languages, file_kind, has_generated_marker, name_language, shebang_language, support_level
+from anything.scan.engine import scan_project
+from anything.scan.image import ImageSize, image_size
+from anything.scan.model import ScanFile, ScanInventory, ScanOptions
+from anything.scan.report import scan_report
+from anything.wire.json_wire import framed_object, utf8_bytes
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def measures(extension: str, data: list[int], format: str, width: int, height: int) -> None:
+    size: ImageSize = image_size(extension, data)
+    check(size.error == "" and size.format == format and size.width == width and size.height == height,
+          format + " " + str(size.width) + "x" + str(size.height) + " " + size.error)
+
+
+def fails(extension: str, data: list[int]) -> None:
+    check(image_size(extension, data).error != "", "damaged " + extension + " accepted")
+
+
+def png(width: int, height: int) -> list[int]:
+    return [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+            0, 0, width // 256, width % 256, 0, 0, height // 256, height % 256, 8, 6, 0, 0, 0]
+
+
+def images() -> None:
+    measures("png", png(640, 480), "png", 640, 480)
+    measures("jpg", png(3, 4), "png", 3, 4)
+    measures("jpg", [255, 216, 255, 224, 0, 4, 0, 0, 255, 192, 0, 11, 8, 0, 200, 1, 44, 1, 1, 17, 0], "jpeg", 300, 200)
+    measures("gif", [71, 73, 70, 56, 57, 97, 10, 1, 20, 0], "gif", 266, 20)
+    bmp: list[int] = [66, 77, 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 7, 0, 0, 0, 247, 255, 255, 255]
+    measures("bmp", bmp, "bmp", 7, 9)
+    riff: list[int] = [82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56]
+    lossy: list[int] = riff[:]
+    lossy.extend([32, 0, 0, 0, 0, 0, 0, 0, 157, 1, 42, 100, 0, 50, 0])
+    measures("webp", lossy, "webp", 100, 50)
+    lossless: list[int] = riff[:]
+    lossless.extend([76, 0, 0, 0, 0, 47, 99, 64, 12, 0, 0, 0, 0, 0, 0])
+    measures("webp", lossless, "webp", 100, 50)
+    extended: list[int] = riff[:]
+    extended.extend([88, 10, 0, 0, 0, 0, 0, 0, 0, 99, 0, 0, 49, 0, 0])
+    measures("webp", extended, "webp", 100, 50)
+    ico: list[int] = [0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    measures("ico", ico, "ico", 256, 256)
+    measures("svg", utf8_bytes("<svg width='12px' height='7.6'/>"), "svg", 12, 8)
+    measures("svg", utf8_bytes("<svg viewBox='0,0,5,6' data-x='a>b'/>"), "svg", 5, 6)
+    fails("svg", utf8_bytes("<svg width='100%'></svg>"))
+    fails("svg", utf8_bytes("<html></html>"))
+    fails("png", png(640, 480)[0:20])
+    fails("png", [1, 2, 3])
+    fails("jpg", [255, 216, 255, 224, 0, 4, 0, 0])
+    fails("gif", [71, 73, 70, 56, 57, 97])
+    fails("webp", riff)
+    fails("ico", [0, 0, 1, 0, 9, 0])
+    fails("tiff", [73, 73, 42, 0])
+    fails("png", [])
+
+
+def rules() -> None:
+    extensions: dict[str, str] = extension_languages()
+    names: list[str] = ["a.tg", "a.rs", "a.go", "a.h", "a.cxx", "a.zig", "a.py", "a.lua", "a.rb", "a.php", "a.java", "a.kt", "a.cs",
+                        "a.mjs", "a.ts", "a.jsx", "a.tsx", "a.htm", "a.css", "a.scss", "a.vue", "a.svelte", "a.sql", "a.frag", "a.hlsl",
+                        "a.wgsl", "a.sh", "a.ps1", "a.cmd", "a.json", "a.yml", "a.toml", "a.xml", "Cargo.toml", "go.mod", "package.json",
+                        "build.gradle", "CMakeLists.txt", "Makefile", "Dockerfile", ".github/workflows/x.yml", "a.JPG", "a.woff2",
+                        "a.ogg", "a.dll", "a.wasm", "a.lib", "a.nope", "noext"]
+    wanted: list[str] = ["tigr", "rust", "go", "c", "cpp", "zig", "python", "lua", "ruby", "php", "java", "kotlin", "csharp",
+                         "javascript", "typescript", "jsx", "tsx", "html", "css", "scss", "vue", "svelte", "sql", "glsl", "hlsl",
+                         "wgsl", "shell", "powershell", "batch", "json", "yaml", "toml", "xml", "cargo", "gomod", "npm",
+                         "gradle", "cmake", "make", "docker", "ci", "image", "font",
+                         "audio", "binary", "binary", "binary", "", ""]
+    for number in range(len(names)):
+        check(name_language(names[number], extensions) == wanted[number], "language of " + names[number])
+    check(shebang_language(utf8_bytes("#!/usr/bin/env -S bash\n")) == "shell", "env shebang")
+    check(shebang_language(utf8_bytes("#!/bin/python3.11 -I\n")) == "python", "python shebang")
+    check(shebang_language(utf8_bytes("MZxx")) == "binary", "executable magic")
+    check(shebang_language(utf8_bytes("plain")) == "", "plain text")
+    check(has_generated_marker(utf8_bytes("// Code generated by x. DO NOT EDIT.\n")), "go marker")
+    check(not has_generated_marker(utf8_bytes("x = \"@generated\"\n")), "marker in a string")
+    siblings: dict[str, bool] = {"cargo.toml": True, "tigr.modules.lock": True}
+    none: dict[str, bool] = {}
+    check(directory_zone("target", siblings) == "build-output", "cargo target")
+    check(directory_zone("build", none) == "", "plain build directory")
+    check(directory_zone("modules", siblings) == "vendor", "daomai modules")
+    check(directory_zone("modules", none) == "", "source modules")
+    check(directory_zone("bin", siblings) == "", "rust src/bin")
+    check(file_kind("tests/fixtures/a.rs", "rust", "", False, False) == "fixture", "fixture kind")
+    check(file_kind("pkg/a_test.go", "go", "", False, False) == "test", "test kind")
+    check(file_kind("a.pb.go", "go", "", False, False) == "generated", "generated kind")
+    check(file_kind("x", "unsupported", "", False, True) == "binary", "unknown binary")
+    check(support_level("a.rs", "rust") == "supported", "rust support")
+    check(support_level("go.mod", "gomod") == "partial", "go.mod support")
+    check(support_level("a.tg", "tigr") == "unsupported", "tigr support")
+
+
+def find(inventory: ScanInventory, path: str) -> int:
+    for number in range(len(inventory.files)):
+        if inventory.files[number].path == path:
+            return number
+    return -1
+
+
+def expect(inventory: ScanInventory, path: str, language: str, kind: str, support: str) -> None:
+    number: int = find(inventory, path)
+    check(number >= 0, "missing " + path)
+    file: ScanFile = inventory.files[number]
+    check(file.language == language and file.kind == kind and file.support == support,
+          path + " " + file.language + " " + file.kind + " " + file.support)
+
+
+def fixtures(root: str) -> None:
+    inventory: ScanInventory = scan_project(root, ScanOptions())
+    check(len(inventory.files) == 5 and inventory.index_status == "none" and inventory.rehashed == 5, "fixture count")
+    expect(inventory, "Cargo.toml", "cargo", "build", "supported")
+    expect(inventory, "src/lib.rs", "rust", "source", "supported")
+    expect(inventory, "tools/run", "python", "source", "supported")
+    expect(inventory, "assets/logo.svg", "image", "asset", "unsupported")
+    expect(inventory, "notes.mystery", "unsupported", "asset", "unsupported")
+    check(inventory.files[find(inventory, "assets/logo.svg")].image_width == 120, "svg width")
+    check(inventory.files[find(inventory, "assets/logo.svg")].image_height == 80, "svg height")
+    report: str = scan_report(inventory, 0, 2)
+    check(framed_object(report).error_code == 0, "report JSON")
+    check("\"schema\":\"tigr-anything/scan@1\"" in report and "\"next\":2" in report and "\"incremental\":null" in report, "report fields")
+    check("\"page\":null" in scan_report(inventory, 0, 0), "summary without page")
+    check("\"next\":null" in scan_report(inventory, 4, 100), "last page")
+
+
+def put(root: str, path: str, data: list[int]) -> None:
+    create_dir_all((root + "/" + path)[:(root + "/" + path).rfind("/")])
+    write_atomic(root + "/" + path, data)
+
+
+def incremental(work: str) -> None:
+    root: str = work + "/project"
+    big: list[int] = []
+    for number in range(2621440 + 7):
+        big.append(number % 251)
+    put(root, "big.bin", big)
+    put(root, "empty.txt", [])
+    put(root, "a.py", utf8_bytes("x = 1\n"))
+    put(root, "gone.py", utf8_bytes("y = 2\n"))
+    put(root, "pic.png", png(32, 16))
+    put(root, "node_modules/p/index.js", utf8_bytes("1\n"))
+    put(root, ".git/config", utf8_bytes("x\n"))
+    put(root, "tab dir/uni-é中.go", utf8_bytes("package x\n"))
+    options: ScanOptions = ScanOptions()
+    options.state_dir = work + "/state"
+    first: ScanInventory = scan_project(root, options)
+    check(first.index_status == "new" and len(first.files) == 7 and len(first.added) == 7, "first scan")
+    check(len(first.skipped) == 1 and first.skipped[0].reason == "vcs", "git skipped")
+    check(first.files[find(first, "empty.txt")].hash == "ef46db3751d8e999", "empty hash")
+    check(first.files[find(first, "big.bin")].hash == u64_hex(xxh64(big, 0)), "chunked hash")
+    check(first.files[find(first, "node_modules/p/index.js")].hash == "" and first.files[find(first, "node_modules/p/index.js")].kind == "vendor", "vendor not read")
+    check(first.files[find(first, "pic.png")].image_width == 32, "png in tree")
+    check(first.rehashed == 6, "rehashed " + str(first.rehashed))
+
+    second: ScanInventory = scan_project(root, options)
+    check(second.index_status == "loaded" and second.rehashed == 0 and second.unchanged == 7, "warm scan")
+    check(len(second.added) == 0 and len(second.changed) == 0 and len(second.removed) == 0, "warm has no changes")
+    check(second.files[find(second, "pic.png")].image_height == 16, "image facts reused")
+    check(second.files[find(second, "big.bin")].hash == first.files[find(first, "big.bin")].hash, "hash reused")
+
+    put(root, "a.py", utf8_bytes("x = 100\n"))
+    put(root, "new.py", utf8_bytes("z = 3\n"))
+    remove_file(root + "/gone.py")
+    third: ScanInventory = scan_project(root, options)
+    check(third.changed == ["a.py"] and third.added == ["new.py"] and third.removed == ["gone.py"], "changes")
+    check(third.rehashed == 2 and third.unchanged == 5, "only changed files read")
+
+    options.verify = True
+    verified: ScanInventory = scan_project(root, options)
+    check(verified.rehashed == 6 and verified.unchanged == 7, "verify reads all")
+    options.verify = False
+
+    options.max_files = 2
+    limited: ScanInventory = scan_project(root, options)
+    check(len(limited.files) == 2 and limited.omitted_files == 5 and len(limited.removed) == 0, "file limit")
+    check("\"exceeded\":[\"max-files\"]" in scan_report(limited, 0, 0), "limit reported")
+    options.max_files = 100
+    restored: ScanInventory = scan_project(root, options)
+    check(len(restored.added) == 0 and restored.unchanged == 7, "omitted entries kept")
+
+    options.max_file_bytes = 1000
+    capped: ScanInventory = scan_project(root, options)
+    check(capped.oversize_files == 1 and capped.files[find(capped, "big.bin")].hash == "", "size limit")
+    options.max_file_bytes = 67108864
+
+    put(work + "/state", "scan-index.tsv", utf8_bytes("tigr-anything/scan-index@1\ngarbage\n"))
+    repaired: ScanInventory = scan_project(root, options)
+    check(repaired.index_status == "corrupt" and repaired.rehashed == 6 and len(repaired.added) == 7, "corrupt index")
+    check(scan_project(root, options).index_status == "loaded", "index rewritten")
+    check(scan_project(root + "/tab dir", options).index_status == "other-root", "other root")
+
+    options.state_dir = root + "/.scan"
+    scan_project(root, options)
+    inside: ScanInventory = scan_project(root, options)
+    check(len(inside.files) == 7 and len(inside.added) == 0, "state directory excluded")
+
+    options.state_dir = ""
+    scan_project(root, options)
+    check(not exists(root + "/scan-index.tsv"), "nothing written without state")
+    try:
+        scan_project(work + "/absent", options)
+        check(False, "missing root accepted")
+    except ValueError as error:
+        del error
+
+
+def main() -> int:
+    count: int = len(sys.argv)
+    source: str = sys.argv[count - 2]
+    work: str = sys.argv[count - 1]
+    if exists(work):
+        print("work directory already exists: " + work)
+        return 2
+    images()
+    rules()
+    fixtures(source)
+    incremental(work)
+    remove_all(work)
+    print("Scan tests passed")
+    return 0
+
+
+sys.exit(main())

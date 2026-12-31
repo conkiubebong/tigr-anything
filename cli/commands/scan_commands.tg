@@ -1,0 +1,77 @@
+"""The `scan` command: parse its flags, inventory a project and print the JSON report."""
+
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.scan.report import scan_report
+from scan_host import FsError
+
+SCAN_USAGE: str = "       tigr-anything scan <project-root> [--state DIR] [--verify] [--offset N] [--limit N] [--max-files N] [--max-file-bytes N] [--max-depth N]"
+
+
+def _count(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 15:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def scan_command(args: list[str]) -> int:
+    """Run `scan` with the arguments after the command name: 0 on success, 2 for invalid input
+    or a state directory that cannot be written."""
+    options: ScanOptions = ScanOptions()
+    root: str = ""
+    offset: int = 0
+    limit: int = -1
+    paged: bool = False
+    try:
+        position: int = 0
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if item == "--verify":
+                options.verify = True
+            elif item.startswith("--"):
+                if position == len(args) or args[position] == "" or args[position].startswith("--"):
+                    raise ValueError("missing value after " + item)
+                value: str = args[position]
+                position += 1
+                if item == "--state":
+                    options.state_dir = value
+                elif item == "--offset":
+                    offset = _count(value, 0, 2147483647, "offset")
+                    paged = True
+                elif item == "--limit":
+                    limit = _count(value, 0, 1000, "limit (0 to 1000)")
+                elif item == "--max-files":
+                    options.max_files = _count(value, 1, 1000000, "max-files")
+                elif item == "--max-file-bytes":
+                    options.max_file_bytes = _count(value, 0, 1099511627776, "max-file-bytes")
+                elif item == "--max-depth":
+                    options.max_depth = _count(value, 0, 1000, "max-depth")
+                else:
+                    raise ValueError("unknown option " + item)
+            elif root == "":
+                root = item
+            else:
+                raise ValueError("scan takes one project directory")
+        if root == "":
+            print("Usage: " + SCAN_USAGE.strip())
+            return 2
+        if options.verify and options.state_dir == "":
+            raise ValueError("--verify requires --state")
+        if limit < 0:
+            limit = 100 if paged else 0
+        inventory: ScanInventory = scan_project(root, options)
+        print(scan_report(inventory, offset, limit))
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

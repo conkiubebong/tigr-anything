@@ -1,0 +1,212 @@
+"""Deterministic language, kind and support rules from names, paths and leading bytes."""
+
+
+def extension_languages() -> dict[str, str]:
+    """Map a lowercase extension without its dot to a language id."""
+    table: str = "tigr=tg rust=rs go=go c=c,h cpp=cc,cpp,cxx,hpp,hh,hxx,inl zig=zig python=py,pyi,pyw lua=lua ruby=rb php=php java=java kotlin=kt,kts csharp=cs javascript=js,mjs,cjs typescript=ts,mts,cts jsx=jsx tsx=tsx html=html,htm css=css scss=scss,sass vue=vue svelte=svelte sql=sql glsl=glsl,vert,frag,comp,geom,tesc,tese hlsl=hlsl,fx wgsl=wgsl shell=sh,bash,zsh powershell=ps1,psm1,psd1 batch=bat,cmd json=json,jsonc,json5,jsonl yaml=yaml,yml toml=toml xml=xml,xsd,xsl,plist ini=ini,cfg,conf,properties,env markdown=md,markdown text=txt,rst image=png,jpg,jpeg,gif,bmp,webp,ico,svg,tif,tiff,avif font=ttf,otf,woff,woff2,eot audio=mp3,wav,ogg,flac,aac,m4a,opus binary=dll,so,wasm,lib,a,o,obj,exe,pdb,dylib,class,jar,apk,zip,7z,gz,tar,bin,pyc,pdf,mp4 cmake=cmake make=mk docker=dockerfile gradle=gradle msbuild=csproj,vcxproj,sln,fsproj"
+    result: dict[str, str] = {}
+    for group in table.split(" "):
+        parts: list[str] = group.split("=")
+        for extension in parts[1].split(","):
+            result[extension] = parts[0]
+    return result
+
+
+def base_name(path: str) -> str:
+    """The last component of a `/` separated path."""
+    return path[path.rfind("/") + 1:]
+
+
+def extension_of(name: str) -> str:
+    """Lowercase extension without the dot, or "" (a leading dot alone is not an extension)."""
+    dot: int = name.rfind(".")
+    if dot <= 0:
+        return ""
+    return name[dot + 1:].lower()
+
+
+def _manifest_language(path: str, name: str) -> str:
+    if name == "cargo.toml" or name == "cargo.lock":
+        return "cargo"
+    if name == "go.mod" or name == "go.sum" or name == "go.work":
+        return "gomod"
+    if name in ["package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"]:
+        return "npm"
+    if name in ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradle.properties"]:
+        return "gradle"
+    if name == "cmakelists.txt":
+        return "cmake"
+    if name == "makefile" or name == "gnumakefile":
+        return "make"
+    if name == "dockerfile" or name.startswith("dockerfile.") or name in ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]:
+        return "docker"
+    if name in [".gitlab-ci.yml", "azure-pipelines.yml", "jenkinsfile"] or path.endswith(".circleci/config.yml"):
+        return "ci"
+    if (path.startswith(".github/workflows/") or "/.github/workflows/" in path) and (name.endswith(".yml") or name.endswith(".yaml")):
+        return "ci"
+    if name == "tigr.toml" or name == "tigr.modules.lock" or name == "tigr.lock":
+        return "tigr-manifest"
+    if name in ["pyproject.toml", "requirements.txt", "poetry.lock"]:
+        return "python-manifest"
+    if name == "pom.xml":
+        return "maven"
+    if name == "gemfile" or name == "gemfile.lock":
+        return "bundler"
+    if name == "composer.json" or name == "composer.lock":
+        return "composer"
+    return ""
+
+
+def name_language(path: str, extensions: dict[str, str]) -> str:
+    """Language from the file name alone, or "" when the content has to decide."""
+    name: str = base_name(path).lower()
+    manifest: str = _manifest_language(path, name)
+    if manifest != "":
+        return manifest
+    extension: str = extension_of(name)
+    if extension in extensions:
+        return extensions[extension]
+    if name in [".gitignore", ".gitattributes", ".gitmodules", ".editorconfig", ".dockerignore", ".npmrc", ".env"]:
+        return "ini"
+    if name.startswith("license") or name.startswith("readme") or name.startswith("changelog") or name in ["copying", "notice", "authors", "version"]:
+        return "text"
+    return ""
+
+
+def shebang_language(data: list[int]) -> str:
+    """Interpreter language of a `#!` first line, or the magic of an executable, else ""."""
+    size: int = len(data)
+    if size >= 2 and data[0] == 77 and data[1] == 90:
+        return "binary"
+    if size >= 4 and data[1] == 69 and data[2] == 76 and data[3] == 70 and data[0] == 127:
+        return "binary"
+    if size >= 4 and data[0] == 0 and data[1] == 97 and data[2] == 115 and data[3] == 109:
+        return "binary"
+    if size < 3 or data[0] != 35 or data[1] != 33:
+        return ""
+    chars: list[str] = []
+    index: int = 2
+    while index < size and index < 200 and data[index] != 10 and data[index] != 13:
+        chars.append(chr(data[index]) if data[index] < 128 else "?")
+        index += 1
+    words: list[str] = []
+    for word in "".join(chars).split(" "):
+        if word != "" and not word.startswith("-"):
+            words.append(word)
+    if len(words) == 0:
+        return ""
+    program: str = base_name(words[0])
+    if program == "env" and len(words) > 1:
+        program = base_name(words[1])
+    if program.startswith("python"):
+        return "python"
+    if program in ["sh", "bash", "zsh", "dash", "ash", "ksh"]:
+        return "shell"
+    if program in ["node", "nodejs", "deno", "bun"]:
+        return "javascript"
+    if program.startswith("ruby"):
+        return "ruby"
+    if program.startswith("php"):
+        return "php"
+    if program.startswith("lua"):
+        return "lua"
+    if program in ["pwsh", "powershell"]:
+        return "powershell"
+    if program == "daomai":
+        return "tigr"
+    return ""
+
+
+def has_generated_marker(data: list[int]) -> bool:
+    """True when a comment line in the first 4096 bytes declares the file generated."""
+    limit: int = min(len(data), 4096)
+    chars: list[str] = []
+    for index in range(limit):
+        chars.append(chr(data[index]) if data[index] < 128 else "?")
+    for raw in "".join(chars).split("\n"):
+        line: str = raw.strip()
+        comment: bool = False
+        for start in ["//", "#", "/*", "*", "--", "<!--", ";"]:
+            if line.startswith(start):
+                comment = True
+        if not comment:
+            continue
+        if ("Code generated " in line and "DO NOT EDIT" in line) or "@generated" in line or "<auto-generated" in line:
+            return True
+    return False
+
+
+def has_nul(data: list[int]) -> bool:
+    """True when the first 4096 bytes contain a NUL byte."""
+    limit: int = min(len(data), 4096)
+    for index in range(limit):
+        if data[index] == 0:
+            return True
+    return False
+
+
+def directory_zone(name: str, siblings: dict[str, bool]) -> str:
+    """`vendor`, `build-output` or "" for a directory, given the lowercase names beside it.
+    Ambiguous names count only next to the build file that produces them."""
+    lower: str = name.lower()
+    if lower in ["vendor", "node_modules", "third_party", "third-party", "thirdparty", ".venv", "venv", "site-packages", "pods"]:
+        return "vendor"
+    if lower == "modules" and "tigr.modules.lock" in siblings:
+        return "vendor"
+    if lower in ["__pycache__", "__tgcache__", ".next", ".nuxt", ".gradle", ".zig-cache", "zig-cache", "zig-out"]:
+        return "build-output"
+    project: bool = False
+    dotnet: bool = False
+    for sibling in siblings:
+        if sibling in ["cargo.toml", "package.json", "cmakelists.txt", "build.gradle", "build.gradle.kts", "pom.xml", "makefile", "tigr.toml", "tigr.modules.lock", "pyproject.toml", "setup.py", "go.mod", "build.zig"]:
+            project = True
+        if sibling.endswith(".csproj") or sibling.endswith(".vcxproj") or sibling.endswith(".fsproj"):
+            dotnet = True
+    if (project or dotnet) and lower in ["target", "build", "dist", "out", "obj", "coverage"]:
+        return "build-output"
+    if dotnet and lower == "bin":
+        return "build-output"
+    return ""
+
+
+def file_kind(path: str, language: str, zone: str, generated_marker: bool, binary_content: bool) -> str:
+    """One of source, config, build, asset, binary, generated, vendor, build-output, test, fixture."""
+    if zone != "":
+        return zone
+    parts: list[str] = path.lower().split("/")
+    name: str = parts[len(parts) - 1]
+    test_dir: bool = False
+    for index in range(len(parts) - 1):
+        if parts[index] in ["fixtures", "fixture", "testdata", "__fixtures__"]:
+            return "fixture"
+        if parts[index] in ["test", "tests", "__tests__", "spec"]:
+            test_dir = True
+    stem: str = name[:name.rfind(".")] if name.rfind(".") > 0 else name
+    if test_dir or stem.endswith("_test") or stem.endswith(".test") or stem.endswith(".spec") or (name.startswith("test_") and name.endswith(".py")):
+        return "test"
+    if generated_marker or name.endswith(".pb.go") or name.endswith("_pb2.py") or name.endswith(".min.js") or name.endswith(".min.css") or ".generated." in name:
+        return "generated"
+    if name in ["cargo.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "poetry.lock", "tigr.modules.lock", "tigr.lock", "gemfile.lock", "composer.lock"]:
+        return "generated"
+    if language in ["cargo", "gomod", "npm", "gradle", "cmake", "make", "docker", "ci", "tigr-manifest", "python-manifest", "maven", "bundler", "composer", "msbuild"]:
+        return "build"
+    if language in ["json", "yaml", "toml", "xml", "ini"]:
+        return "config"
+    if language in ["image", "font", "audio", "markdown", "text"]:
+        return "asset"
+    if language == "binary":
+        return "binary"
+    if language == "unsupported":
+        return "binary" if binary_content else "asset"
+    return "source"
+
+
+def support_level(path: str, language: str) -> str:
+    """`supported` when an analyzer in this toolkit reads the language, `partial` when a
+    command only reads the manifest, else `unsupported`."""
+    name: str = base_name(path).lower()
+    if language in ["rust", "go", "python", "c", "cpp"] or name == "cargo.toml":
+        return "supported"
+    if name in ["go.mod", "pyproject.toml", "tigr.toml", "package.json", "gemfile", "composer.json", "pom.xml"]:
+        return "partial"
+    return "unsupported"

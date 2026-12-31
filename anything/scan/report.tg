@@ -1,0 +1,112 @@
+"""JSON report `tigr-anything/scan@1`: a bounded summary plus an optional page of files."""
+
+from anything.scan.model import ScanFile, ScanInventory
+from anything.wire.json_wire import json_string
+
+_LISTED: int = 50
+
+
+def _strings(values: list[str]) -> str:
+    output: list[str] = []
+    for number in range(min(len(values), _LISTED)):
+        output.append(json_string(values[number]))
+    return "[" + ",".join(output) + "]"
+
+
+def _totals(keys: list[str], sizes: list[int]) -> str:
+    """An object of `{files, bytes}` per key, in key order."""
+    files: dict[str, int] = {}
+    bytes: dict[str, int] = {}
+    names: list[str] = []
+    for number in range(len(keys)):
+        key: str = keys[number]
+        if key not in files:
+            files[key] = 0
+            bytes[key] = 0
+            names.append(key)
+        files[key] += 1
+        bytes[key] += sizes[number]
+    names.sort()
+    output: list[str] = []
+    for name in names:
+        output.append(json_string(name) + ":{\"files\":" + str(files[name]) + ",\"bytes\":" + str(bytes[name]) + "}")
+    return "{" + ",".join(output) + "}"
+
+
+def _file(file: ScanFile) -> str:
+    text: str = "{\"path\":" + json_string(file.path) + ",\"size\":" + str(file.size)
+    text += ",\"hash\":" + (json_string(file.hash) if file.hash != "" else "null")
+    text += ",\"language\":" + json_string(file.language) + ",\"kind\":" + json_string(file.kind)
+    text += ",\"support\":" + json_string(file.support)
+    if file.note != "":
+        text += ",\"note\":" + json_string(file.note)
+    if file.image_format != "":
+        text += ",\"image\":{\"format\":" + json_string(file.image_format)
+        if file.image_error == "":
+            text += ",\"width\":" + str(file.image_width) + ",\"height\":" + str(file.image_height) + "}"
+        else:
+            text += ",\"error\":" + json_string(file.image_error) + "}"
+    return text + "}"
+
+
+def scan_report(inventory: ScanInventory, offset: int, limit: int) -> str:
+    """Encode the summary. `limit` 0 omits the file page; lists in the summary stop at 50
+    items while their counts stay exact."""
+    kinds: list[str] = []
+    languages: list[str] = []
+    supports: list[str] = []
+    sizes: list[int] = []
+    total: int = 0
+    hashed: int = 0
+    for file in inventory.files:
+        kinds.append(file.kind)
+        languages.append(file.language)
+        supports.append(file.support)
+        sizes.append(file.size)
+        total += file.size
+        if file.hash != "":
+            hashed += 1
+    count: int = len(inventory.files)
+    text: str = "{\"schema\":\"tigr-anything/scan@1\",\"root\":" + json_string(inventory.root)
+    text += ",\"totals\":{\"files\":" + str(count) + ",\"bytes\":" + str(total) + ",\"hashed\":" + str(hashed)
+    text += ",\"rehashed\":" + str(inventory.rehashed) + "}"
+    exceeded: list[str] = []
+    if inventory.omitted_files > 0:
+        exceeded.append("max-files")
+    if inventory.oversize_files > 0:
+        exceeded.append("max-file-bytes")
+    depth_skips: int = 0
+    skipped: list[str] = []
+    for skip in inventory.skipped:
+        if skip.reason == "depth":
+            depth_skips += 1
+        if len(skipped) < _LISTED:
+            skipped.append("{\"path\":" + json_string(skip.path) + ",\"reason\":" + json_string(skip.reason) + "}")
+    if depth_skips > 0:
+        exceeded.append("max-depth")
+    text += ",\"limits\":{\"maxFiles\":" + str(inventory.options.max_files)
+    text += ",\"maxFileBytes\":" + str(inventory.options.max_file_bytes)
+    text += ",\"maxDepth\":" + str(inventory.options.max_depth) + ",\"exceeded\":" + _strings(exceeded)
+    text += ",\"omittedFiles\":" + str(inventory.omitted_files) + ",\"oversizeFiles\":" + str(inventory.oversize_files) + "}"
+    text += ",\"byKind\":" + _totals(kinds, sizes)
+    text += ",\"byLanguage\":" + _totals(languages, sizes)
+    text += ",\"bySupport\":" + _totals(supports, sizes)
+    text += ",\"rules\":[\".git, .hg and .svn are skipped\",\"links and junctions are not followed\",\"vendor and build-output files are listed but not read\"]"
+    text += ",\"skippedCount\":" + str(len(inventory.skipped)) + ",\"skipped\":[" + ",".join(skipped) + "]"
+    if inventory.index_status == "none":
+        text += ",\"incremental\":null"
+    else:
+        text += ",\"incremental\":{\"index\":" + json_string(inventory.index_status)
+        text += ",\"added\":" + str(len(inventory.added)) + ",\"changed\":" + str(len(inventory.changed))
+        text += ",\"removed\":" + str(len(inventory.removed)) + ",\"unchanged\":" + str(inventory.unchanged)
+        text += ",\"addedPaths\":" + _strings(inventory.added) + ",\"changedPaths\":" + _strings(inventory.changed)
+        text += ",\"removedPaths\":" + _strings(inventory.removed) + "}"
+    if limit <= 0:
+        return text + ",\"page\":null}"
+    page: list[str] = []
+    end: int = min(count, offset + limit)
+    for number in range(offset, end):
+        page.append(_file(inventory.files[number]))
+    following: str = str(end) if end < count else "null"
+    text += ",\"page\":{\"offset\":" + str(offset) + ",\"limit\":" + str(limit) + ",\"total\":" + str(count)
+    return text + ",\"next\":" + following + ",\"files\":[" + ",".join(page) + "]}}"

@@ -1,0 +1,108 @@
+"""Encode and decode the incremental scan index. No file access.
+
+Line format, tab separated: a version line, the root, one `f` row per file and an `end` row
+with the row count and the XXH64 of every byte before it."""
+
+from xxhash import u64_hex, xxh64
+from anything.scan.model import ScanFile
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+INDEX_VERSION: str = "tigr-anything/scan-index@1"
+
+
+class ScanIndex:
+    """A decoded index: the scanned root and its files."""
+    root: str
+    files: list[ScanFile]
+
+    def __init__(self, root: str, files: list[ScanFile]) -> None:
+        self.root = root
+        self.files = files
+
+
+def _escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
+def _unescape(value: str) -> str:
+    if value.find("\\") < 0:
+        return value
+    output: list[str] = []
+    index: int = 0
+    while index < len(value):
+        char: str = value[index]
+        index += 1
+        if char != "\\":
+            output.append(char)
+            continue
+        if index >= len(value):
+            raise ValueError("broken escape")
+        escape: str = value[index]
+        index += 1
+        if escape == "t":
+            output.append("\t")
+        elif escape == "n":
+            output.append("\n")
+        elif escape == "r":
+            output.append("\r")
+        else:
+            output.append(escape)
+    return "".join(output)
+
+
+def index_row(file: ScanFile) -> str:
+    """One `f` row without its newline."""
+    return "\t".join(["f", _escape(file.path), str(file.size), str(file.mtime_ns), file.hash,
+                      file.content_language, "1" if file.generated_marker else "0",
+                      "1" if file.binary_content else "0", file.image_format,
+                      str(file.image_width), str(file.image_height), _escape(file.image_error)])
+
+
+def encode_index(root: str, rows: list[str]) -> list[int]:
+    """The bytes of an index holding the given `index_row` lines."""
+    lines: list[str] = [INDEX_VERSION, "root\t" + _escape(root)]
+    for row in rows:
+        lines.append(row)
+    lines.append("")
+    body: list[int] = utf8_bytes("\n".join(lines))
+    tail: str = "end\t" + str(len(rows)) + "\t" + u64_hex(xxh64(body, 0)) + "\n"
+    body.extend(utf8_bytes(tail))
+    return body
+
+
+def decode_index(data: list[int]) -> ScanIndex:
+    """Read an index, raising ValueError when it is truncated, edited or of another version."""
+    size: int = len(data)
+    if size < 2 or data[size - 1] != 10:
+        raise ValueError("truncated index")
+    start: int = size - 1
+    while start > 0 and data[start - 1] != 10:
+        start -= 1
+    # Named buffers: DaoMai 0.2.71 leaks a temporary list passed straight to utf8_line.
+    last: list[int] = data[start:size - 1]
+    tail: list[str] = utf8_line(last).split("\t")
+    body: list[int] = data[0:start]
+    if len(tail) != 3 or tail[0] != "end" or tail[2] != u64_hex(xxh64(body, 0)):
+        raise ValueError("index checksum mismatch")
+    lines: list[str] = utf8_line(body).split("\n")
+    if len(lines) < 3 or lines[0] != INDEX_VERSION or not lines[1].startswith("root\t"):
+        raise ValueError("unsupported index version")
+    root: str = _unescape(lines[1][5:])
+    files: list[ScanFile] = []
+    for number in range(2, len(lines) - 1):
+        fields: list[str] = lines[number].split("\t")
+        if len(fields) != 12 or fields[0] != "f":
+            raise ValueError("broken index row")
+        file: ScanFile = ScanFile(_unescape(fields[1]), int(fields[2]), int(fields[3]))
+        file.hash = fields[4]
+        file.content_language = fields[5]
+        file.generated_marker = fields[6] == "1"
+        file.binary_content = fields[7] == "1"
+        file.image_format = fields[8]
+        file.image_width = int(fields[9])
+        file.image_height = int(fields[10])
+        file.image_error = _unescape(fields[11])
+        files.append(file)
+    if str(len(files)) != tail[1]:
+        raise ValueError("index row count mismatch")
+    return ScanIndex(root, files)

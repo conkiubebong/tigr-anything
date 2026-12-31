@@ -1,6 +1,25 @@
 
+
 [[package]]
 name = "tigr_json"
-version = "v0.4.3"
-url = "https://api.github.com/repos/conkiubebong/tigr_json/releases/assets/892099583"
-sha256 = "cfef108566cb93c646c9a66b35aa1e7c37ad87d130064a1b1a1c39764c81c203"
+version = "v0.4.5"
+url = "https://github.com/conkiubebong/tigr_json/releases/download/v0.4.5/tigr_json-v0.4.5.zip"
+sha256 = "f51ea09ff5ebb9f0d9b71b7e657f3300c3516e82a0b1a61511f2b5a118349f41"
+
+[[package]]
+name = "tigr_fs"
+version = "v0.2.7"
+url = "https://github.com/conkiubebong/tigr_fs/releases/download/v0.2.7/tigr_fs-v0.2.7.zip"
+sha256 = "6bac35ba2a382a25fe44fc279a1e732f0a40e42b50ce827ebf2c77dc6ea77e95"
+
+[[package]]
+name = "tigr_win32"
+version = "v0.2.2"
+url = "https://github.com/conkiubebong/tigr_win32/releases/download/v0.2.2/tigr_win32-v0.2.2.zip"
+sha256 = "3958d8ccfc85dd873a00739b181b994d79a30f38ffdfd718f8fd3e9dd5245c7c"
+
+[[package]]
+name = "tigr_xxhash"
+version = "v0.2.0"
+url = "https://github.com/conkiubebong/tigr_xxhash/releases/download/v0.2.0/tigr_xxhash-v0.2.0.zip"
+sha256 = "ff20bddcd778cc01afea5945a5eb966d842bbe13e0a21622b7c20dccde48d9f0"

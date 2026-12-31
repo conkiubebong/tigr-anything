@@ -54,17 +54,36 @@ The command prints the ZIP SHA-256. The archive also contains `bundle.json` with
 
 ### Build the portable analysis CLI from source
 
-Build the CLI from the repository root with DaoMai. On Windows choose `-o tigr-anything.exe`.
+Build the CLI from the repository root with DaoMai. The [`scan`](#inventory-a-project) command needs `tigr_json`, `tigr_fs` and `tigr_xxhash` in `modules/` and a host directory. On Windows replace `anything/scan/linux` with `anything/scan/windows` and choose `-o tigr-anything.exe`.
 
 ```sh
-daomai build cli/main.tg --path . --release -o tigr-anything
+daomai install tigr_json
+daomai install tigr_fs
+daomai install tigr_xxhash
+daomai build cli/main.tg --path . --path anything/scan/linux --release -o tigr-anything
 ./tigr-anything analyze-rust ./tests/fixtures/rust_analysis
 ./tigr-anything diff reference.tac candidate.tac
 ```
 
 The analyzer selects `src/lib.rs` before `src/main.rs`. Pass an explicit relative entry after the project root for a different Cargo target. It scans one crate without running Cargo and groups conventional `mod` files and explicit `crate::`, `self::`, and `super::` references by dependency wave. Starts are ready groups with visible symbols and no prerequisite groups. It reports `unsafe`/FFI as blocked and flags constructs requiring review, such as conditional compilation, alternate paths, and macros. This is a lexical estimate for at most 256 UTF-8 source files of up to 65,536 characters each. Confirm Cargo targets, workspace dependencies, generated code, and re-exports with the original build.
 
-The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . cli/main.tg -- …`.
+The CLI returns 0 for a successful analysis or matching recordings, 1 for a behavior mismatch, and 2 for invalid input or usage. These CLI commands are also available through `daomai run --path . --path anything/scan/windows cli/main.tg -- …` (`anything/scan/linux` with `--native` on Linux).
+
+### Inventory a project
+
+`scan` lists every file of a project without running anything and without AI.
+
+```sh
+./tigr-anything scan /workspace/project
+./tigr-anything scan /workspace/project --state /scratch/scan-state --limit 200
+./tigr-anything scan /workspace/project --state /scratch/scan-state --verify
+```
+
+The `tigr-anything/scan@1` JSON summary counts files and bytes by kind (`source`, `config`, `build`, `asset`, `binary`, `generated`, `vendor`, `build-output`, `test`, `fixture`), language and analysis support (`supported` for languages with an analyzer here, `partial` for manifests a command only reads, else `unsupported`). Unrecognized files are listed with language `unsupported`. `--offset` and `--limit` (default 100, at most 1000) add a page of files with relative path, size, XXH64, language, kind, support and, for images, the pixel size read from the PNG, JPEG, GIF, BMP, WebP, ICO or SVG header or the reason it could not be read. TIFF and AVIF sizes are not read.
+
+`.git`, `.hg` and `.svn` are skipped, and links and junctions are never followed. Vendor and build output files are counted and listed but not read; ambiguous names such as `build` or `target` count as output only beside a build file. `--max-files` (100000), `--max-file-bytes` (64 MiB) and `--max-depth` (64) report what they leave out. Nothing is written unless `--state DIR` is given. The index in that directory lets the next scan hash only files whose size or modification time changed, and report added, changed, removed and unchanged files. `--verify` hashes everything again. A damaged index is reported and rebuilt.
+
+Tigr programs call `anything.scan.engine.scan_project(root, options)` and receive a `ScanInventory`, with `--path anything/scan/windows` or `anything/scan/linux`. The Linux host has not been run.
 
 ### Plan a Cargo workspace port
 
@@ -186,7 +205,7 @@ Exit status is 0 for pass, 1 for a behavior or measured performance regression, 
 
 ## Run the MCP server and local plugin
 
-MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The full native CLI and the MCP server use [tigr_json](https://github.com/conkiubebong/tigr_json), vendored in `modules/tigr_json` at the version recorded in `tigr.modules.lock`. The `from anything import ...` API and the portable CLI do not use it.
+MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The full native CLI and the MCP server use [tigr_json](https://github.com/conkiubebong/tigr_json), vendored in `modules/tigr_json` at the version recorded in `tigr.modules.lock`. The `from anything import ...` API does not use it. The portable CLI uses it for the `scan` report.
 
 ```sh
 daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
@@ -350,7 +369,7 @@ Compare two complete HTTP/1.0 or HTTP/1.1 wire captures from the same request:
 ./tigr-anything diff-http reference-head.http candidate-head.http --head
 ```
 
-Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . cli/main.tg -- diff-http …`.
+Build the analysis CLI or use the full native toolkit. On Windows use `tigr-anything.exe`. The interpreter also supports this command through `daomai run --path . --path anything/scan/windows cli/main.tg -- diff-http …`.
 
 The comparison checks the final status, relevant headers and exact decoded body bytes. It treats header names case-insensitively, ignores framing and volatile fields such as Date, checks the presence of ETag and Last-Modified, and compares Content-Type parameters independently of their order. It reports status and header differences and the first differing body byte. Exit status is 0 for a match, 1 for differences and 2 for invalid input. A capture may use Content-Length, chunked transfer or connection-close framing. Use `--head` for HEAD responses. Capture one final response per file, with at most 4 MiB on the wire and 1 MiB of decoded body. Interim responses and content decompression remain outside scope. Use the [HTTP case workflow](#record-and-replay-http-cases) for live replay.
 

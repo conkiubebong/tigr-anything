@@ -1,0 +1,101 @@
+"""Public records of a project inventory. Pure data with no file access."""
+
+
+class ScanOptions:
+    """Limits and incremental settings of one scan."""
+    max_files: int
+    max_file_bytes: int
+    max_depth: int
+    verify: bool
+    state_dir: str
+
+    def __init__(self) -> None:
+        """Default limits, no state directory and therefore nothing written."""
+        self.max_files = 100000
+        self.max_file_bytes = 67108864
+        self.max_depth = 64
+        self.verify = False
+        self.state_dir = ""
+
+
+class ScanFile:
+    """One regular file. `path` is relative to the root with `/` separators.
+    `hash` is 16 hex digits of XXH64, or "" when the content was not hashed (`note` says why).
+    `content_language`, `generated_marker` and `binary_content` are facts read from the content.
+    `image_format` is "" for a file that is not an image."""
+    path: str
+    size: int
+    mtime_ns: int
+    hash: str
+    language: str
+    kind: str
+    support: str
+    note: str
+    content_language: str
+    generated_marker: bool
+    binary_content: bool
+    image_format: str
+    image_width: int
+    image_height: int
+    image_error: str
+
+    def __init__(self, path: str, size: int, mtime_ns: int) -> None:
+        """An unread, unclassified file."""
+        self.path = path
+        self.size = size
+        self.mtime_ns = mtime_ns
+        self.hash = ""
+        self.language = ""
+        self.kind = ""
+        self.support = ""
+        self.note = ""
+        self.content_language = ""
+        self.generated_marker = False
+        self.binary_content = False
+        self.image_format = ""
+        self.image_width = 0
+        self.image_height = 0
+        self.image_error = ""
+
+
+class ScanSkip:
+    """A path left out of the inventory. `reason` is `vcs`, `link`, `state`, `depth`,
+    `special` or `unreadable`."""
+    path: str
+    reason: str
+
+    def __init__(self, path: str, reason: str) -> None:
+        self.path = path
+        self.reason = reason
+
+
+class ScanInventory:
+    """Result of a scan. `files` is sorted by path.
+    `index_status` is `none` (no state directory), `new`, `loaded`, `corrupt` or `other-root`.
+    With `none`, the change lists stay empty and `unchanged` is 0."""
+    root: str
+    files: list[ScanFile]
+    skipped: list[ScanSkip]
+    omitted_files: int
+    oversize_files: int
+    rehashed: int
+    index_status: str
+    added: list[str]
+    changed: list[str]
+    removed: list[str]
+    unchanged: int
+    options: ScanOptions
+
+    def __init__(self, root: str, options: ScanOptions) -> None:
+        self.root = root
+        self.files = []
+        self.skipped = []
+        self.omitted_files = 0
+        self.oversize_files = 0
+        self.rehashed = 0
+        self.index_status = "none"
+        self.added = []
+        self.changed = []
+        self.removed = []
+        self.unchanged = 0
+        self.options = options

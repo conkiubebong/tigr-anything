@@ -1,0 +1,13 @@
+"""Linux file access for `anything.scan.engine`, selected with `--path anything/scan/linux`."""
+
+from tigrfs.types import FsError, FileInfo, DirEntry, FILE_DIR, FILE_REGULAR, FILE_SYMLINK
+from tigrfs_linux import absolute, create_dir_all, exists, is_dir, lstat, read_dir, read_file, read_range, write_atomic
+from tigrfs_linux import remove_all, remove_file
+
+
+def path_key(path: str) -> str:
+    """Comparison form of an absolute path."""
+    key: str = path
+    while len(key) > 1 and key.endswith("/"):
+        key = key[:len(key) - 1]
+    return key
