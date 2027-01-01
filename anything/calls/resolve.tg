@@ -1,0 +1,599 @@
+"""Link every call expression to a unit. A single certain target through scope or imports is
+`static`; a method found by its name alone, or one of several candidates, is `inferred`;
+anything else that may be project code is listed as unresolved and gets no edge."""
+
+from anything.calls.imports import Binding, ImportTables, read_imports, rust_path, parent
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.symbols.lexer import Tokens, STRING
+
+_KEYWORDS: str = " if while for return match switch catch function def fn func and or not in is await typeof else elif except with assert yield lambda raise throw new super sizeof case when unsafe move loop let const var go defer select range instanceof delete void import from as async class struct enum impl trait type pub use mod where dyn ref mut static extern crate Some Ok Err None Self "
+
+_BUILTINS: str = " print println eprint len str int float bool list dict set tuple range enumerate zip min max sum abs isinstance issubclass hasattr getattr setattr ord chr repr type sorted reversed map filter any all open iter next id hash bytes bytearray format round divmod pow hex oct bin callable vars super object property staticmethod classmethod input Exception ValueError OSError RuntimeError TypeError KeyError IndexError AssertionError i8 i16 i32 i64 u8 u16 u32 u64 append make new panic recover close copy delete cap complex real imag int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 string byte rune error String Number Boolean Array Object Promise Set Map Date Error RegExp Symbol BigInt parseInt parseFloat isNaN isFinite setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame fetch encodeURIComponent decodeURIComponent structuredClone queueMicrotask alert confirm prompt require useState useEffect useRef useCallback useMemo useContext useReducer useLayoutEffect Box Vec Arc Rc Default drop "
+
+_COMMON: str = " get set add append push pop insert remove delete clear len keys values items update join split strip replace find index count sort reverse read write close open send recv lock unlock wait run start stop next map filter reduce forEach some every includes slice splice concat then catch finally text json toString clone unwrap expect iter into as_ref as_str to_string to_owned collect ok err is_some is_none unwrap_or map_err and_then contains extend format parse new init main Error String Close Lock Unlock Read Write Add Done Wait Get Set Load Store Errorf Sprintf Printf Println preventDefault stopPropagation addEventListener removeEventListener startswith endswith lower upper encode decode log warn error info debug all any chars sum max min rev zip enumerate is_empty first last position fold take skip flat_map filter_map keys_mut values_mut entry spawn from into "
+
+
+def _in(words: str, word: str) -> bool:
+    return " " + word + " " in words
+
+
+def _last(name: str) -> str:
+    """`Type` of `a::b::Type` or `a.b.Type`."""
+    cut: int = max(name.rfind(":"), name.rfind("."))
+    return name[cut + 1:]
+
+
+class _Tables:
+    """Units by "<path>\\n<qualified>", by "<family>\\n<Type>\\n<method>", by
+    "<family>\\n<method>", types by "<family>\\n<Type>", and field types."""
+    names: dict[str, list[int]]
+    members: dict[str, list[int]]
+    methods: dict[str, list[int]]
+    types: dict[str, list[int]]
+    fields: dict[str, str]
+
+    def __init__(self) -> None:
+        self.names = {}
+        self.members = {}
+        self.methods = {}
+        self.types = {}
+        self.fields = {}
+
+
+def _push(table: dict[str, list[int]], key: str, value: int) -> None:
+    if key not in table:
+        table[key] = []
+    table[key].append(value)
+
+
+def _is_type(kind: str) -> bool:
+    return kind == "class" or kind == "struct" or kind == "interface" or kind == "enum" or kind == "trait"
+
+
+def _tables(project: CallProject) -> _Tables:
+    tables: _Tables = _Tables()
+    for number in range(len(project.units)):
+        unit: Unit = project.units[number]
+        family: str = project.files[unit.file].family
+        _push(tables.names, unit.symbol.path + "\n" + unit.symbol.qualified, number)
+        if _is_type(unit.symbol.kind):
+            _push(tables.types, family + "\n" + unit.symbol.name, number)
+        if unit.symbol.kind == "method" and unit.symbol.parent != "":
+            _push(tables.members, family + "\n" + _last(unit.symbol.parent) + "\n" + unit.symbol.name, number)
+            _push(tables.methods, family + "\n" + unit.symbol.name, number)
+    return tables
+
+
+def _type_at(tokens: Tokens, index: int) -> str:
+    """The last segment of the type written at `index`, or ""."""
+    while tokens.at(index) in ["&", "*", "mut", "'", "dyn", "?"]:
+        index += 1
+    if not tokens.is_word(index):
+        return ""
+    while (tokens.at(index + 1) == "." and tokens.is_word(index + 2)) or (tokens.at(index + 1) == ":" and tokens.at(index + 2) == ":" and tokens.is_word(index + 3)):
+        index += 2 if tokens.at(index + 1) == "." else 3
+    # A shared-ownership wrapper passes method calls on to what it holds.
+    if tokens.at(index) in ["Arc", "Rc", "Box", "State"] and tokens.at(index + 1) == "<":
+        return _type_at(tokens, index + 2)
+    return tokens.at(index)
+
+
+def _constructed(tokens: Tokens, index: int) -> str:
+    """The type a value written at `index` constructs: `T(`, `new T(`, `T::f(`, `&T{`."""
+    while tokens.at(index) in ["&", "new", "await"]:
+        index += 1
+    while tokens.is_word(index) and tokens.at(index + 1) == "." and tokens.is_word(index + 2):
+        index += 2
+    word: str = tokens.at(index)
+    if not tokens.is_word(index) or word[0] < "A" or word[0] > "Z":
+        return ""
+    following: str = tokens.at(index + 1)
+    if following == "(" or following == "{" or (following == ":" and tokens.at(index + 2) == ":"):
+        return word
+    return ""
+
+
+def _bindings(source: SourceFile, low: int, high: int, found: dict[str, str]) -> None:
+    """Variable, parameter and field types written between the two tokens."""
+    tokens: Tokens = source.tokens
+    go: bool = source.family == "go"
+    for number in range(low, high):
+        if not tokens.is_word(number):
+            continue
+        name: str = tokens.text[number]
+        before: str = tokens.at(number - 1)
+        if before == "." and (tokens.at(number - 2) == "self" or tokens.at(number - 2) == "this"):
+            name = "self." + name
+        following: str = tokens.at(number + 1)
+        kind: str = ""
+        if following == ":" and tokens.at(number + 2) == "=" and go:
+            kind = _constructed(tokens, number + 3)
+        elif following == ":" and tokens.at(number + 2) != ":" and not (before == ":" and tokens.at(number - 2) == ":"):
+            kind = _type_at(tokens, number + 2)
+        elif following == "=" and tokens.at(number + 2) != "=":
+            kind = _constructed(tokens, number + 2)
+        elif go and (before == "(" or before == "," or tokens.bol[number]) and (following == "*" or (tokens.is_word(number + 1) and tokens.line[number + 1] == tokens.line[number])):
+            kind = _type_at(tokens, number + 1)
+        if kind != "" and name not in found:
+            found[name] = kind
+        # `State(name): State<T>` binds the inner name.
+        if before == "(" and following == ")" and tokens.at(number + 2) == ":" and tokens.at(number + 3) != ":":
+            inner: str = _type_at(tokens, number + 3)
+            if inner != "" and name not in found:
+                found[name] = inner
+
+
+def _fields(project: CallProject, tables: _Tables) -> None:
+    for unit in project.units:
+        if not _is_type(unit.symbol.kind):
+            continue
+        source: SourceFile = project.files[unit.file]
+        found: dict[str, str] = {}
+        _bindings(source, unit.low, unit.high, found)
+        prefix: str = source.family + "\n" + unit.symbol.name + "\n"
+        for name in found:
+            field: str = name[5:] if name.startswith("self.") else name
+            tables.fields[prefix + field] = found[name]
+
+
+class _Found:
+    """The outcome of one call site."""
+    mode: str
+    targets: list[int]
+
+    def __init__(self, mode: str, targets: list[int]) -> None:
+        self.mode = mode
+        self.targets = targets
+
+
+def _none(mode: str) -> _Found:
+    empty: list[int] = []
+    return _Found(mode, empty)
+
+
+def _hit(targets: list[int], mode: str) -> _Found:
+    if len(targets) == 1:
+        return _Found(mode, targets)
+    if len(targets) <= 3:
+        return _Found("inferred", targets)
+    return _none("unresolved")
+
+
+class _Resolver:
+    project: CallProject
+    tables: _Tables
+    imports: ImportTables
+    loaded: set[str]
+
+    def __init__(self, project: CallProject, tables: _Tables, imports: ImportTables) -> None:
+        self.loaded = set()
+        for source in project.files:
+            self.loaded.add(source.path)
+        self.project = project
+        self.tables = tables
+        self.imports = imports
+
+    def find(self, path: str, name: str, depth: int) -> list[int]:
+        """The declarations `name` of a file, following its re-exports."""
+        output: list[int] = []
+        key: str = path + "\n" + name
+        if key in self.tables.names:
+            for number in self.tables.names[key]:
+                output.append(number)
+            return output
+        if depth > 3:
+            return output
+        if key in self.imports.table.names:
+            bound: Binding = self.imports.table.names[key]
+            if bound.kind == "name":
+                for target in bound.targets:
+                    more: list[int] = self.find(target, bound.original, depth + 1)
+                    output.extend(more)
+        if len(output) == 0 and path in self.imports.table.globs:
+            for target in self.imports.table.globs[path]:
+                more: list[int] = self.find(target, name, depth + 1)
+                output.extend(more)
+        return output
+
+    def outside(self, bound: Binding, depth: int) -> bool:
+        """True when every file of a name binding only passes on an import from outside."""
+        if bound.kind == "external":
+            return True
+        for target in bound.targets:
+            if target not in self.loaded:
+                continue
+            key: str = target + "\n" + bound.original
+            if key in self.imports.table.names and depth < 3 and self.outside(self.imports.table.names[key], depth + 1):
+                continue
+            return False
+        return True
+
+    def bound(self, bound: Binding, name: str) -> list[int]:
+        """`name` inside the files of a binding ("" for the bound name itself)."""
+        output: list[int] = []
+        for target in bound.targets:
+            wanted: str = name
+            if bound.kind == "name":
+                separator: str = "::" if target.endswith(".rs") else "."
+                wanted = bound.original if name == "" else bound.original + separator + name
+            if wanted != "":
+                more: list[int] = self.find(target, wanted, 0)
+                output.extend(more)
+        return output
+
+    def members(self, source: SourceFile, kind: str, name: str) -> list[int]:
+        """Methods `name` of the type `kind`, preferring those of the calling file."""
+        key: str = source.family + "\n" + kind + "\n" + name
+        output: list[int] = []
+        if key not in self.tables.members:
+            return output
+        for number in self.tables.members[key]:
+            if self.project.units[number].symbol.path == source.path:
+                output.append(number)
+        if len(output) == 0:
+            for number in self.tables.members[key]:
+                output.append(number)
+        return output
+
+    def by_name(self, source: SourceFile, name: str) -> _Found:
+        """A method on a value of unknown type."""
+        key: str = source.family + "\n" + name
+        if key not in self.tables.methods:
+            return _none("external")
+        if len(self.tables.methods[key]) == 1 and not _in(_COMMON, name):
+            targets: list[int] = [self.tables.methods[key][0]]
+            return _Found("inferred", targets)
+        return _none("unresolved")
+
+    def construct(self, targets: list[int]) -> list[int]:
+        """A called class stands for its initializer when it declares one."""
+        output: list[int] = []
+        for number in targets:
+            unit: Unit = self.project.units[number]
+            chosen: int = number
+            if unit.symbol.kind == "class":
+                for suffix in [".__init__", ".constructor"]:
+                    key: str = unit.symbol.path + "\n" + unit.symbol.qualified + suffix
+                    if key in self.tables.names:
+                        chosen = self.tables.names[key][0]
+            output.append(chosen)
+        return output
+
+    def plain(self, number: int, name: str) -> _Found:
+        """A call without a receiver, made by unit `number`."""
+        unit: Unit = self.project.units[number]
+        source: SourceFile = self.project.files[unit.file]
+        path: str = source.path
+        separator: str = "::" if source.family == "rust" else "."
+        # Declarations of the enclosing functions and modules, innermost first.
+        outer: str = unit.symbol.qualified
+        while outer != "":
+            key: str = path + "\n" + outer
+            classlike: bool = key in self.tables.names and _is_type(self.project.units[self.tables.names[key][0]].symbol.kind)
+            inner: str = path + "\n" + outer + separator + name
+            if not classlike and inner in self.tables.names:
+                hit: list[int] = [self.tables.names[inner][0]]
+                return _Found("static", hit)
+            cut: int = outer.rfind(separator)
+            outer = outer[:cut] if cut > 0 else ""
+        top: str = path + "\n" + name
+        if top in self.tables.names:
+            same: list[int] = self.construct(self.tables.names[top])
+            return _hit(same, "static")
+        if source.family == "go":
+            package: list[int] = []
+            folder: str = parent(path)
+            if folder in self.imports.table.go_dirs:
+                for other in self.imports.table.go_dirs[folder]:
+                    key: str = other + "\n" + name
+                    if key in self.tables.names:
+                        package.extend(self.tables.names[key])
+            if len(package) > 0:
+                return _hit(package, "static")
+        if top in self.imports.table.names:
+            bound: Binding = self.imports.table.names[top]
+            if bound.kind == "external":
+                return _none("external")
+            if bound.kind == "name":
+                targets: list[int] = self.bound(bound, "")
+                if len(targets) > 0:
+                    made: list[int] = self.construct(targets)
+                    return _hit(made, "static")
+                return _none("external" if self.outside(bound, 0) else "unresolved")
+        if path in self.imports.table.globs:
+            starred: list[int] = self.find(path, name, 0)
+            if len(starred) > 0:
+                made: list[int] = self.construct(starred)
+                return _hit(made, "static")
+        if _in(_BUILTINS, name):
+            return _none("external")
+        return _none("unresolved")
+
+    def qualified(self, number: int, chain: list[str], name: str, local: dict[str, str]) -> _Found:
+        """`a.b.name(` or `a::b::name(`; a "?" segment is an expression of unknown value."""
+        unit: Unit = self.project.units[number]
+        source: SourceFile = self.project.files[unit.file]
+        path: str = source.path
+        base: str = chain[0]
+        if base == "?lit":
+            return _none("external")
+        if base == "?":
+            return self.by_name(source, name)
+        own: str = _last(unit.symbol.parent) if unit.symbol.parent != "" else ""
+        receiver: str = unit.symbol.receiver.split(" ")[0] if source.family == "go" else ""
+        is_self: bool = base == "self" or base == "this" or base == "Self" or base == "cls" or (receiver != "" and base == receiver)
+        if is_self:
+            if len(chain) == 1:
+                targets: list[int] = self.members(source, own, name)
+                if len(targets) > 0:
+                    return _hit(targets, "static")
+                return self.by_name(source, name)
+            kind: str = ""
+            field: str = source.family + "\n" + own + "\n" + chain[1]
+            if len(chain) == 2 and field in self.tables.fields:
+                kind = self.tables.fields[field]
+            elif len(chain) == 2 and "self." + chain[1] in local:
+                kind = local["self." + chain[1]]
+            return self.typed(source, kind, name)
+        if base in local:
+            held: str = local[base]
+            for position in range(1, len(chain)):
+                field: str = source.family + "\n" + held + "\n" + chain[position]
+                held = self.tables.fields[field] if field in self.tables.fields else ""
+            return self.typed(source, held, name)
+        # A module alias, possibly dotted.
+        dotted: str = ".".join(chain)
+        key: str = path + "\n" + dotted
+        if key in self.imports.table.names and self.imports.table.names[key].kind == "module":
+            targets: list[int] = self.bound(self.imports.table.names[key], name)
+            if len(targets) > 0:
+                made: list[int] = self.construct(targets)
+                return _hit(made, "static")
+            return _none("unresolved")
+        # A type or object of this file, or an imported one.
+        separator: str = "::" if source.family == "rust" else "."
+        joined: str = separator.join(chain)
+        here: str = path + "\n" + joined + separator + name
+        if here in self.tables.names:
+            return _hit(self.tables.names[here], "static")
+        first: str = path + "\n" + base
+        if first in self.imports.table.names:
+            bound: Binding = self.imports.table.names[first]
+            if bound.kind == "external":
+                return _none("external")
+            if source.family == "rust" and bound.kind == "module" and len(bound.targets) == 1:
+                below: list[str] = ["self"]
+                rest: list[str] = chain[1:]
+                below.extend(rest)
+                below.append(name)
+                deeper: Binding = rust_path(self.imports.crates, self.imports.files, bound.targets[0], below)
+                if deeper.kind == "name":
+                    reached: list[int] = self.bound(deeper, "")
+                    if len(reached) > 0:
+                        return _hit(reached, "static")
+            tail: list[str] = chain[1:]
+            tail.append(name)
+            inside: str = separator.join(tail)
+            targets: list[int] = self.bound(bound, inside)
+            if len(targets) > 0:
+                return _hit(targets, "static")
+            if len(chain) == 1 and bound.kind == "name":
+                typed: list[int] = self.members(source, _last(bound.original), name)
+                if len(typed) > 0:
+                    return _hit(typed, "static")
+        if source.family == "rust" and "?" not in chain:
+            parts: list[str] = []
+            parts.extend(chain)
+            parts.append(name)
+            found: Binding = rust_path(self.imports.crates, self.imports.files, path, parts)
+            if found.kind == "name":
+                targets: list[int] = self.bound(found, "")
+                if len(targets) > 0:
+                    return _hit(targets, "static")
+        last: str = chain[len(chain) - 1]
+        if source.family + "\n" + last in self.tables.types:
+            targets: list[int] = self.members(source, last, name)
+            if len(targets) > 0:
+                return _hit(targets, "static")
+            return _none("external")
+        # An unknown CamelCase name is a type of a library.
+        if base[0] >= "A" and base[0] <= "Z" and base.upper() != base:
+            return _none("external")
+        if base == "std" or base == "core" or base == "window" or base == "document" or base == "Math" or base == "JSON" or base == "console":
+            return _none("external")
+        return self.by_name(source, name)
+
+    def typed(self, source: SourceFile, kind: str, name: str) -> _Found:
+        """A method on a value whose written type is `kind` ("" when unknown)."""
+        if kind == "":
+            return self.by_name(source, name)
+        targets: list[int] = self.members(source, kind, name)
+        if len(targets) > 0:
+            # A signature without a body is an interface: the implementation is not known.
+            if self.project.units[targets[0]].symbol.body_hash == "":
+                return _Found("inferred", targets)
+            return _hit(targets, "static")
+        if source.family + "\n" + kind in self.tables.types:
+            return self.by_name(source, name)
+        return _none("external")
+
+
+def _opens_call(tokens: Tokens, index: int, family: str) -> bool:
+    """True when the word at `index` is followed by an argument list, past generics."""
+    after: int = index + 1
+    if family == "rust" and tokens.at(after) == ":" and tokens.at(after + 1) == ":" and tokens.at(after + 2) == "<":
+        after += 2
+    word: str = tokens.at(after)
+    if word == "(":
+        return True
+    if word == "<" and (family == "rust" or family == "script") and (after == index + 3 or family == "script"):
+        depth: int = 0
+        while after < tokens.count and after < index + 40:
+            part: str = tokens.text[after]
+            if part == "<":
+                depth += 1
+            elif part == ">":
+                depth -= 1
+                if depth == 0:
+                    return tokens.at(after + 1) == "("
+            elif part in [";", "{", "}", "=", "+", "-", "(", ")", "!"]:
+                return False
+            after += 1
+    return False
+
+
+def _chain(tokens: Tokens, index: int) -> list[str]:
+    """The receiver written before the name at `index`, outermost first."""
+    parts: list[str] = []
+    number: int = index - 1
+    while number >= 0:
+        if tokens.text[number] == ".":
+            number -= 1
+            if tokens.at(number) == "?" or tokens.at(number) == "!":
+                number -= 1
+        elif tokens.text[number] == ":" and tokens.at(number - 1) == ":":
+            number -= 2
+        else:
+            break
+        if tokens.is_word(number):
+            parts.insert(0, tokens.text[number])
+            number -= 1
+            continue
+        if number >= 0 and tokens.kind[number] == STRING:
+            parts.insert(0, "?lit")
+        else:
+            parts.insert(0, "?")
+        break
+    return parts
+
+
+def _record(project: CallProject, number: int, found: _Found, shown: str, seen: dict[str, int]) -> None:
+    unit: Unit = project.units[number]
+    if found.mode == "external":
+        project.external_sites += 1
+        if "e\n" + str(number) + "\n" + shown not in seen:
+            seen["e\n" + str(number) + "\n" + shown] = 0
+            unit.external.append(shown)
+        return
+    if found.mode == "unresolved":
+        project.unresolved_sites += 1
+        if "u\n" + str(number) + "\n" + shown not in seen:
+            seen["u\n" + str(number) + "\n" + shown] = 0
+            unit.unresolved.append(shown)
+        return
+    if found.mode == "static":
+        project.static_sites += 1
+    else:
+        project.inferred_sites += 1
+    for target in found.targets:
+        if target == number:
+            continue
+        key: str = str(number) + "\n" + str(target)
+        if key not in seen:
+            seen[key] = len(unit.callees)
+            unit.callees.append(target)
+            unit.modes.append(found.mode)
+        elif found.mode == "static":
+            unit.modes[seen[key]] = "static"
+
+
+def _component(tokens: Tokens, index: int) -> bool:
+    """`<Name` that renders a component in JSX."""
+    if tokens.at(index - 1) != "<":
+        return False
+    word: str = tokens.text[index]
+    if word[0] < "A" or word[0] > "Z":
+        return False
+    # Type arguments touch the name before them; JSX after text does not.
+    return not tokens.is_word(index - 2) or tokens.at(index - 2) == "return" or tokens.end[index - 2] < tokens.start[index - 1]
+
+
+def _file_imports(project: CallProject, imports: ImportTables) -> None:
+    """The project files each file imports directly."""
+    seen: set[str] = set()
+    for key in imports.table.names:
+        path: str = key[:key.find("\n")]
+        bound: Binding = imports.table.names[key]
+        for target in bound.targets:
+            if path + "\n" + target not in seen:
+                seen.add(path + "\n" + target)
+                if path not in project.imports:
+                    project.imports[path] = []
+                project.imports[path].append(target)
+    for path in imports.table.globs:
+        for target in imports.table.globs[path]:
+            if path + "\n" + target not in seen:
+                seen.add(path + "\n" + target)
+                if path not in project.imports:
+                    project.imports[path] = []
+                project.imports[path].append(target)
+
+
+def _setters(tokens: Tokens) -> set[str]:
+    """Names that [value, name] = useState(...) binds: React state, not project code."""
+    names: set[str] = set()
+    for index in range(tokens.count):
+        if (tokens.text[index] == "useState" or tokens.text[index] == "useReducer") and tokens.at(index - 1) == "=" and tokens.at(index - 2) == "]":
+            names.add(tokens.at(index - 3))
+    return names
+
+
+def _attributes(source: SourceFile) -> set[int]:
+    """Token indexes inside Rust `#[...]`."""
+    inside: set[int] = set()
+    tokens: Tokens = source.tokens
+    if source.family != "rust":
+        return inside
+    for index in range(tokens.count):
+        if tokens.text[index] == "#" and tokens.at(index + 1) == "[":
+            for other in range(index + 2, source.partner[index + 1]):
+                inside.add(other)
+    return inside
+
+
+def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> None:
+    """Fill the callees, unresolved and external calls of every unit. `paths` is every project
+    file, `manifests` the `go.mod`, `Cargo.toml` and `tsconfig` files among them."""
+    tables: _Tables = _tables(project)
+    imports: ImportTables = read_imports(project, paths, manifests)
+    _file_imports(project, imports)
+    _fields(project, tables)
+    resolver: _Resolver = _Resolver(project, tables, imports)
+    seen: dict[str, int] = {}
+    for source in project.files:
+        tokens: Tokens = source.tokens
+        markup: bool = source.language == "tsx" or source.language == "jsx"
+        setters: set[str] = _setters(tokens)
+        skipped: set[int] = _attributes(source)
+        for number in range(source.first, source.first + source.count):
+            unit: Unit = project.units[number]
+            local: dict[str, str] = {}
+            _bindings(source, unit.low, unit.high, local)
+            declared: bool = False
+            for index in range(unit.low, unit.high):
+                if source.owner[index] != number or not tokens.is_word(index) or index in skipped:
+                    continue
+                name: str = tokens.text[index]
+                jsx: bool = markup and _component(tokens, index)
+                if not jsx and not _opens_call(tokens, index, source.family):
+                    continue
+                if not declared and name == unit.symbol.name:
+                    declared = True
+                    continue
+                before: str = tokens.at(index - 1)
+                if before == "def" or before == "fn" or before == "func" or before == "function" or before == "class":
+                    continue
+                chain: list[str] = _chain(tokens, index)
+                if len(chain) == 0:
+                    if _in(_KEYWORDS, name) or before == "@":
+                        continue
+                    found: _Found = _none("external") if name in setters else resolver.plain(number, name)
+                    _record(project, number, found, name, seen)
+                    continue
+                found: _Found = resolver.qualified(number, chain, name, local)
+                # A Rust `a::b()` path that no project module or type answers is a library call.
+                if source.family == "rust" and before == ":" and found.mode != "static" and chain[0] not in ["crate", "self", "super", "Self"]:
+                    found = _none("external")
+                separator: str = "::" if source.family == "rust" and before == ":" else "."
+                shown: str = separator.join(chain) + separator + name
+                _record(project, number, found, shown, seen)

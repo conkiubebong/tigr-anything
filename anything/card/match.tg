@@ -1,0 +1,229 @@
+"""Pair the functions of an original with those of a Tigr port by name, module and parameter
+count. Everything here is a lexical guess: a match is never a verification."""
+
+from anything.calls.model import CallProject, Unit
+from anything.card.order import port_unit
+from anything.symbols.model import Symbol
+
+
+class Pair:
+    """`status` is matched (name, module and owner or parameter count agree, and no other
+    function fits as well), candidate or missing."""
+    unit: int
+    status: str
+    target: str
+
+    def __init__(self, unit: int, status: str, target: str) -> None:
+        self.unit = unit
+        self.status = status
+        self.target = target
+
+
+_GENERIC: str = " init new main run get set update start stop close open read write add remove delete create load save parse render handle format check build send reset clear next len string error default connect disconnect label "
+
+
+def _plain(name: str) -> str:
+    return name.lower().replace("_", "").replace("-", "")
+
+
+def _name(symbol: Symbol) -> str:
+    if symbol.name == "__init__" or symbol.name == "constructor" or symbol.name == "new":
+        return "init"
+    return _plain(symbol.name)
+
+
+def _stem(path: str) -> str:
+    name: str = path[path.rfind("/") + 1:]
+    cut: int = name.find(".")
+    stem: str = name[:cut] if cut > 0 else name
+    if stem in ["__init__", "mod", "index", "lib", "main"] and "/" in path:
+        folder: str = path[:path.rfind("/")]
+        stem = folder[folder.rfind("/") + 1:]
+    return _plain(stem)
+
+
+def _folders(path: str) -> list[str]:
+    parts: list[str] = path.split("/")
+    output: list[str] = []
+    for position in range(len(parts) - 1):
+        output.append(_plain(parts[position]))
+    return output
+
+
+def _owner(symbol: Symbol) -> str:
+    parent: str = symbol.parent
+    cut: int = max(parent.rfind(":"), parent.rfind("."))
+    return _plain(parent[cut + 1:])
+
+
+def arity(symbol: Symbol) -> int:
+    """Written parameters without `self`."""
+    text: str = symbol.params
+    depth: int = 0
+    count: int = 0
+    part: str = ""
+    for char in text + ",":
+        if char == "(" or char == "[" or char == "{" or char == "<":
+            depth += 1
+        elif char == ")" or char == "]" or char == "}":
+            depth -= 1
+        elif char == ">" and not part.endswith("=") and not part.endswith("-"):
+            depth -= 1
+        if char == "," and depth <= 0:
+            clean: str = part.strip()
+            head: str = clean.replace("&", "").replace("mut ", "").strip()
+            if clean != "" and head != "self" and head != "cls" and not head.startswith("self:"):
+                count += 1
+            part = ""
+        else:
+            part += char
+    return count
+
+
+def _similar(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if len(left) >= 4 and left in right:
+        return True
+    return len(right) >= 4 and right in left
+
+
+_VAGUE: str = " src app server web shared core lib main mod index feature platform gateway client tool test admin control util common internal type api panel event dialog view "
+
+
+def _words(name: str, found: set[str]) -> None:
+    """The singular words of a snake, kebab or camel case name."""
+    word: str = ""
+    for char in name + "_":
+        if char == "_" or char == "-" or char == "." or (char >= "A" and char <= "Z" and word != "" and not (word[len(word) - 1] >= "A" and word[len(word) - 1] <= "Z")):
+            clean: str = word.lower()
+            if len(clean) > 3 and clean.endswith("s"):
+                clean = clean[:len(clean) - 1]
+            if len(clean) > 2 and " " + clean + " " not in _VAGUE:
+                found.add(clean)
+            word = ""
+        if char != "_" and char != "-" and char != ".":
+            word += char
+
+
+def _topic(path: str) -> set[str]:
+    """The words of the file name and of its folder."""
+    parts: list[str] = path.split("/")
+    name: str = parts[len(parts) - 1]
+    cut: int = name.find(".")
+    found: set[str] = set()
+    stem: str = name[:cut] if cut > 0 else name
+    _words(stem, found)
+    if len(parts) > 1:
+        folder: str = parts[len(parts) - 2]
+        _words(folder, found)
+    return found
+
+
+def _module(original: Symbol, port: Symbol) -> bool:
+    if _similar(_stem(original.path), _stem(port.path)):
+        return True
+    there: set[str] = _topic(port.path)
+    here: set[str] = _topic(original.path)
+    for word in here:
+        if word in there:
+            return True
+    return False
+
+
+def _same_owner(original: Symbol, port: Symbol) -> bool:
+    owner: str = _owner(original)
+    return owner != "" and (owner == _owner(port) or owner == _stem(port.path))
+
+
+def _generic(original: Symbol) -> bool:
+    word: str = _name(original)
+    return " " + word + " " in _GENERIC or len(word) < 4
+
+
+def _score(original: Symbol, port: Symbol) -> int:
+    """0 when the pair is not even a candidate. Generic names need the module or the owner, and
+    an initializer needs the owner."""
+    module: bool = _module(original, port)
+    same_owner: bool = _same_owner(original, port)
+    if _name(original) == "init" and _owner(original) != _owner(port):
+        return 0
+    if _generic(original) and not module and not same_owner:
+        return 0
+    score: int = 1
+    if module:
+        score += 3
+    if same_owner:
+        score += 2
+    if arity(original) == arity(port):
+        score += 1
+    return score
+
+
+def _strong(original: Symbol, port: Symbol) -> bool:
+    """Module and name agree, and so does the owner or (for a distinctive name) the parameter
+    count."""
+    if not _module(original, port):
+        return False
+    if _same_owner(original, port):
+        return True
+    return not _generic(original) and arity(original) == arity(port)
+
+def match_projects(original: CallProject, port: CallProject) -> list[Pair]:
+    """One pair per original function. A port function backs at most one match."""
+    by_name: dict[str, list[int]] = {}
+    for number in range(len(port.units)):
+        if port.files[port.units[number].file].family != "tigr" or not port_unit(port, number):
+            continue
+        symbol: Symbol = port.units[number].symbol
+        name: str = _name(symbol)
+        keys: list[str] = [name]
+        # A method often becomes `<type>_<method>` in the port.
+        if symbol.parent != "":
+            keys.append(_owner(symbol) + name)
+        for key in keys:
+            if key not in by_name:
+                by_name[key] = []
+            by_name[key].append(number)
+    pairs: list[Pair] = []
+    taken: set[int] = set()
+    done: set[int] = set()
+    for strongest in [True, False]:
+        for number in range(len(original.units)):
+            if not port_unit(original, number):
+                continue
+            symbol: Symbol = original.units[number].symbol
+            best: int = -1
+            top: int = 0
+            ties: int = 0
+            found: list[int] = []
+            name: str = _name(symbol)
+            if name in by_name:
+                found.extend(by_name[name])
+            joined: str = _owner(symbol) + name
+            if _owner(symbol) != "" and joined in by_name:
+                found.extend(by_name[joined])
+            for other in found:
+                if strongest and other in taken:
+                    continue
+                value: int = _score(symbol, port.units[other].symbol)
+                if value > top:
+                    top = value
+                    best = other
+                    ties = 1
+                elif value == top and other != best:
+                    ties += 1
+            sure: bool = best >= 0 and ties == 1 and _strong(symbol, port.units[best].symbol)
+            if strongest:
+                if sure:
+                    taken.add(best)
+                    done.add(number)
+                    pairs.append(Pair(number, "matched", port.units[best].symbol.id))
+                continue
+            if number in done:
+                continue
+            if best >= 0:
+                pairs.append(Pair(number, "candidate", port.units[best].symbol.id))
+            else:
+                pairs.append(Pair(number, "missing", ""))
+    return pairs

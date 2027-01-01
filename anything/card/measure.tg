@@ -1,0 +1,67 @@
+"""Compare what a model reads to port a function: its file plus the files that file imports,
+against the level 2 card. Tokens are estimated as bytes / 4."""
+
+from anything.calls.load import load_calls
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.card.card import Card, build_card, render_json, render_text
+from anything.card.order import Order, build_order, port_unit
+from anything.wire.json_wire import utf8_bytes
+
+
+def _size(text: str) -> int:
+    data: list[int] = utf8_bytes(text)
+    return len(data)
+
+
+def measure_report(root: str, sample: int) -> str:
+    """`sample` functions spread evenly over the project."""
+    project: CallProject = load_calls(root)
+    order: Order = build_order(project)
+    units: list[int] = []
+    for number in range(len(project.units)):
+        if port_unit(project, number):
+            units.append(number)
+    if len(units) == 0:
+        raise ValueError("no functions to measure")
+    count: int = min(sample, len(units))
+    sizes: dict[str, int] = {}
+    for source in project.files:
+        sizes[source.path] = len(source.data)
+    alone: int = 0
+    before: int = 0
+    text_total: int = 0
+    json_total: int = 0
+    over_file: int = 0
+    over_context: int = 0
+    as_file: int = 0
+    ratios: list[int] = []
+    for position in range(count):
+        number: int = units[position * len(units) // count]
+        unit: Unit = project.units[number]
+        source: SourceFile = project.files[unit.file]
+        context: int = len(source.data)
+        if source.path in project.imports:
+            for other in project.imports[source.path]:
+                if other in sizes and other != source.path:
+                    context += sizes[other]
+        card: Card = build_card(project, order, number, 2, 0)
+        text: str = render_text(card)
+        json: str = render_json(card)
+        size: int = _size(text)
+        alone += len(source.data)
+        before += context
+        text_total += size
+        json_total += _size(json)
+        if size > len(source.data):
+            over_file += 1
+        if size > context:
+            over_context += 1
+        if card.mode == "file":
+            as_file += 1
+        ratios.append(size * 1000 // max(context, 1))
+    ratios.sort()
+    result: str = "{\"schema\":\"tigr-anything/card-measure@1\",\"estimate\":\"tokens = bytes / 4\",\"functions\":" + str(len(units))
+    result += ",\"sample\":" + str(count) + ",\"tokensFileAndImports\":" + str(before // 4) + ",\"tokensFileOnly\":" + str(alone // 4)
+    result += ",\"tokensCardText\":" + str(text_total // 4) + ",\"tokensCardJson\":" + str(json_total // 4)
+    result += ",\"medianPermilleOfContext\":" + str(ratios[count // 2]) + ",\"cardsLargerThanContext\":" + str(over_context)
+    return result + ",\"cardsLargerThanFile\":" + str(over_file) + ",\"wholeFileMode\":" + str(as_file) + "}"

@@ -1,0 +1,20 @@
+"""Symbol nodes and `CALLS` edges: a `file` CONTAINS its functions and types, and a function
+CALLS what `anything.calls` resolves. Unresolved calls get no edge, only a count."""
+
+from anything.calls.load import inventory_calls
+from anything.calls.model import CallProject, Unit
+from anything.index.model import GraphNode, ProjectGraph
+from anything.scan.model import ScanInventory
+
+
+def add_call_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
+    project: CallProject = inventory_calls(graph.root.rstrip("/"), inventory)
+    for unit in project.units:
+        key: str = "sym:" + unit.symbol.id
+        graph.add_node(GraphNode(key, "symbol", unit.symbol.qualified, unit.symbol.path, unit.symbol.body_hash, unit.symbol.kind))
+        graph.add_edge("file:" + unit.symbol.path, key, "CONTAINS", "static")
+    for unit in project.units:
+        for position in range(len(unit.callees)):
+            callee: Unit = project.units[unit.callees[position]]
+            graph.add_edge("sym:" + unit.symbol.id, "sym:" + callee.symbol.id, "CALLS", unit.modes[position])
+    graph.calls_unresolved = project.unresolved_sites

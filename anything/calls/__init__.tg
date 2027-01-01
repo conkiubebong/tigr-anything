@@ -1,0 +1,2 @@
+"""Symbol-level call graph of Tigr, Python, Rust, Go and JavaScript/TypeScript. Needs
+`scan_host` (`--path anything/scan/<os>`). No source is executed."""

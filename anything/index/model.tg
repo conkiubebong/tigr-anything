@@ -2,7 +2,7 @@
 
 
 class GraphNode:
-    """A workspace, package, file, asset or endpoint. `key` is unique in the graph."""
+    """A workspace, package, file, asset, symbol or endpoint. `key` is unique in the graph."""
     key: str
     kind: str
     name: str
@@ -63,6 +63,7 @@ class ProjectGraph:
     omitted_build_output: int
     link_unresolved: int
     link_errors: list[str]
+    calls_unresolved: int
     node_keys: set[str]
     edge_keys: set[str]
 
@@ -74,6 +75,7 @@ class ProjectGraph:
         self.omitted_build_output = 0
         self.link_unresolved = 0
         self.link_errors = []
+        self.calls_unresolved = 0
         self.node_keys = set()
         self.edge_keys = set()
 

@@ -1,0 +1,240 @@
+"""The card operations the CLI and MCP share. Only the state directory is written."""
+
+from scan_host import absolute
+from anything.calls.load import load_calls
+from anything.calls.model import CallProject, Unit
+from anything.card.card import Card, build_card, render_json, render_text
+from anything.card.match import Pair, match_projects
+from anything.card.order import Order, build_order, plan_groups, port_unit
+from anything.card.state import evidence, read_table, status_of, write_table
+from anything.wire.json_wire import json_string, utf8_bytes
+
+
+def _state(state: str) -> str:
+    if state == "":
+        return ""
+    return absolute(state).replace("\\", "/")
+
+
+def find_unit(project: CallProject, identifier: str) -> int:
+    for number in range(len(project.units)):
+        if project.units[number].symbol.id == identifier:
+            return number
+    raise ValueError("symbol not found: " + identifier + " (IDs are <path>::<name>)")
+
+
+def show_card(root: str, identifier: str, level: int, state: str, json: bool, budget: int) -> str:
+    project: CallProject = load_calls(root)
+    number: int = find_unit(project, identifier)
+    order: Order = build_order(project)
+    card: Card = build_card(project, order, number, level, budget)
+    rows: dict[str, list[str]] = read_table(_state(state), "cards.tsv")
+    card.status = status_of(rows, identifier, card.fingerprint)
+    return render_json(card) if json else render_text(card)
+
+
+def mark(root: str, identifier: str, status: str, state: str, reference: str, candidate: str) -> str:
+    """Record todo, ported or verified for the current source of a unit."""
+    if status not in ["todo", "ported", "verified"]:
+        raise ValueError("status must be todo, ported or verified")
+    if state == "":
+        raise ValueError("mark needs --state DIR")
+    project: CallProject = load_calls(root)
+    number: int = find_unit(project, identifier)
+    order: Order = build_order(project)
+    proof: str = ""
+    if status == "verified":
+        proof = evidence(reference, candidate)
+    folder: str = _state(state)
+    rows: dict[str, list[str]] = read_table(folder, "cards.tsv")
+    row: list[str] = [identifier, status, order.fingerprints[number], proof]
+    rows[identifier] = row
+    write_table(folder, "cards.tsv", rows)
+    return "{\"schema\":\"tigr-anything/card-mark@1\",\"id\":" + json_string(identifier) + ",\"status\":\"" + status + "\",\"fingerprint\":\"" + order.fingerprints[number] + "\",\"evidence\":" + json_string(proof) + "}"
+
+
+class _Progress:
+    """The state of every port unit."""
+    total: int
+    todo: int
+    stale: int
+    matched: int
+    ported: int
+    verified: int
+    status: dict[int, str]
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.todo = 0
+        self.stale = 0
+        self.matched = 0
+        self.ported = 0
+        self.verified = 0
+        self.status = {}
+
+
+def _progress(project: CallProject, order: Order, state: str) -> _Progress:
+    rows: dict[str, list[str]] = read_table(state, "cards.tsv")
+    matches: dict[str, list[str]] = read_table(state, "match.tsv")
+    result: _Progress = _Progress()
+    for number in range(len(project.units)):
+        if not port_unit(project, number):
+            continue
+        identifier: str = project.units[number].symbol.id
+        fingerprint: str = order.fingerprints[number]
+        status: str = status_of(rows, identifier, fingerprint)
+        if status == "stale":
+            result.stale += 1
+            status = "todo"
+        if status == "todo" and identifier in matches and matches[identifier][1] == "matched" and len(matches[identifier]) > 3 and matches[identifier][3] == fingerprint:
+            status = "matched"
+        result.total += 1
+        if status == "ported":
+            result.ported += 1
+        elif status == "verified":
+            result.verified += 1
+        elif status == "matched":
+            result.matched += 1
+        else:
+            result.todo += 1
+        result.status[number] = status
+    return result
+
+
+def _counts(progress: _Progress) -> str:
+    text: str = "\"functions\":" + str(progress.total) + ",\"remaining\":" + str(progress.todo)
+    text += ",\"matched\":" + str(progress.matched) + ",\"ported\":" + str(progress.ported)
+    return text + ",\"verified\":" + str(progress.verified) + ",\"stale\":" + str(progress.stale)
+
+
+def status_report(root: str, state: str) -> str:
+    project: CallProject = load_calls(root)
+    order: Order = build_order(project)
+    progress: _Progress = _progress(project, order, _state(state))
+    return "{\"schema\":\"tigr-anything/card-status@1\"," + _counts(progress) + "}"
+
+
+def plan_report(root: str, state: str, offset: int, limit: int, ready_only: bool, max_bytes: int) -> str:
+    """Groups of functions still to port, callees first. A group of more than one function is a
+    call cycle. `ready_only` keeps the groups whose callees are all matched, ported or verified."""
+    project: CallProject = load_calls(root)
+    order: Order = build_order(project)
+    progress: _Progress = _progress(project, order, _state(state))
+    groups: list[list[int]] = plan_groups(project, order)
+    items: list[str] = []
+    skipped: int = 0
+    open_groups: int = 0
+    used: int = 300
+    full: bool = False
+    for group in groups:
+        pending: list[int] = []
+        for number in group:
+            if progress.status[number] == "todo":
+                pending.append(number)
+        if len(pending) == 0:
+            continue
+        if ready_only:
+            ready: bool = True
+            for number in group:
+                for callee in project.units[number].callees:
+                    if callee in progress.status and progress.status[callee] == "todo" and order.group_of[callee] != order.group_of[number]:
+                        ready = False
+            if not ready:
+                continue
+        open_groups += 1
+        if skipped < offset:
+            skipped += 1
+            continue
+        if len(items) >= limit or full:
+            continue
+        ids: list[str] = []
+        for number in pending:
+            ids.append(json_string(project.units[number].symbol.id))
+        entry: str = "{\"wave\":" + str(order.waves[order.group_of[pending[0]]]) + ",\"ids\":[" + ",".join(ids) + "]}"
+        data: list[int] = utf8_bytes(entry)
+        if used + len(data) > max_bytes and len(items) > 0:
+            full = True
+            continue
+        used += len(data) + 1
+        items.append(entry)
+    schema: str = "tigr-anything/card-next@1" if ready_only else "tigr-anything/card-plan@1"
+    text: str = "{\"schema\":\"" + schema + "\"," + _counts(progress) + ",\"groups\":" + str(open_groups)
+    return text + ",\"offset\":" + str(offset) + ",\"items\":[" + ",".join(items) + "]}"
+
+
+def match_report(original: str, port: str, state: str, listed: str, limit: int) -> str:
+    """Match an original with its Tigr port and remember the result for `plan`."""
+    if state == "":
+        raise ValueError("match needs --state DIR")
+    left: CallProject = load_calls(original)
+    right: CallProject = load_calls(port)
+    order: Order = build_order(left)
+    pairs: list[Pair] = match_projects(left, right)
+    rows: dict[str, list[str]] = {}
+    matched: int = 0
+    candidate: int = 0
+    missing: int = 0
+    items: list[str] = []
+    for pair in pairs:
+        identifier: str = left.units[pair.unit].symbol.id
+        row: list[str] = [identifier, pair.status, pair.target, order.fingerprints[pair.unit]]
+        rows[identifier] = row
+        if pair.status == "matched":
+            matched += 1
+        elif pair.status == "candidate":
+            candidate += 1
+        else:
+            missing += 1
+        if pair.status == listed and len(items) < limit:
+            items.append("{\"id\":" + json_string(identifier) + ",\"port\":" + json_string(pair.target) + "}")
+    write_table(_state(state), "match.tsv", rows)
+    text: str = "{\"schema\":\"tigr-anything/card-match@1\",\"functions\":" + str(len(pairs))
+    text += ",\"matched\":" + str(matched) + ",\"candidate\":" + str(candidate) + ",\"missing\":" + str(missing)
+    return text + ",\"note\":\"name and module heuristics; matched is not verified\",\"items\":[" + ",".join(items) + "]}"
+
+
+def neighbours_report(root: str, identifier: str, callers: bool) -> str:
+    """The direct callers or callees of a unit, with what could not be resolved."""
+    project: CallProject = load_calls(root)
+    number: int = find_unit(project, identifier)
+    items: list[str] = []
+    for other in range(len(project.units)):
+        unit: Unit = project.units[number] if not callers else project.units[other]
+        if not callers:
+            break
+        for position in range(len(unit.callees)):
+            if unit.callees[position] == number:
+                items.append("{\"id\":" + json_string(unit.symbol.id) + ",\"provenance\":\"" + unit.modes[position] + "\"}")
+    mine: Unit = project.units[number]
+    extra: str = ""
+    if not callers:
+        for position in range(len(mine.callees)):
+            items.append("{\"id\":" + json_string(project.units[mine.callees[position]].symbol.id) + ",\"provenance\":\"" + mine.modes[position] + "\"}")
+        open_calls: list[str] = []
+        for shown in mine.unresolved:
+            open_calls.append(json_string(shown))
+        extra = ",\"unresolved\":[" + ",".join(open_calls) + "]"
+    word: str = "callers" if callers else "callees"
+    return "{\"schema\":\"tigr-anything/card-" + word + "@1\",\"id\":" + json_string(identifier) + ",\"" + word + "\":[" + ",".join(items) + "]" + extra + "}"
+
+
+def calls_report(root: str) -> str:
+    """Call-site outcomes and edge counts of a project, by family."""
+    project: CallProject = load_calls(root)
+    static: int = 0
+    inferred: int = 0
+    functions: int = 0
+    for number in range(len(project.units)):
+        unit: Unit = project.units[number]
+        if unit.function():
+            functions += 1
+        for mode in unit.modes:
+            if mode == "static":
+                static += 1
+            else:
+                inferred += 1
+    text: str = "{\"schema\":\"tigr-anything/calls@1\",\"files\":" + str(len(project.files)) + ",\"functions\":" + str(functions)
+    text += ",\"sites\":{\"static\":" + str(project.static_sites) + ",\"inferred\":" + str(project.inferred_sites)
+    text += ",\"unresolved\":" + str(project.unresolved_sites) + ",\"external\":" + str(project.external_sites) + "}"
+    text += ",\"edges\":{\"static\":" + str(static) + ",\"inferred\":" + str(inferred) + "}"
+    return text + ",\"problems\":" + str(len(project.problems)) + "}"

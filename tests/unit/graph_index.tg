@@ -72,6 +72,9 @@ def relations(graph: ProjectGraph) -> None:
     check(has(graph, "file:tests/test_a.py", "file:pkg/a.py", "IMPORTS", "inferred"), "python test import")
     check(has(graph, "file:crate/src/lib.rs", "file:crate/src/one.rs", "IMPORTS", "inferred"), "rust mod")
     check(has(graph, "file:crate/src/one.rs", "file:crate/src/two.rs", "IMPORTS", "inferred"), "rust use")
+    check(has(graph, "file:crate/src/two.rs", "sym:crate/src/two.rs::f", "CONTAINS", "static"), "file contains symbol")
+    check(has(graph, "sym:crate/src/one.rs::g", "sym:crate/src/two.rs::f", "CALLS", "static"), "symbol calls symbol")
+    check(kind_of(graph, "sym:pkg/b.py::g") == "symbol", "symbol node")
     for edge in graph.edges:
         check(edge.provenance != "verified", "nothing is verified")
         check(edge.source != "file:vendor/x.py" and edge.source != "file:app.tg", "vendor and unresolved have no imports")

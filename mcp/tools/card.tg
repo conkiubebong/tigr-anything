@@ -1,0 +1,67 @@
+"""The `port_card` and `port_next` tools."""
+
+from tigr_json import JsonObject
+from anything.card.service import plan_report, show_card
+from anything.context.files import project_root, state_path
+from anything.wire.json_wire import json_text
+from scan_host import FsError
+
+CARD_TOOLS: list[str] = ["port_card", "port_next"]
+
+
+def card_catalog() -> str:
+    """The tool objects of this module, comma separated."""
+    card: str = '{"name":"port_card","description":"What is needed to port one function: signature, effects, errors and callees; level 2 adds its source, 3 related source. IDs are <path>::<name>.",'
+    card += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"id":{"type":"string"},"level":{"type":"integer","minimum":1,"maximum":3,"default":2},"state":{"type":"string"},"budgetBytes":{"type":"integer","minimum":1024,"maximum":65536,"default":24000}},'
+    card += '"required":["root","id"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}'
+    following: str = '{"name":"port_next","description":"The next functions to port: still open, with every callee matched, ported or verified. A list of several is a call cycle.",'
+    following += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"state":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":200,"default":10},"offset":{"type":"integer","minimum":0,"default":0}},'
+    following += '"required":["root","state"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}'
+    return card + "," + following
+
+
+def _string(args: JsonObject, key: str) -> str:
+    if not args.has(key):
+        return ""
+    value: str = json_text(args.raw(key, ""))
+    if value == "" or "\0" in value:
+        raise ValueError("expected non-empty text for " + key)
+    return value
+
+
+def _number(args: JsonObject, key: str, fallback: int, minimum: int, maximum: int) -> int:
+    if not args.has(key):
+        return fallback
+    token: str = args.raw(key, "")
+    valid: bool = token != "" and len(token) <= 10
+    for char in token:
+        if char < "0" or char > "9":
+            valid = False
+    value: int = int(token) if valid else -1
+    if not valid or value < minimum or value > maximum:
+        raise ValueError(key + " must be an integer from " + str(minimum) + " to " + str(maximum))
+    return value
+
+
+def card_tool(name: str, args: JsonObject) -> str:
+    """The text of one tool call. Raise ValueError for bad arguments or input."""
+    allowed: list[str] = ["root", "id", "level", "state", "budgetBytes"]
+    if name == "port_next":
+        allowed = ["root", "state", "limit", "offset"]
+    for key in args.values:
+        if key not in allowed:
+            raise ValueError("unknown argument " + key)
+    if not args.has("root"):
+        raise ValueError("missing argument root")
+    root: str = project_root(_string(args, "root"))
+    state: str = state_path(_string(args, "state")) if args.has("state") else ""
+    try:
+        if name == "port_next":
+            if state == "":
+                raise ValueError("missing argument state")
+            return plan_report(root, state, _number(args, "offset", 0, 0, 2147483647), _number(args, "limit", 10, 1, 200), True, 32768)
+        if not args.has("id"):
+            raise ValueError("missing argument id")
+        return show_card(root, _string(args, "id"), _number(args, "level", 2, 1, 3), state, False, _number(args, "budgetBytes", 24000, 1024, 65536))
+    except FsError as failure:
+        raise ValueError(failure.text)

@@ -1,0 +1,77 @@
+"""Port status and matches kept as tab-separated lines in a state directory. A record only
+counts while the fingerprint it was made for is current."""
+
+from scan_host import create_dir_all, exists, read_range, write_atomic
+from anything.library.recording import read_i64_recording
+from anything.plan.reports import diff_library_recordings, diff_recordings
+from anything.record.recording import read_recording
+from anything.record.replay import CaseMismatch
+from xxhash import u64_hex, xxh64
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+_MAX_BYTES: int = 16777216
+
+
+def read_table(state: str, name: str) -> dict[str, list[str]]:
+    """Rows of `name` keyed by their first column."""
+    rows: dict[str, list[str]] = {}
+    if state == "" or not exists(state + "/" + name):
+        return rows
+    data: list[int] = read_range(state + "/" + name, 0, _MAX_BYTES)
+    text: str = utf8_line(data)
+    for line in text.split("\n"):
+        columns: list[str] = line.split("\t")
+        if len(columns) >= 3:
+            rows[columns[0]] = columns
+    return rows
+
+
+def write_table(state: str, name: str, rows: dict[str, list[str]]) -> None:
+    create_dir_all(state)
+    keys: list[str] = []
+    for key in rows:
+        keys.append(key)
+    keys.sort()
+    lines: list[str] = []
+    for key in keys:
+        columns: list[str] = rows[key]
+        lines.append("\t".join(columns))
+    lines.append("")
+    data: list[int] = utf8_bytes("\n".join(lines))
+    write_atomic(state + "/" + name, data)
+
+
+def status_of(rows: dict[str, list[str]], identifier: str, fingerprint: str) -> str:
+    """todo, ported or verified. A record for other source is "stale" and counts as todo."""
+    if identifier not in rows:
+        return "todo"
+    if rows[identifier][2] != fingerprint:
+        return "stale"
+    return rows[identifier][1]
+
+
+def _digest(path: str) -> str:
+    data: list[int] = read_range(path, 0, _MAX_BYTES)
+    return u64_hex(xxh64(data, 0))
+
+
+def evidence(reference: str, candidate: str) -> str:
+    """Compare two saved recordings (`.tal` library suites, else CLI suites). Raise ValueError
+    unless both hold cases and all of them match."""
+    if reference == "" or candidate == "":
+        raise ValueError("verified needs --reference FILE and --candidate FILE")
+    if reference.replace("\\", "/") == candidate.replace("\\", "/"):
+        raise ValueError("the reference and candidate recordings must be different files")
+    failures: list[CaseMismatch] = []
+    cases: int = 0
+    if reference.endswith(".tal"):
+        failures = diff_library_recordings(reference, candidate)
+        cases = len(read_i64_recording(reference))
+    else:
+        failures = diff_recordings(reference, candidate)
+        cases = len(read_recording(reference))
+    if cases == 0:
+        raise ValueError("the reference recording has no cases")
+    if len(failures) > 0:
+        raise ValueError("recordings differ in " + str(len(failures)) + " places; not verified")
+    return "cases=" + str(cases) + " reference=" + _digest(reference) + " candidate=" + _digest(candidate)

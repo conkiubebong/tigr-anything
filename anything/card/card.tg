@@ -1,0 +1,397 @@
+"""Build one port card. Every fact is read from the tokens of the source: nothing is guessed
+from names, and what lexical reading cannot see is listed as uncertain."""
+
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.card.order import Order, source_bytes
+from anything.symbols.lexer import Tokens
+from anything.symbols.model import Symbol
+from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+
+SCHEMA: str = "tigr-anything/card@1"
+_NOTE: str = "lexical: closures, macros, function values, dynamic calls not followed"
+
+_MUTATORS: str = " append extend insert remove pop clear push add update set sort reverse delete splice unshift shift insert_str push_str truncate drain retain "
+
+
+class Facts:
+    """The L1 view of one function."""
+    id: str
+    signature: str
+    lines: str
+    reads: list[str]
+    writes: list[str]
+    io: list[str]
+    raises: list[str]
+    calls: list[str]
+    unresolved: list[str]
+    external: list[str]
+    uncertain: list[str]
+
+    def __init__(self) -> None:
+        self.id = ""
+        self.signature = ""
+        self.lines = ""
+        self.reads = []
+        self.writes = []
+        self.io = []
+        self.raises = []
+        self.calls = []
+        self.unresolved = []
+        self.external = []
+        self.uncertain = []
+
+
+class Card:
+    """`mode` is "card" or "file" (the whole file is cheaper than the excerpt)."""
+    level: int
+    mode: str
+    language: str
+    status: str
+    fingerprint: str
+    facts: Facts
+    source: str
+    callees: list[Facts]
+    sources: list[str]
+    source_ids: list[str]
+    omitted: list[str]
+
+    def __init__(self, level: int) -> None:
+        self.level = level
+        self.mode = "card"
+        self.language = ""
+        self.status = "todo"
+        self.fingerprint = ""
+        self.facts = Facts()
+        self.source = ""
+        self.callees = []
+        self.sources = []
+        self.source_ids = []
+        self.omitted = []
+
+
+def signature_of(symbol: Symbol) -> str:
+    text: str = "async " if symbol.is_async else ""
+    if symbol.receiver != "" and symbol.language == "go":
+        text += "(" + symbol.receiver + ") "
+    text += symbol.qualified + symbol.generics + "(" + _flat(symbol.params) + ")"
+    if symbol.returns != "":
+        text += " -> " + _flat(symbol.returns)
+    return text
+
+
+def _flat(text: str) -> str:
+    """One line with single spaces."""
+    parts: list[str] = []
+    for word in text.replace("\r", " ").replace("\n", " ").replace("\t", " ").split(" "):
+        if word != "":
+            parts.append(word)
+    return " ".join(parts)
+
+
+def file_globals(project: CallProject, number: int) -> set[str]:
+    """Variables the file declares outside every function and type."""
+    source: SourceFile = project.files[number]
+    tokens: Tokens = source.tokens
+    names: set[str] = set()
+    for index in range(tokens.count):
+        if source.owner[index] >= 0 or not tokens.is_word(index):
+            continue
+        before: str = tokens.at(index - 1)
+        following: str = tokens.at(index + 1)
+        if before == "const" or before == "static" or before == "let" or before == "var" or before == "mut":
+            names.add(tokens.text[index])
+        elif (source.family == "python" or source.family == "tigr") and tokens.bol[index] and tokens.column[index] == 0:
+            if following == ":" or (following == "=" and tokens.at(index + 2) != "="):
+                names.add(tokens.text[index])
+    return names
+
+
+def _access(tokens: Tokens, index: int) -> bool:
+    """True when the name that ends at `index` is written."""
+    following: str = tokens.at(index + 1)
+    after: str = tokens.at(index + 2)
+    if following == "=":
+        return after != "=" and after != ">"
+    if following in ["+", "-", "*", "/", "|", "&", "%", "^"]:
+        return after == "=" or (following == after and (following == "+" or following == "-"))
+    if following == "[":
+        cursor: int = index + 2
+        depth: int = 1
+        while cursor < tokens.count and depth > 0 and cursor < index + 60:
+            if tokens.text[cursor] == "[":
+                depth += 1
+            elif tokens.text[cursor] == "]":
+                depth -= 1
+            cursor += 1
+        return tokens.at(cursor) == "=" and tokens.at(cursor + 1) != "="
+    return following == "." and tokens.at(index + 3) == "(" and " " + after + " " in _MUTATORS
+
+
+def _note(found: list[str], seen: set[str], kind: str, name: str) -> None:
+    if kind + name not in seen:
+        seen.add(kind + name)
+        found.append(name)
+
+
+def _io_call(shown: str) -> bool:
+    head: str = shown
+    for mark in [".", ":"]:
+        if mark in head:
+            head = head[:head.find(mark)]
+    if head in ["fs", "sys", "os", "net", "http", "socket", "subprocess", "shutil", "ioutil", "bufio", "io", "exec", "tokio", "reqwest", "sqlite3", "requests", "urllib", "process", "localStorage", "sessionStorage", "WebSocket", "XMLHttpRequest", "document", "window", "navigator", "console", "log", "File", "std", "Command"]:
+        return True
+    return shown in ["open", "print", "println", "eprint", "fetch", "input", "alert", "confirm"]
+
+
+def facts_of(project: CallProject, number: int, names: set[str]) -> Facts:
+    """`names` are the globals of the unit's file."""
+    unit: Unit = project.units[number]
+    symbol: Symbol = unit.symbol
+    source: SourceFile = project.files[unit.file]
+    tokens: Tokens = source.tokens
+    facts: Facts = Facts()
+    facts.id = symbol.id
+    facts.signature = signature_of(symbol)
+    facts.lines = str(symbol.line) + "-" + str(symbol.end_line)
+    seen: set[str] = set()
+    receiver: str = symbol.receiver.split(" ")[0] if source.family == "go" else ""
+    questions: int = 0
+    for index in range(unit.low, unit.high):
+        if source.owner[index] != number:
+            continue
+        word: str = tokens.text[index]
+        if word == "?" and source.family == "rust" and tokens.at(index + 1) != "?":
+            questions += 1
+        if not tokens.is_word(index):
+            continue
+        before: str = tokens.at(index - 1)
+        if word == "raise" or word == "throw":
+            cursor: int = index + 1
+            if tokens.at(cursor) == "new":
+                cursor += 1
+            if tokens.is_word(cursor) and tokens.line[cursor] == tokens.line[index]:
+                _note(facts.raises, seen, "e", tokens.at(cursor))
+            else:
+                _note(facts.raises, seen, "e", "rethrow")
+        elif source.family == "rust" and (word == "panic" or word == "Err" or word == "bail"):
+            _note(facts.raises, seen, "e", word)
+        elif source.family == "go" and word == "panic":
+            _note(facts.raises, seen, "e", "panic")
+        elif source.family == "go" and (word == "Errorf" or (word == "New" and before == "." and tokens.at(index - 2) == "errors")):
+            _note(facts.raises, seen, "e", "error value")
+        if before == "." and (tokens.at(index - 2) == "self" or tokens.at(index - 2) == "this" or (receiver != "" and tokens.at(index - 2) == receiver)) and tokens.at(index - 3) != ".":
+            if tokens.at(index + 1) != "(":
+                if _access(tokens, index):
+                    _note(facts.writes, seen, "w", "self." + word)
+                else:
+                    _note(facts.reads, seen, "r", "self." + word)
+        elif word in names and before != "." and before != ":" and tokens.at(index + 1) != "(" and word != symbol.name:
+            if _access(tokens, index):
+                _note(facts.writes, seen, "w", word)
+            else:
+                _note(facts.reads, seen, "r", word)
+    if questions > 0:
+        facts.raises.append("propagates with ? x" + str(questions))
+    # A field that is both read and written is listed as written only.
+    kept: list[str] = []
+    for name in facts.reads:
+        if "w" + name not in seen:
+            kept.append(name)
+    facts.reads = kept
+    for position in range(len(unit.callees)):
+        callee: Unit = project.units[unit.callees[position]]
+        mark: str = "" if unit.modes[position] == "static" else " (inferred)"
+        facts.calls.append(callee.symbol.id + mark)
+    for shown in unit.external:
+        if _io_call(shown):
+            facts.io.append(shown)
+        else:
+            facts.external.append(shown)
+    for shown in unit.unresolved:
+        facts.unresolved.append(shown)
+    for doubt in symbol.uncertain:
+        facts.uncertain.append(doubt)
+    return facts
+
+
+def _text(project: CallProject, number: int) -> str:
+    data: list[int] = source_bytes(project, number)
+    return utf8_line(data)
+
+
+def _list(lines: list[str], label: str, items: list[str]) -> None:
+    if len(items) == 0:
+        return
+    shown: list[str] = []
+    for position in range(min(len(items), 24)):
+        shown.append(items[position])
+    if len(items) > 24:
+        shown.append("+" + str(len(items) - 24) + " more")
+    lines.append(label + ": " + ", ".join(shown))
+
+
+def render_text(card: Card) -> str:
+    """The compact form: one labelled line per fact, source as it is."""
+    facts: Facts = card.facts
+    head: str = SCHEMA + " L" + str(card.level) + " " + facts.id + " lines " + facts.lines
+    lines: list[str] = [head + " " + card.status + " fp=" + card.fingerprint]
+    lines.append("sig: " + facts.signature)
+    _list(lines, "reads", facts.reads)
+    _list(lines, "writes", facts.writes)
+    _list(lines, "io", facts.io)
+    _list(lines, "raises", facts.raises)
+    if card.level == 1:
+        _list(lines, "calls", facts.calls)
+        _list(lines, "external", facts.external)
+    _list(lines, "unresolved", facts.unresolved)
+    _list(lines, "uncertain", facts.uncertain)
+    lines.append("note: " + _NOTE)
+    if card.source != "":
+        lines.append("--- file (cheaper than the excerpt)" if card.mode == "file" else "--- source")
+        lines.append(card.source)
+    for callee in card.callees:
+        mark: str = ""
+        for call in facts.calls:
+            if call == callee.id + " (inferred)":
+                mark = " (inferred)"
+        lines.append("--- calls " + callee.id + mark)
+        lines.append("sig: " + callee.signature)
+        _list(lines, "reads", callee.reads)
+        _list(lines, "writes", callee.writes)
+        _list(lines, "io", callee.io)
+        _list(lines, "raises", callee.raises)
+    for position in range(len(card.sources)):
+        lines.append("--- related " + card.source_ids[position])
+        lines.append(card.sources[position])
+    _list(lines, "omitted over budget", card.omitted)
+    return "\n".join(lines) + "\n"
+
+
+def _array(items: list[str]) -> str:
+    parts: list[str] = []
+    for item in items:
+        parts.append(json_string(item))
+    return "[" + ",".join(parts) + "]"
+
+
+def _member(parts: list[str], name: str, items: list[str]) -> None:
+    if len(items) > 0:
+        parts.append("\"" + name + "\":" + _array(items))
+
+
+def _facts_json(facts: Facts, parts: list[str]) -> None:
+    parts.append("\"id\":" + json_string(facts.id))
+    parts.append("\"signature\":" + json_string(facts.signature))
+    parts.append("\"lines\":" + json_string(facts.lines))
+    _member(parts, "reads", facts.reads)
+    _member(parts, "writes", facts.writes)
+    _member(parts, "io", facts.io)
+    _member(parts, "raises", facts.raises)
+
+
+def render_json(card: Card) -> str:
+    parts: list[str] = ["\"schema\":\"" + SCHEMA + "\""]
+    parts.append("\"level\":" + str(card.level))
+    parts.append("\"mode\":\"" + card.mode + "\"")
+    parts.append("\"language\":" + json_string(card.language))
+    parts.append("\"status\":" + json_string(card.status))
+    parts.append("\"fingerprint\":" + json_string(card.fingerprint))
+    _facts_json(card.facts, parts)
+    _member(parts, "calls", card.facts.calls)
+    if card.level == 1:
+        _member(parts, "external", card.facts.external)
+    _member(parts, "unresolved", card.facts.unresolved)
+    _member(parts, "uncertain", card.facts.uncertain)
+    parts.append("\"note\":" + json_string(_NOTE))
+    if card.source != "":
+        parts.append("\"source\":" + json_string(card.source))
+    callees: list[str] = []
+    for callee in card.callees:
+        inner: list[str] = []
+        _facts_json(callee, inner)
+        callees.append("{" + ",".join(inner) + "}")
+    if len(callees) > 0:
+        parts.append("\"callees\":[" + ",".join(callees) + "]")
+    related: list[str] = []
+    for position in range(len(card.sources)):
+        related.append("{\"id\":" + json_string(card.source_ids[position]) + ",\"source\":" + json_string(card.sources[position]) + "}")
+    if len(related) > 0:
+        parts.append("\"related\":[" + ",".join(related) + "]")
+    _member(parts, "omitted", card.omitted)
+    return "{" + ",".join(parts) + "}"
+
+
+def _globals_of(project: CallProject, unit: int, cache: dict[int, set[str]]) -> set[str]:
+    number: int = project.units[unit].file
+    if number not in cache:
+        cache[number] = file_globals(project, number)
+    return cache[number]
+
+
+def _size(text: str) -> int:
+    data: list[int] = utf8_bytes(text)
+    return len(data)
+
+
+def _related(project: CallProject, number: int) -> list[int]:
+    """The sources L3 adds: direct callees, then the type that owns a method."""
+    unit: Unit = project.units[number]
+    output: list[int] = []
+    for callee in unit.callees:
+        output.append(callee)
+    if unit.symbol.parent != "":
+        source: SourceFile = project.files[unit.file]
+        for other in range(source.first, source.first + source.count):
+            symbol: Symbol = project.units[other].symbol
+            # Only a plain data declaration: a class with methods would repeat the file.
+            if symbol.qualified == unit.symbol.parent and (symbol.kind == "struct" or symbol.kind == "enum"):
+                output.append(other)
+    return output
+
+
+def build_card(project: CallProject, order: Order, number: int, level: int, budget: int) -> Card:
+    """Level 1 is facts, 2 adds the source and the facts of direct callees, 3 adds related
+    source within `budget` bytes. At level 2 and 3 the whole file replaces the excerpt when that
+    is smaller."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    cache: dict[int, set[str]] = {}
+    card: Card = Card(level)
+    card.language = source.language
+    card.fingerprint = order.fingerprints[number]
+    names: set[str] = _globals_of(project, number, cache)
+    card.facts = facts_of(project, number, names)
+    if level == 1:
+        return card
+    card.source = _text(project, number)
+    for callee in unit.callees:
+        theirs: set[str] = _globals_of(project, callee, cache)
+        card.callees.append(facts_of(project, callee, theirs))
+    if level == 2:
+        excerpt: int = _size(render_text(card))
+        if len(source.data) < excerpt:
+            whole: Card = Card(level)
+            whole.mode = "file"
+            whole.language = card.language
+            whole.fingerprint = card.fingerprint
+            whole.facts = card.facts
+            whole.source = utf8_line(source.data)
+            for position in range(len(unit.callees)):
+                if project.units[unit.callees[position]].file != unit.file:
+                    whole.callees.append(card.callees[position])
+            if _size(render_text(whole)) < excerpt:
+                return whole
+        return card
+    used: int = _size(render_text(card))
+    wanted: list[int] = _related(project, number)
+    for other in wanted:
+        text: str = _text(project, other)
+        size: int = _size(text)
+        identifier: str = project.units[other].symbol.id
+        if used + size > budget:
+            card.omitted.append(identifier)
+            continue
+        used += size
+        card.sources.append(text)
+        card.source_ids.append(identifier)
+    return card

@@ -1,0 +1,536 @@
+"""Tokens and declarations of JavaScript and TypeScript (JSX included). Lexical: types are not
+checked, and only declarations with a name are read."""
+
+from xxhash import u64_hex, xxh64
+from anything.symbols.model import FileSymbols, Symbol, SymbolImport
+from anything.symbols.lexer import Tokens, WORD, STRING, PUNCT
+
+
+def _word(byte: int) -> bool:
+    if byte >= 128 or byte == 95 or byte == 36:
+        return True
+    if byte >= 97:
+        return byte <= 122
+    if byte >= 65:
+        return byte <= 90
+    return byte >= 48 and byte <= 57
+
+
+def _close_quote(data: list[int], position: int) -> int:
+    """The offset after the quote that closes the one at `position` on its line, or -1."""
+    quote: int = data[position]
+    cursor: int = position + 1
+    size: int = len(data)
+    while cursor < size:
+        byte: int = data[cursor]
+        if byte == 92:
+            cursor += 2
+            continue
+        if byte == quote:
+            return cursor + 1
+        if byte == 10:
+            return -1
+        cursor += 1
+    return -1
+
+
+def _close_regex(data: list[int], position: int) -> int:
+    cursor: int = position + 1
+    size: int = len(data)
+    inside: bool = False
+    while cursor < size:
+        byte: int = data[cursor]
+        if byte == 92:
+            cursor += 2
+            continue
+        if byte == 10:
+            return -1
+        if byte == 91:
+            inside = True
+        elif byte == 93:
+            inside = False
+        elif byte == 47 and not inside:
+            return cursor + 1
+        cursor += 1
+    return -1
+
+
+def _regex_here(tokens: Tokens, follower: int) -> bool:
+    if tokens.count == 0:
+        return True
+    last: int = tokens.count - 1
+    if tokens.kind[last] == STRING:
+        return False
+    word: str = tokens.text[last]
+    if word == ")" or word == "]" or word == "<" or (word == "}" and follower == 62):
+        return False
+    if tokens.kind[last] == WORD:
+        return word in ["return", "typeof", "case", "in", "of", "new", "delete", "void", "throw", "else", "yield", "await"]
+    return True
+
+
+class _Lines:
+    line: int
+    fresh: bool
+
+    def __init__(self) -> None:
+        self.line = 1
+        self.fresh = True
+
+
+def _emit(tokens: Tokens, at: _Lines, kind: int, text: str, begin: int, end: int, newlines: int) -> None:
+    tokens.add(kind, text, begin, end, at.line, at.line + newlines, 0, at.fresh)
+    at.line += newlines
+    at.fresh = False
+
+
+def _template(data: list[int], position: int, tokens: Tokens, at: _Lines) -> int:
+    """Template text from `position`; return the offset after the closing backtick, or the
+    negated offset after a `${` that starts code."""
+    size: int = len(data)
+    begin: int = position
+    newlines: int = 0
+    while position < size:
+        byte: int = data[position]
+        if byte == 92:
+            position += 2
+            continue
+        if byte == 10:
+            newlines += 1
+        if byte == 96:
+            _emit(tokens, at, STRING, "", begin, position + 1, newlines)
+            return position + 1
+        if byte == 36 and position + 1 < size and data[position + 1] == 123:
+            _emit(tokens, at, STRING, "", begin, position + 2, newlines)
+            return -(position + 2)
+        position += 1
+    raise ValueError("unterminated template literal")
+
+
+def _text(data: list[int], begin: int, end: int) -> str:
+    chars: list[str] = []
+    for index in range(begin, end):
+        if data[index] >= 128:
+            chars.append("_")
+        else:
+            chars.append(chr(data[index]))
+    return "".join(chars)
+
+
+def tokenize_script(data: list[int]) -> Tokens:
+    """Split JavaScript or TypeScript bytes. Comments are dropped, literals are opaque and the
+    code inside `${...}` is tokenized. Raise ValueError for an unterminated comment or template."""
+    tokens: Tokens = Tokens(data)
+    at: _Lines = _Lines()
+    size: int = len(data)
+    position: int = 0
+    if size >= 3 and data[0] == 239 and data[1] == 187 and data[2] == 191:
+        position = 3
+    depth: int = 0
+    templates: list[int] = []
+    while position < size:
+        byte: int = data[position]
+        following: int = data[position + 1] if position + 1 < size else 0
+        if byte == 10:
+            at.line += 1
+            at.fresh = True
+            position += 1
+            continue
+        if byte == 32 or byte == 9 or byte == 13 or byte == 12:
+            position += 1
+            continue
+        if byte == 47 and following == 47:
+            while position < size and data[position] != 10:
+                position += 1
+            continue
+        if byte == 47 and following == 42:
+            position += 2
+            while position + 1 < size and not (data[position] == 42 and data[position + 1] == 47):
+                if data[position] == 10:
+                    at.line += 1
+                    at.fresh = True
+                position += 1
+            if position + 1 >= size:
+                raise ValueError("unterminated block comment")
+            position += 2
+            continue
+        begin: int = position
+        if byte == 34 or byte == 39:
+            after: int = _close_quote(data, position)
+            if after >= 0:
+                _emit(tokens, at, STRING, "", begin, after, 0)
+                position = after
+                continue
+        if byte == 96 or (byte == 125 and len(templates) > 0 and templates[len(templates) - 1] == depth):
+            if byte == 125:
+                templates.pop()
+            resumed: int = _template(data, position + 1, tokens, at)
+            if resumed < 0:
+                templates.append(depth)
+                position = -resumed
+            else:
+                position = resumed
+            continue
+        if byte == 47 and _regex_here(tokens, following):
+            closed: int = _close_regex(data, position)
+            if closed >= 0:
+                _emit(tokens, at, STRING, "", begin, closed, 0)
+                position = closed
+                continue
+        if _word(byte):
+            while position < size and _word(data[position]):
+                position += 1
+            word: str = _text(data, begin, position)
+            _emit(tokens, at, WORD, word, begin, position, 0)
+            continue
+        position += 1
+        if byte == 123:
+            depth += 1
+        elif byte == 125:
+            depth -= 1
+        mark: str = chr(byte) if byte < 128 else "_"
+        _emit(tokens, at, PUNCT, mark, begin, position, 0)
+    return tokens
+
+
+def loose_brackets(tokens: Tokens) -> list[int]:
+    """Partner of every bracket, or -1. A stray closer (JSX text) is ignored, and `}` closes
+    through any unclosed `(` or `[`."""
+    partner: list[int] = []
+    stack: list[int] = []
+    for index in range(tokens.count):
+        partner.append(-1)
+        word: str = tokens.text[index]
+        if word == "(" or word == "[" or word == "{":
+            stack.append(index)
+        elif word == ")" or word == "]" or word == "}":
+            wanted: str = "(" if word == ")" else ("[" if word == "]" else "{")
+            number: int = len(stack) - 1
+            while number >= 0 and tokens.text[stack[number]] != wanted:
+                if wanted != "{" and tokens.text[stack[number]] == "{":
+                    number = -1
+                    break
+                number -= 1
+            if number < 0:
+                continue
+            while len(stack) > number + 1:
+                stack.pop()
+            opening: int = stack.pop()
+            partner[opening] = index
+            partner[index] = opening
+    return partner
+
+
+def _angles(tokens: Tokens, partner: list[int], index: int) -> int:
+    """The index after the `>` closing the `<` at `index`, or `index` when there is none."""
+    depth: int = 0
+    cursor: int = index
+    while cursor < tokens.count and cursor - index < 200:
+        word: str = tokens.text[cursor]
+        if word == "<":
+            depth += 1
+        elif word == ">" and tokens.at(cursor - 1) != "=":
+            depth -= 1
+            if depth == 0:
+                return cursor + 1
+        elif word == ";":
+            break
+        elif partner[cursor] > cursor:
+            cursor = partner[cursor]
+        cursor += 1
+    return index
+
+
+def _type_end(tokens: Tokens, partner: list[int], index: int, arrow: bool) -> int:
+    """The token that ends a return type starting at `index`: the body `{`, `=>` when `arrow`,
+    or `;`."""
+    start: int = index
+    while index < tokens.count:
+        word: str = tokens.text[index]
+        if word == "=" and tokens.at(index + 1) == ">":
+            if arrow:
+                return index
+            index += 2
+            continue
+        if word == ";" or word == "}":
+            return index
+        if word == "{" and not arrow:
+            before: str = tokens.at(index - 1)
+            if index != start and before not in [":", "|", "&", "<", ",", ">"]:
+                return index
+        if word == "<":
+            after: int = _angles(tokens, partner, index)
+            if after > index:
+                index = after
+                continue
+        if partner[index] > index:
+            index = partner[index]
+        index += 1
+    return index
+
+
+def _expression_end(tokens: Tokens, partner: list[int], index: int) -> int:
+    """The last token of an arrow expression body that starts at `index`."""
+    start: int = index
+    while index < tokens.count:
+        word: str = tokens.text[index]
+        if word == ";" or word == "," or word == ")" or word == "]" or word == "}":
+            break
+        if index > start and tokens.bol[index] and word in ["const", "let", "var", "function", "export", "return", "type", "interface", "class", "import", "if", "for"]:
+            break
+        if partner[index] > index:
+            index = partner[index]
+        index += 1
+    return max(start, index - 1)
+
+
+class _Scopes:
+    """Enclosing declarations as parallel columns: last token, name, and "class", "object" or
+    "fn"."""
+    stop: list[int]
+    name: list[str]
+    kind: list[str]
+
+    def __init__(self) -> None:
+        self.stop = []
+        self.name = []
+        self.kind = []
+
+    def push(self, stop: int, name: str, kind: str) -> None:
+        self.stop.append(stop)
+        self.name.append(name)
+        self.kind.append(kind)
+
+    def leave(self, index: int) -> None:
+        while len(self.stop) > 0 and self.stop[len(self.stop) - 1] < index:
+            self.stop.pop()
+            self.name.pop()
+            self.kind.pop()
+
+    def top(self) -> str:
+        return self.kind[len(self.kind) - 1] if len(self.kind) > 0 else ""
+
+    def path(self) -> str:
+        return self.name[len(self.name) - 1] if len(self.name) > 0 else ""
+
+
+def _first(tokens: Tokens, keyword: int) -> int:
+    """Walk back over the modifiers written before a declaration."""
+    index: int = keyword
+    while index > 0 and tokens.text[index - 1] in ["export", "default", "async", "public", "private", "protected", "static", "readonly", "override", "declare", "abstract", "get", "set"]:
+        index -= 1
+    return index
+
+
+def _add(tokens: Tokens, found: FileSymbols, scopes: _Scopes, name: str, kind: str, first: int, body: int, last: int) -> Symbol:
+    symbol: Symbol = Symbol("typescript", name, kind)
+    outer: str = scopes.path()
+    if outer != "":
+        symbol.parent = outer
+        symbol.qualified = outer + "." + name
+        if scopes.top() != "fn" and kind == "function":
+            symbol.kind = "method"
+    symbol.start = tokens.start[first]
+    symbol.line = tokens.line[first]
+    symbol.end = tokens.end[last]
+    symbol.end_line = tokens.last[last]
+    for index in range(first, min(first + 4, tokens.count)):
+        if tokens.text[index] == "export":
+            symbol.visibility = "public"
+        elif tokens.text[index] == "async":
+            symbol.is_async = True
+    if scopes.top() == "class" and tokens.text[first] != "private":
+        symbol.visibility = "public"
+    if body >= 0:
+        content: list[int] = tokens.data[tokens.start[body]:symbol.end]
+        symbol.body_hash = u64_hex(xxh64(content, 0))
+    found.symbols.append(symbol)
+    return symbol
+
+
+def _function(tokens: Tokens, partner: list[int], index: int, name: str, first: int, found: FileSymbols, scopes: _Scopes) -> int:
+    """A declaration whose parameter list (or generics) starts at `index`. Return the index to
+    continue at, or -1 when this is not a function with a body."""
+    if tokens.at(index) == "<":
+        index = _angles(tokens, partner, index)
+    if tokens.at(index) != "(" or partner[index] < 0:
+        return -1
+    close: int = partner[index]
+    body: int = close + 1
+    returns: str = ""
+    if tokens.at(body) == ":":
+        body = _type_end(tokens, partner, body + 1, False)
+        returns = tokens.between(close + 2, body)
+    if tokens.at(body) != "{" or partner[body] < 0:
+        return -1
+    symbol: Symbol = _add(tokens, found, scopes, name, "function", first, body, partner[body])
+    symbol.params = tokens.between(index + 1, close)
+    symbol.returns = returns
+    scopes.push(partner[body], symbol.qualified, "fn")
+    return body + 1
+
+
+def _arrow(tokens: Tokens, partner: list[int], index: int, name: str, first: int, found: FileSymbols, scopes: _Scopes) -> int:
+    """The value of `name = ...` or `name: ...` that starts at `index`, when it is a function,
+    possibly wrapped in calls such as `useCallback(`. Return -1 otherwise."""
+    is_async: bool = False
+    wraps: int = 0
+    while wraps < 3:
+        if tokens.at(index) == "async":
+            is_async = True
+            index += 1
+            continue
+        cursor: int = index
+        while tokens.is_word(cursor) and tokens.at(cursor + 1) == ".":
+            cursor += 2
+        if tokens.is_word(cursor) and tokens.at(cursor) != "function":
+            after: int = cursor + 1
+            if tokens.at(after) == "<":
+                after = _angles(tokens, partner, after)
+            if tokens.at(after) == "(" and tokens.at(cursor) in ["useCallback", "useMemo", "memo", "forwardRef", "debounce", "throttle"]:
+                index = after + 1
+                wraps += 1
+                continue
+        break
+    if tokens.at(index) == "function":
+        cursor: int = index + 1
+        if tokens.at(cursor) == "*":
+            cursor += 1
+        if tokens.is_word(cursor):
+            cursor += 1
+        return _function(tokens, partner, cursor, name, first, found, scopes)
+    if tokens.at(index) == "<":
+        index = _angles(tokens, partner, index)
+    params: str = ""
+    returns: str = ""
+    arrow: int = -1
+    if tokens.at(index) == "(" and partner[index] > index:
+        close: int = partner[index]
+        params = tokens.between(index + 1, close)
+        arrow = close + 1
+        if tokens.at(arrow) == ":":
+            arrow = _type_end(tokens, partner, arrow + 1, True)
+            returns = tokens.between(close + 2, arrow)
+    elif tokens.is_word(index):
+        params = tokens.at(index)
+        arrow = index + 1
+    if arrow < 0 or tokens.at(arrow) != "=" or tokens.at(arrow + 1) != ">":
+        return -1
+    body: int = arrow + 2
+    if body >= tokens.count:
+        return -1
+    last: int = partner[body] if tokens.text[body] == "{" and partner[body] > body else _expression_end(tokens, partner, body)
+    symbol: Symbol = _add(tokens, found, scopes, name, "function", first, body, last)
+    symbol.params = params
+    symbol.returns = returns
+    symbol.is_async = symbol.is_async or is_async
+    scopes.push(last, symbol.qualified, "fn")
+    return body
+
+
+def _import(tokens: Tokens, partner: list[int], index: int, found: FileSymbols) -> int:
+    """One `import` statement; return the index after it."""
+    cursor: int = index + 1
+    while cursor < tokens.count and tokens.kind[cursor] != STRING and tokens.text[cursor] != ";":
+        if partner[cursor] > cursor:
+            cursor = partner[cursor]
+        cursor += 1
+    if cursor >= tokens.count:
+        return index + 1
+    found.imports.append(SymbolImport(tokens.line[index], tokens.between(index, cursor + 1)))
+    return cursor + 1
+
+
+def read_script(tokens: Tokens) -> FileSymbols:
+    """Read functions, classes, their methods, interfaces, enums, named arrow functions and the
+    members of named object literals."""
+    partner: list[int] = loose_brackets(tokens)
+    found: FileSymbols = FileSymbols()
+    scopes: _Scopes = _Scopes()
+    index: int = 0
+    while index < tokens.count:
+        scopes.leave(index)
+        word: str = tokens.text[index]
+        previous: str = tokens.at(index - 1)
+        following: str = tokens.at(index + 1)
+        if tokens.kind[index] != WORD or previous == ".":
+            index += 1
+            continue
+        if word == "import" and following != "(" and following != ".":
+            index = _import(tokens, partner, index, found)
+            continue
+        if word == "function":
+            cursor: int = index + 1
+            if tokens.at(cursor) == "*":
+                cursor += 1
+            name: str = "default"
+            if tokens.is_word(cursor):
+                name = tokens.at(cursor)
+                cursor += 1
+            elif previous != "default":
+                index = cursor
+                continue
+            after: int = _function(tokens, partner, cursor, name, _first(tokens, index), found, scopes)
+            index = after if after >= 0 else cursor
+            continue
+        if (word == "class" or word == "interface" or word == "enum") and tokens.is_word(index + 1):
+            cursor: int = index + 2
+            while cursor < tokens.count and tokens.text[cursor] != "{" and tokens.text[cursor] != ";":
+                if tokens.text[cursor] == "<":
+                    after: int = _angles(tokens, partner, cursor)
+                    if after > cursor:
+                        cursor = after
+                        continue
+                cursor += 1
+            if tokens.at(cursor) == "{" and partner[cursor] > cursor:
+                symbol: Symbol = _add(tokens, found, scopes, following, word, _first(tokens, index), cursor, partner[cursor])
+                if word == "class":
+                    scopes.push(partner[cursor], symbol.qualified, "class")
+                    index = cursor + 1
+                else:
+                    index = partner[cursor] + 1
+                continue
+        if (word == "const" or word == "let" or word == "var") and tokens.is_word(index + 1):
+            cursor: int = index + 2
+            if tokens.at(cursor) == ":":
+                cursor += 1
+                while cursor < tokens.count and tokens.text[cursor] != ";" and not (tokens.text[cursor] == "=" and tokens.at(cursor + 1) != ">"):
+                    if tokens.text[cursor] == "<":
+                        after: int = _angles(tokens, partner, cursor)
+                        if after > cursor:
+                            cursor = after
+                            continue
+                    if partner[cursor] > cursor:
+                        cursor = partner[cursor]
+                    cursor += 2 if tokens.text[cursor] == "=" else 1
+            if tokens.at(cursor) == "=":
+                value: int = cursor + 1
+                if tokens.at(value) == "{" and partner[value] > value:
+                    outer: str = scopes.path()
+                    scopes.push(partner[value], following if outer == "" else outer + "." + following, "object")
+                    index = value + 1
+                    continue
+                after: int = _arrow(tokens, partner, value, following, _first(tokens, index), found, scopes)
+                if after >= 0:
+                    index = after
+                    continue
+            index += 2
+            continue
+        inside: str = scopes.top()
+        if inside == "class" or inside == "object":
+            if following == "(" or following == "<":
+                if previous in ["{", "}", ";", ",", "async", "public", "private", "protected", "static", "override", "get", "set", "*", ")"] or tokens.bol[index]:
+                    after: int = _function(tokens, partner, index + 1, word, _first(tokens, index), found, scopes)
+                    if after >= 0:
+                        index = after
+                        continue
+            cursor: int = index + 1
+            if tokens.at(cursor) == "?" or tokens.at(cursor) == "!":
+                cursor += 1
+            if tokens.at(cursor) == "=" or (inside == "object" and tokens.at(cursor) == ":"):
+                after: int = _arrow(tokens, partner, cursor + 1, word, _first(tokens, index), found, scopes)
+                if after >= 0:
+                    index = after
+                    continue
+        index += 1
+    return found

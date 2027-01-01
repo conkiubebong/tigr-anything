@@ -134,6 +134,10 @@ No edge is ever `verified`. C, C++ and other languages have no import edges; the
 
 `symbols` reads functions, methods and types from Tigr, Python, Rust and Go source without running it, and prints `tigr-anything/symbols@1` JSON. `context` returns one symbol's source with the file's imports. The analysis is lexical: it does not expand macros, evaluate `cfg`, or report callers and callees. A repeated name gets a `#2` suffix, so that ID changes if an earlier duplicate is added. Files above 4 MB are not read.
 
+### Port cards
+
+`card plan|show|status|mark|match|callers|callees|calls|measure` orders functions from the leaves up and gives a small card for each one: signature, visible reads and writes, errors and callees, then source on demand. `match ORIGINAL PORT` pairs original symbols with Tigr symbols; a name match is only a candidate. A card becomes `verified` only when two recordings match, and a source change cancels it. Calls are found from the text: functions passed as values, macros and dynamic calls have no edge, and unresolved calls are listed. `graph build` adds the `CALLS` edges.
+
 ### Simulate and apply port rules
 
 `simulate impact|port|agents|tokens` works on a built graph and reports `tigr-anything/simulate@1`. Every answer is marked as a simulation or an estimate: durations are declared weights and a token is counted as four bytes.

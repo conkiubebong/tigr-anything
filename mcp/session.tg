@@ -8,6 +8,7 @@ from anything.plan.reports import diff_library_recordings, diff_recordings, diff
 from anything.wire.json_wire import framed_object, json_string, json_text
 from anything.wire.toolkit_version import TOOLKIT_VERSION
 from mcp.tools.context import CONTEXT_TOOLS, context_catalog, context_tool
+from mcp.tools.card import CARD_TOOLS, card_catalog, card_tool
 from mcp.tools.go import go_plan_fields
 from mcp.tools.plan import path_array
 from mcp.tools.python import python_plan_fields
@@ -69,6 +70,9 @@ def _tool_result(text: str, fields: str, failed: bool) -> str:
 
 def _tool(name: str, args: JsonObject) -> str:
     try:
+        if name in CARD_TOOLS:
+            shown: str = card_tool(name, args)
+            return '{"content":[{"type":"text","text":' + json_string(shown) + '}]}'
         if name in CONTEXT_TOOLS:
             document: str = context_tool(name, args)
             return '{"content":[{"type":"text","text":' + json_string(document) + '}]}'
@@ -213,12 +217,12 @@ class McpSession:
                 return rpc_error(identifier, -32002, "Server not initialized")
             if method == "tools/list":
                 framed_object(envelope.raw("params", "{}"))
-                catalog: str = '{"tools":[' + _ANALYSIS_TOOLS + "," + context_catalog() + "]}"
+                catalog: str = '{"tools":[' + _ANALYSIS_TOOLS + "," + context_catalog() + "," + card_catalog() + "]}"
                 return _rpc_result(identifier, catalog)
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS and name not in CARD_TOOLS:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

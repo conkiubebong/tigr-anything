@@ -1,0 +1,68 @@
+"""Symbol call graph of every supported language.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/calls.tg
+Use `anything/scan/linux` on Linux. Reads tests/fixtures/calls only."""
+
+from anything.calls.load import load_calls
+from anything.calls.model import CallProject, Unit
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def unit_of(project: CallProject, identifier: str) -> int:
+    for number in range(len(project.units)):
+        if project.units[number].symbol.id == identifier:
+            return number
+    raise ValueError("FAILED: no symbol " + identifier)
+
+
+# Lists are bound to names: DaoMai 0.2.71 leaks a temporary list argument.
+def calls(project: CallProject, identifier: str, wanted: list[str]) -> None:
+    unit: Unit = project.units[unit_of(project, identifier)]
+    found: list[str] = []
+    for position in range(len(unit.callees)):
+        found.append(project.units[unit.callees[position]].symbol.id + " " + unit.modes[position])
+    found.sort()
+    wanted.sort()
+    check("|".join(found) == "|".join(wanted), identifier + " calls " + "|".join(found))
+
+
+def main() -> None:
+    for round in range(5):
+        project: CallProject = load_calls("tests/fixtures/calls")
+        check(len(project.problems) == 0, "no problems: " + "|".join(project.problems))
+
+        run: list[str] = ["py/util.py::Box.__init__ static", "py/util.py::Box.unpack static", "py/util.py::leaf static"]
+        calls(project, "py/app.py::run", run)
+        open_calls: str = "|".join(project.units[unit_of(project, "py/app.py::run")].unresolved)
+        check("thing.twin" in open_calls and "missing" in open_calls, "ambiguous and unknown stay open: " + open_calls)
+        check("thing.unpack" not in open_calls, "a unique method name is inferred, not open")
+        even: list[str] = ["py/app.py::odd static"]
+        calls(project, "py/app.py::even", even)
+
+        tigr: list[str] = ["tg/lib.tg::double static"]
+        calls(project, "tg/app.tg::run", tigr)
+
+        rust: list[str] = ["rs/src/store.rs::open static", "rs/src/store.rs::Store::size static", "rs/src/store.rs::helper static"]
+        calls(project, "rs/src/lib.rs::start", rust)
+        check(len(project.units[unit_of(project, "rs/src/lib.rs::start")].unresolved) == 0, "String::new is a library call")
+
+        go: list[str] = ["go/util/add.go::Add static", "go/other.go::local static"]
+        calls(project, "go/main.go::main", go)
+
+        label: list[str] = ["web/math.ts::add static"]
+        calls(project, "web/view.tsx::Label", label)
+        view: list[str] = ["web/math.ts::add static", "web/view.tsx::Label static"]
+        calls(project, "web/view.tsx::View", view)
+        bump: list[str] = ["web/math.ts::twice static"]
+        calls(project, "web/view.tsx::View.bump", bump)
+        for unit in project.units:
+            for mode in unit.modes:
+                check(mode == "static" or mode == "inferred", "nothing is verified")
+    print("call graph tests passed")
+
+
+main()

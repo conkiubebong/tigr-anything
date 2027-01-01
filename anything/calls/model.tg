@@ -1,0 +1,81 @@
+"""Records of a symbol-level call graph. Pure data with no file access."""
+
+from anything.symbols.model import Symbol
+from anything.symbols.lexer import Tokens
+
+
+class SourceFile:
+    """One analyzed file. `partner` pairs its brackets, `owner` gives the unit of every token
+    (-1 outside declarations), `first`/`count` are its units."""
+    path: str
+    language: str
+    family: str
+    data: list[int]
+    tokens: Tokens
+    partner: list[int]
+    owner: list[int]
+    first: int
+    count: int
+
+    def __init__(self, path: str, language: str, family: str, data: list[int], tokens: Tokens) -> None:
+        self.path = path
+        self.language = language
+        self.family = family
+        self.data = data
+        self.tokens = tokens
+        self.partner = []
+        self.owner = []
+        self.first = 0
+        self.count = 0
+
+
+class Unit:
+    """One declaration and what it calls. `modes[i]` is the provenance of `callees[i]`.
+    `unresolved` are calls that may reach project code but name no certain target; `external`
+    are calls out of the project."""
+    symbol: Symbol
+    file: int
+    low: int
+    high: int
+    callees: list[int]
+    modes: list[str]
+    unresolved: list[str]
+    external: list[str]
+
+    def __init__(self, symbol: Symbol, file: int) -> None:
+        self.symbol = symbol
+        self.file = file
+        self.low = 0
+        self.high = 0
+        self.callees = []
+        self.modes = []
+        self.unresolved = []
+        self.external = []
+
+    def function(self) -> bool:
+        return self.symbol.kind == "function" or self.symbol.kind == "method"
+
+
+class CallProject:
+    """The files and units of a project with their calls. The site counters count call
+    expressions, not edges."""
+    root: str
+    files: list[SourceFile]
+    units: list[Unit]
+    problems: list[str]
+    imports: dict[str, list[str]]
+    static_sites: int
+    inferred_sites: int
+    unresolved_sites: int
+    external_sites: int
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.files = []
+        self.units = []
+        self.problems = []
+        self.imports = {}
+        self.static_sites = 0
+        self.inferred_sites = 0
+        self.unresolved_sites = 0
+        self.external_sites = 0

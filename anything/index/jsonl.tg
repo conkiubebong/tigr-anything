@@ -94,4 +94,5 @@ def graph_summary(graph: ProjectGraph) -> str:
     text += ",\"provenance\":" + _counts(provenance)
     text += ",\"omittedBuildOutput\":" + str(graph.omitted_build_output)
     text += ",\"linkUnresolved\":" + str(graph.link_unresolved) + ",\"linkErrors\":" + str(len(graph.link_errors))
+    text += ",\"callsUnresolved\":" + str(graph.calls_unresolved)
     return text + ",\"noImportEdges\":[" + ",".join(missing) + "],\"languages\":[" + ",".join(languages) + "]"

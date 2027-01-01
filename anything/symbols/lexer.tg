@@ -65,7 +65,11 @@ class Tokens:
         while end > begin and _space(self.data[end - 1]):
             end -= 1
         # Slices are named before a call: a temporary list argument can leak (daomai 0.2.71).
-        piece: list[int] = self.data[begin:end]
+        piece: list[int] = []
+        for index in range(begin, end):
+            # A CRLF checkout must give the same signature text as an LF one.
+            if self.data[index] != 13 or index + 1 >= end or self.data[index + 1] != 10:
+                piece.append(self.data[index])
         return utf8_line(piece)
 
     def between(self, first: int, stop: int) -> str:

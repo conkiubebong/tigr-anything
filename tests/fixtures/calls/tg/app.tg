@@ -1,0 +1,6 @@
+from lib import double
+import lib
+
+
+def run() -> int:
+    return double(1) + lib.double(2)

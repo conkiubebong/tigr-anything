@@ -5,11 +5,16 @@ from anything.symbols.lexer import Tokens, tokenize
 from anything.symbols.indent import read_indented
 from anything.symbols.rust import read_rust
 from anything.symbols.go import read_go
+from anything.symbols.script import read_script, tokenize_script
+
+
+def script_language(language: str) -> bool:
+    return language == "javascript" or language == "typescript" or language == "jsx" or language == "tsx"
 
 
 def symbol_language(language: str) -> bool:
     """True for the languages symbol extraction reads."""
-    return language == "tigr" or language == "python" or language == "rust" or language == "go"
+    return language == "tigr" or language == "python" or language == "rust" or language == "go" or script_language(language)
 
 
 def _read(tokens: Tokens, language: str) -> FileSymbols:
@@ -20,14 +25,21 @@ def _read(tokens: Tokens, language: str) -> FileSymbols:
     return read_indented(tokens, language)
 
 
+def file_tokens(data: list[int], language: str) -> Tokens:
+    """The tokens symbol extraction reads."""
+    if script_language(language):
+        return tokenize_script(data)
+    return tokenize(data, language)
+
+
 def extract_symbols(path: str, language: str, data: list[int]) -> FileSymbols:
     """Read the declarations of one file. IDs are `<path>::<qualified name>`; a later
     declaration with the same qualified name gets `#2`, `#3`, ... in source order.
     Raise ValueError when the file cannot be read as that language."""
     if not symbol_language(language):
         raise ValueError("unsupported language: " + language)
-    tokens: Tokens = tokenize(data, language)
-    found: FileSymbols = _read(tokens, language)
+    tokens: Tokens = file_tokens(data, language)
+    found: FileSymbols = read_script(tokens) if script_language(language) else _read(tokens, language)
     seen: dict[str, int] = {}
     for symbol in found.symbols:
         symbol.path = path

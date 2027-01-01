@@ -1,0 +1,122 @@
+"""Port cards, port order, status and matching.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/card.tg -- <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.card.service import mark, match_report, plan_report, show_card, status_report
+from anything.record.cases import Capture, CliCase
+from anything.record.recording import encode_recording
+from anything.wire.json_wire import framed_object, json_string, utf8_bytes
+from mcp.tools.card import card_catalog, card_tool
+from tigr_json import JsonObject, parse_object
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def put(path: str, text: str) -> None:
+    create_dir_all(path[:path.rfind("/")])
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def recording(path: str, output: str) -> None:
+    stdout: list[int] = utf8_bytes(output)
+    empty: list[int] = []
+    errors: list[int] = []
+    args: list[str] = []
+    result: Capture = Capture(0, stdout, errors)
+    cases: list[CliCase] = [CliCase("one", args, empty, result)]
+    data: list[int] = encode_recording(cases)
+    write_atomic(path, data)
+
+
+def refused(root: str, state: str, status: str, reference: str, candidate: str) -> bool:
+    try:
+        mark(root, "a.py::leaf", status, state, reference, candidate)
+    except ValueError as error:
+        del error
+        return True
+    return False
+
+
+_SOURCE: str = "COUNT = 0\n\n\ndef leaf(value):\n    global COUNT\n    COUNT += 1\n    if value < 0:\n        raise ValueError(value)\n    return value\n\n\ndef ping(n):\n    return pong(n - leaf(n))\n\n\ndef pong(n):\n    return ping(n) if n > 0 else 0\n"
+
+
+def tool(name: str, arguments: str) -> str:
+    args: JsonObject = parse_object(arguments, 65536)
+    return card_tool(name, args)
+
+
+def mcp_tools(root: str, state: str) -> None:
+    framed_object("{\"tools\":[" + card_catalog() + "]}")
+    where: str = "{\"root\":" + json_string(root)
+    card: str = tool("port_card", where + ",\"id\":\"a.py::leaf\",\"level\":1}")
+    check(card.startswith("tigr-anything/card@1 L1 a.py::leaf"), "port_card: " + card)
+    upcoming: str = tool("port_next", where + ",\"state\":" + json_string(state) + "}")
+    check("a.py::leaf" in upcoming and "card-next@1" in upcoming, "port_next: " + upcoming)
+
+
+def main(work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    try:
+        root: str = work + "/original"
+        state: str = work + "/state"
+        put(root + "/a.py", _SOURCE)
+
+        facts: str = show_card(root, "a.py::leaf", 1, state, False, 24000)
+        check(facts.startswith("tigr-anything/card@1 L1 a.py::leaf lines 4-9 todo fp="), "head: " + facts)
+        check("writes: COUNT\n" in facts and "raises: ValueError\n" in facts and "--- source" not in facts, "facts: " + facts)
+        full: str = show_card(root, "a.py::ping", 2, state, True, 24000)
+        framed_object(full)
+        check("\"schema\":\"tigr-anything/card@1\"" in full and "a.py::leaf" in full, "level 2: " + full)
+        deep: str = show_card(root, "a.py::ping", 3, state, False, 24000)
+        check("--- related a.py::pong\n" in deep, "level 3: " + deep)
+
+        plan: str = plan_report(root, state, 0, 10, False, 32768)
+        framed_object(plan)
+        wanted: str = "\"items\":[{\"wave\":0,\"ids\":[\"a.py::leaf\"]},{\"wave\":1,\"ids\":[\"a.py::ping\",\"a.py::pong\"]}]"
+        check(wanted in plan, "leaves first, cycle grouped: " + plan)
+        ready: str = plan_report(root, state, 0, 10, True, 32768)
+        check("a.py::ping" not in ready and "a.py::leaf" in ready, "only ready groups: " + ready)
+
+        mcp_tools(root, state)
+
+        recording(work + "/reference.tac", "1\n")
+        recording(work + "/same.tac", "1\n")
+        recording(work + "/other.tac", "2\n")
+        check(refused(root, state, "verified", "", ""), "verified needs evidence")
+        check(refused(root, state, "verified", work + "/reference.tac", work + "/reference.tac"), "one file is no evidence")
+        check(refused(root, state, "verified", work + "/reference.tac", work + "/other.tac"), "differences are refused")
+        check(refused(root, state, "done", "", ""), "unknown status")
+        done: str = mark(root, "a.py::leaf", "verified", state, work + "/reference.tac", work + "/same.tac")
+        check("cases=1" in done, done)
+        check("\"verified\":1" in status_report(root, state), "counted")
+        check("a.py::ping" in plan_report(root, state, 0, 10, True, 32768), "caller is ready")
+        mark(root, "a.py::ping", "ported", state, "", "")
+
+        changed: str = _SOURCE.replace("return value\n", "return value + 0\n")
+        put(root + "/a.py", changed)
+        report: str = status_report(root, state)
+        check("\"verified\":0" in report and "\"ported\":0" in report and "\"stale\":2" in report, "a changed callee voids both: " + report)
+        check(" stale fp=" in show_card(root, "a.py::leaf", 1, state, False, 24000), "card says stale")
+
+        port: str = work + "/port"
+        put(port + "/a.tg", "def leaf(value: int) -> int:\n    return value\n")
+        put(port + "/elsewhere.tg", "def pong(n: int, m: int) -> int:\n    return n\n")
+        matched: str = match_report(root, port, state, "matched", 10)
+        framed_object(matched)
+        check("\"matched\":1,\"candidate\":1,\"missing\":1" in matched, "match: " + matched)
+        check("\"id\":\"a.py::leaf\",\"port\":\"a.tg::leaf\"" in matched, "pair: " + matched)
+        after: str = plan_report(root, state, 0, 10, False, 32768)
+        check("\"remaining\":2,\"matched\":1" in after and "\"a.py::leaf\"" not in after, "plan skips matched: " + after)
+        print("card tests passed")
+    finally:
+        remove_all(work)
+
+
+main(sys.argv[len(sys.argv) - 1])

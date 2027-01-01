@@ -1,0 +1,114 @@
+"""Fingerprints and the leaf-first port order of the call graph."""
+
+from xxhash import u64_hex, xxh64
+from anything.analysis.graph import CondensedGraph, condense_dependencies
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.wire.json_wire import utf8_bytes
+
+
+class Order:
+    """`groups` are the strongly connected call groups, dependencies first; `group_of` and
+    `fingerprints` are indexed by unit."""
+    groups: list[list[int]]
+    dependencies: list[list[int]]
+    waves: list[int]
+    group_of: list[int]
+    fingerprints: list[str]
+
+    def __init__(self) -> None:
+        self.groups = []
+        self.dependencies = []
+        self.waves = []
+        self.group_of = []
+        self.fingerprints = []
+
+
+def source_bytes(project: CallProject, number: int) -> list[int]:
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    return source.data[unit.symbol.start:unit.symbol.end]
+
+
+def _hash(text: str) -> str:
+    data: list[int] = utf8_bytes(text)
+    return u64_hex(xxh64(data, 0))
+
+
+def is_test_source(path: str) -> bool:
+    """Test code by its name alone."""
+    wrapped: str = "/" + path
+    for part in ["/test/", "/tests/", "/__tests__/", "/testdata/", "/fixtures/", "/benches/", "/examples/"]:
+        if part in wrapped:
+            return True
+    name: str = path[path.rfind("/") + 1:]
+    return name.startswith("test_") or "_test." in name or ".test." in name or ".spec." in name or name == "tests.rs"
+
+
+def port_unit(project: CallProject, number: int) -> bool:
+    """True for a function or method that is not test code."""
+    unit: Unit = project.units[number]
+    return unit.function() and not is_test_source(unit.symbol.path) and unit.symbol.body_hash != ""
+
+
+def build_order(project: CallProject) -> Order:
+    """A fingerprint covers the source of a unit and of everything it calls."""
+    edges: list[list[int]] = []
+    for unit in project.units:
+        edges.append(unit.callees)
+    condensed: CondensedGraph = condense_dependencies(edges)
+    order: Order = Order()
+    order.group_of = condensed.group_of
+    order.groups = condensed.components
+    order.dependencies = condensed.dependencies
+    order.waves = condensed.waves
+    own: list[str] = []
+    for number in range(len(project.units)):
+        data: list[int] = source_bytes(project, number)
+        own.append(u64_hex(xxh64(data, 0)))
+        order.fingerprints.append("")
+    highest: int = 0
+    for wave in condensed.waves:
+        highest = max(highest, wave)
+    by_wave: list[list[int]] = []
+    for wave in range(highest + 1):
+        by_wave.append([])
+    for group in range(len(condensed.components)):
+        by_wave[condensed.waves[group]].append(group)
+    group_print: list[str] = []
+    for group in range(len(condensed.components)):
+        group_print.append("")
+    for wave in range(highest + 1):
+        for group in by_wave[wave]:
+            parts: list[str] = []
+            for number in condensed.components[group]:
+                parts.append(own[number])
+            for other in condensed.dependencies[group]:
+                parts.append(group_print[other])
+            parts.sort()
+            group_print[group] = _hash(" ".join(parts))
+            for number in condensed.components[group]:
+                order.fingerprints[number] = _hash(own[number] + group_print[group])
+    return order
+
+
+def plan_groups(project: CallProject, order: Order) -> list[list[int]]:
+    """The port units of every group, by wave, then file and line: callees come first."""
+    keys: list[str] = []
+    members: dict[str, list[int]] = {}
+    for group in range(len(order.groups)):
+        kept: list[int] = []
+        for number in order.groups[group]:
+            if port_unit(project, number):
+                kept.append(number)
+        if len(kept) == 0:
+            continue
+        kept.sort()
+        first: Unit = project.units[kept[0]]
+        key: str = str(1000000 + order.waves[group]) + "\n" + first.symbol.path + "\n" + str(10000000 + first.symbol.line) + "\n" + str(group)
+        keys.append(key)
+        members[key] = kept
+    keys.sort()
+    output: list[list[int]] = []
+    for key in keys:
+        output.append(members[key])
+    return output

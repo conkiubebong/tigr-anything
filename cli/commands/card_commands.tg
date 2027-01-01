@@ -1,0 +1,82 @@
+"""The `card` commands: port cards, port order, status and matching with a Tigr port."""
+
+from anything.card.measure import measure_report
+from anything.card.service import calls_report, mark, match_report, neighbours_report, plan_report, show_card, status_report
+from scan_host import FsError
+
+CARD_USAGE: str = "       tigr-anything card show <root> <symbol-id> [--level 1|2|3] [--state DIR] [--json] [--budget N]\n       tigr-anything card plan <root> --state DIR [--offset N] [--limit N] [--ready]\n       tigr-anything card status <root> --state DIR\n       tigr-anything card mark <root> <symbol-id> todo|ported|verified --state DIR [--reference F --candidate F]\n       tigr-anything card match <original-root> <port-root> --state DIR [--list matched|candidate|missing] [--limit N]\n       tigr-anything card callers|callees <root> <symbol-id>\n       tigr-anything card calls <root>\n       tigr-anything card measure <root> [--sample N]"
+
+
+def _count(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 10:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def card_command(args: list[str]) -> int:
+    """Run `card` with the arguments after the command name: 0 on success, 2 for invalid input
+    or missing evidence."""
+    options: dict[str, str] = {}
+    plain: list[str] = []
+    try:
+        action: str = args[0] if len(args) > 0 else ""
+        position: int = 1
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if not item.startswith("--"):
+                plain.append(item)
+                continue
+            if item == "--json" or item == "--ready":
+                options[item] = "1"
+                continue
+            if item not in ["--level", "--state", "--budget", "--offset", "--limit", "--reference", "--candidate", "--list", "--sample"]:
+                raise ValueError("unknown option " + item)
+            if position == len(args) or args[position] == "" or args[position].startswith("--"):
+                raise ValueError("missing value after " + item)
+            options[item] = args[position]
+            position += 1
+        state: str = options["--state"] if "--state" in options else ""
+        offset: int = _count(options["--offset"], 0, 2147483647, "offset") if "--offset" in options else 0
+        limit: int = _count(options["--limit"], 0, 100000, "limit") if "--limit" in options else 20
+        if action == "show" and len(plain) == 2:
+            level: int = _count(options["--level"], 1, 3, "level (1 to 3)") if "--level" in options else 2
+            budget: int = _count(options["--budget"], 1, 1048576, "budget") if "--budget" in options else 24000
+            print(show_card(plain[0], plain[1], level, state, "--json" in options, budget))
+        elif action == "plan" and len(plain) == 1 and state != "":
+            print(plan_report(plain[0], state, offset, limit, "--ready" in options, 262144))
+        elif action == "status" and len(plain) == 1 and state != "":
+            print(status_report(plain[0], state))
+        elif action == "mark" and len(plain) == 3:
+            reference: str = options["--reference"] if "--reference" in options else ""
+            candidate: str = options["--candidate"] if "--candidate" in options else ""
+            print(mark(plain[0], plain[1], plain[2], state, reference, candidate))
+        elif action == "match" and len(plain) == 2:
+            listed: str = options["--list"] if "--list" in options else ""
+            print(match_report(plain[0], plain[1], state, listed, limit))
+        elif (action == "callers" or action == "callees") and len(plain) == 2:
+            print(neighbours_report(plain[0], plain[1], action == "callers"))
+        elif action == "calls" and len(plain) == 1:
+            print(calls_report(plain[0]))
+        elif action == "measure" and len(plain) == 1:
+            sample: int = _count(options["--sample"], 1, 100000, "sample") if "--sample" in options else 40
+            print(measure_report(plain[0], sample))
+        else:
+            print("Usage: " + CARD_USAGE.strip())
+            return 2
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

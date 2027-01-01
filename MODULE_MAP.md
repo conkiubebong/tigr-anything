@@ -29,6 +29,7 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Project inventory, hashes, image sizes and incremental index | CLI `scan`, `anything.scan.engine.scan_project` | `anything/scan/`, `cli/commands/scan_commands.tg` |
 | Project graph and impact queries through `tigrgraph` | CLI `graph` | `anything/index/`, `cli/commands/graph_commands.tg`, `cli/{linux,windows}/graph_host.tg` |
 | Functions and types of Tigr, Python, Rust and Go source | CLI `symbols` | `anything/symbols/`, `cli/commands/symbol_commands.tg` |
+| Call graph, port cards, port order, status and original-to-port match | CLI `card`, MCP `port_card`, `port_next` | `anything/calls/`, `anything/card/`, `cli/commands/card_commands.tg` |
 | Simulation: impact, port dry run, agent schedule, token estimate | CLI `simulate` | `anything/simulate/`, `cli/commands/simulate_commands.tg` |
 | Module registry queries and verified Python-to-Tigr port rules | CLI `registry`, `port` | `anything/registry/`, `anything/port/`, `cli/commands/port_commands.tg` |
 | Tigr and JavaScript/TypeScript imports, web and cross-language links | CLI `graph build` | `anything/analysis/{tigr,javascript,web,link}/` |

@@ -1,0 +1,99 @@
+"""Read the sources of a project into units and link their calls."""
+
+from scan_host import FsError, absolute, is_dir, read_range
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.symbols.extract import extract_symbols, file_tokens, script_language, symbol_language
+from anything.symbols.model import FileSymbols, Symbol
+from anything.symbols.lexer import Tokens
+from anything.symbols.script import loose_brackets
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.calls.resolve import link_calls
+
+_MAX_BYTES: int = 1048576
+
+
+def family_of(language: str) -> str:
+    """Languages that can call each other by name."""
+    return "script" if script_language(language) else language
+
+
+def _skipped(path: str) -> bool:
+    """Installed modules and bundles are not part of the port."""
+    wrapped: str = "/" + path
+    for part in ["/modules/", "/vendor/", "/node_modules/", "/third_party/", "/work/", "/dist/"]:
+        if part in wrapped:
+            return True
+    return path.endswith(".min.js") or path.endswith(".d.ts")
+
+
+def _units(project: CallProject, source: SourceFile, found: FileSymbols) -> None:
+    source.first = len(project.units)
+    source.count = len(found.symbols)
+    number: int = len(project.files) - 1
+    tokens: Tokens = source.tokens
+    for index in range(tokens.count):
+        source.owner.append(-1)
+    position: int = 0
+    # Symbols are in source order, so a nested one overrides its parent.
+    for symbol in found.symbols:
+        unit: Unit = Unit(symbol, number)
+        while position > 0 and tokens.start[position - 1] >= symbol.start:
+            position -= 1
+        while position < tokens.count and tokens.start[position] < symbol.start:
+            position += 1
+        unit.low = position
+        index: int = position
+        mine: int = len(project.units)
+        while index < tokens.count and tokens.start[index] < symbol.end:
+            source.owner[index] = mine
+            index += 1
+        unit.high = index
+        project.units.append(unit)
+
+
+def _add(project: CallProject, path: str, language: str) -> None:
+    try:
+        data: list[int] = read_range(project.root + "/" + path, 0, _MAX_BYTES + 1)
+        if len(data) > _MAX_BYTES:
+            project.problems.append(path + ": over " + str(_MAX_BYTES) + " bytes")
+            return
+        found: FileSymbols = extract_symbols(path, language, data)
+        tokens: Tokens = file_tokens(data, language)
+        source: SourceFile = SourceFile(path, language, family_of(language), data, tokens)
+        source.partner = loose_brackets(tokens)
+        project.files.append(source)
+        _units(project, source, found)
+    except ValueError as error:
+        project.problems.append(path + ": " + str(error))
+    except FsError as error:
+        project.problems.append(path + ": " + error.text)
+
+
+def load_calls(root: str) -> CallProject:
+    """Scan `root` and resolve its calls. Raise ValueError for a bad root."""
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    full: str = absolute(root).replace("\\", "/")
+    scanned: ScanInventory = scan_project(full, ScanOptions())
+    return inventory_calls(full, scanned)
+
+
+def inventory_calls(full: str, scanned: ScanInventory) -> CallProject:
+    """Every Tigr, Python, Rust, Go and script file of a scan with resolved calls. Vendor files,
+    installed modules and build output are left out."""
+    project: CallProject = CallProject(full)
+    paths: list[str] = []
+    manifests: list[str] = []
+    for entry in scanned.files:
+        if entry.kind == "build-output":
+            continue
+        paths.append(entry.path)
+        name: str = entry.path[entry.path.rfind("/") + 1:]
+        if name == "go.mod" or name == "Cargo.toml" or (name.endswith(".json") and (name.startswith("tsconfig") or name.startswith("jsconfig"))):
+            manifests.append(entry.path)
+        if not symbol_language(entry.language) or entry.kind == "vendor" or entry.binary_content or entry.hash == "" or _skipped(entry.path):
+            continue
+        _add(project, entry.path, entry.language)
+    link_calls(project, paths, manifests)
+    return project

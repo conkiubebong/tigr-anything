@@ -1,0 +1,435 @@
+"""What each imported name of a file refers to, for the languages of the call graph."""
+
+import fs
+from anything.analysis.go.scan import go_module_path
+from anything.analysis.javascript.resolve import ScriptIndex, ScriptTarget, read_script_config
+from anything.analysis.tigr.resolve import TigrIndex, TigrTarget
+from anything.symbols.lexer import Tokens, STRING, tokenize
+from anything.symbols.script import tokenize_script
+from anything.calls.model import CallProject, SourceFile
+from anything.wire.json_wire import utf8_bytes
+
+
+class Binding:
+    """`kind` is "name" (the `original` declared in `targets`), "module" (the files `targets`)
+    or "external"."""
+    kind: str
+    targets: list[str]
+    original: str
+
+    def __init__(self, kind: str, targets: list[str], original: str) -> None:
+        self.kind = kind
+        self.targets = targets
+        self.original = original
+
+
+class Imports:
+    """Bindings keyed by "<path>\\n<local name>", glob imports per file, and the Go package
+    directory of each Go file."""
+    names: dict[str, Binding]
+    globs: dict[str, list[str]]
+    go_dirs: dict[str, list[str]]
+
+    def __init__(self) -> None:
+        self.names = {}
+        self.globs = {}
+        self.go_dirs = {}
+
+    def bind(self, path: str, local: str, kind: str, targets: list[str], original: str) -> None:
+        self.names[path + "\n" + local] = Binding(kind, targets, original)
+
+    def glob(self, path: str, target: str) -> None:
+        if path not in self.globs:
+            self.globs[path] = []
+        if target != path:
+            self.globs[path].append(target)
+
+
+def parent(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def join(left: str, right: str) -> str:
+    if left == "":
+        return right
+    if right == "":
+        return left
+    return left + "/" + right
+
+
+def _module(index: TigrIndex, files: set[str], path: str, module: str) -> list[str]:
+    """The files of a dotted Tigr or Python module as written in `path`."""
+    if path.endswith(".tg"):
+        target: TigrTarget = index.resolve(path, module)
+        return target.paths
+    dots: int = 0
+    while dots < len(module) and module[dots] == ".":
+        dots += 1
+    stem: str = module[dots:].replace(".", "/")
+    base: str = parent(path)
+    for step in range(dots - 1):
+        base = parent(base)
+    while True:
+        flat: str = join(base, stem) if stem != "" else base
+        if flat + ".py" in files and stem != "":
+            return [flat + ".py"]
+        if join(flat, "__init__.py") in files:
+            return [join(flat, "__init__.py")]
+        if base == "" or dots > 0:
+            return []
+        base = parent(base)
+
+
+def _statement(text: str) -> list[str]:
+    """The words of a Python or Tigr import statement; commas stay separate."""
+    clean: str = text.replace("(", " ").replace(")", " ").replace("\\", " ").replace("\r", " ")
+    clean = clean.replace("\n", " ").replace("\t", " ").replace(",", " , ")
+    words: list[str] = []
+    for word in clean.split(" "):
+        if word != "":
+            words.append(word)
+    return words
+
+
+def _indented(table: Imports, index: TigrIndex, files: set[str], path: str, text: str) -> None:
+    words: list[str] = _statement(text)
+    if len(words) < 2:
+        return
+    if words[0] == "import":
+        number: int = 1
+        while number < len(words):
+            module: str = words[number]
+            local: str = module
+            if number + 2 < len(words) and words[number + 1] == "as":
+                local = words[number + 2]
+                number += 2
+            targets: list[str] = _module(index, files, path, module)
+            table.bind(path, local, "module" if len(targets) > 0 else "external", targets, "")
+            number += 2
+        return
+    if len(words) < 4 or words[2] != "import":
+        return
+    module: str = words[1]
+    targets: list[str] = _module(index, files, path, module)
+    number: int = 3
+    while number < len(words):
+        name: str = words[number]
+        local: str = name
+        if number + 2 < len(words) and words[number + 1] == "as":
+            local = words[number + 2]
+            number += 2
+        number += 2
+        if name == "*":
+            for target in targets:
+                table.glob(path, target)
+            continue
+        child_name: str = module + name if module.endswith(".") else module + "." + name
+        child: list[str] = _module(index, files, path, child_name)
+        if len(child) > 0:
+            table.bind(path, local, "module", child, "")
+        elif len(targets) > 0:
+            table.bind(path, local, "name", targets, name)
+        else:
+            table.bind(path, local, "external", [], name)
+
+
+def _string_text(tokens: Tokens, number: int) -> str:
+    raw: str = tokens.source(tokens.start[number], tokens.end[number])
+    if len(raw) < 2:
+        return ""
+    return raw[1:len(raw) - 1]
+
+
+def _clause(table: Imports, path: str, tokens: Tokens, first: int, stop: int, targets: list[str]) -> None:
+    """The names between `import`/`export` and the specifier."""
+    kind: str = "name" if len(targets) > 0 else "external"
+    inside: bool = False
+    number: int = first
+    while number < stop:
+        word: str = tokens.text[number]
+        if word == "{":
+            inside = True
+        elif word == "}":
+            inside = False
+        elif word == "*":
+            if tokens.at(number + 1) == "as":
+                table.bind(path, tokens.at(number + 2), "module" if len(targets) > 0 else "external", targets, "")
+                number += 2
+            else:
+                for target in targets:
+                    table.glob(path, target)
+        elif tokens.is_word(number) and word != "from" and word != "type" and word != "as":
+            local: str = word
+            original: str = word if inside else "default"
+            if tokens.at(number + 1) == "as" and tokens.is_word(number + 2):
+                local = tokens.at(number + 2)
+                number += 2
+            table.bind(path, local, kind, targets, original)
+        number += 1
+
+
+def _script(table: Imports, index: ScriptIndex, source: SourceFile) -> None:
+    tokens: Tokens = source.tokens
+    path: str = source.path
+    number: int = 0
+    while number < tokens.count:
+        word: str = tokens.text[number]
+        if word == "export" and tokens.at(number + 1) == "default":
+            cursor: int = number + 2
+            while tokens.at(cursor) in ["async", "function", "class"]:
+                cursor += 1
+            if tokens.is_word(cursor):
+                table.bind(path, "default", "name", [path], tokens.at(cursor))
+        reexport: bool = word == "export" and (tokens.at(number + 1) == "{" or tokens.at(number + 1) == "*")
+        if (word != "import" or tokens.at(number + 1) == "(" or tokens.at(number + 1) == ".") and not reexport:
+            number += 1
+            continue
+        cursor: int = number + 1
+        while cursor < tokens.count and tokens.kind[cursor] != STRING and tokens.text[cursor] != ";":
+            if tokens.text[cursor] == "}" and reexport and tokens.at(cursor + 1) != "from":
+                break
+            cursor += 1
+        if cursor < tokens.count and tokens.kind[cursor] == STRING:
+            target: ScriptTarget = index.resolve(path, _string_text(tokens, cursor))
+            _clause(table, path, tokens, number + 1, cursor, target.paths)
+        number = cursor + 1
+
+
+def _go(table: Imports, source: SourceFile, modules: dict[str, str]) -> None:
+    tokens: Tokens = source.tokens
+    path: str = source.path
+    base: str = parent(path)
+    while base != "" and base not in modules:
+        base = parent(base)
+    module: str = modules[base] if base in modules else ""
+    inside: bool = False
+    for number in range(tokens.count):
+        word: str = tokens.text[number]
+        if word == "import":
+            inside = True
+        elif inside and (word == "func" or word == "type" or word == "var" or word == "const"):
+            break
+        elif inside and tokens.kind[number] == STRING:
+            imported: str = _string_text(tokens, number)
+            local: str = imported[imported.rfind("/") + 1:]
+            if tokens.is_word(number - 1) and tokens.at(number - 1) != "import":
+                local = tokens.at(number - 1)
+            directory: str = "?"
+            if module != "" and imported == module:
+                directory = base
+            elif module != "" and imported.startswith(module + "/"):
+                directory = join(base, imported[len(module) + 1:])
+            if directory != "?" and directory in table.go_dirs:
+                table.bind(path, local, "module", table.go_dirs[directory], "")
+            else:
+                table.bind(path, local, "external", [], "")
+
+
+class _Crates:
+    """Source folder of each crate, by crate name and in discovery order."""
+    by_name: dict[str, str]
+    roots: list[str]
+
+    def __init__(self) -> None:
+        self.by_name = {}
+        self.roots = []
+
+
+def _rust_file(files: set[str], directory: str) -> str:
+    """The file of the module whose folder is `directory`, or ""."""
+    if directory + ".rs" in files:
+        return directory + ".rs"
+    for name in ["mod.rs", "lib.rs", "main.rs"]:
+        if join(directory, name) in files:
+            return join(directory, name)
+    return ""
+
+
+def _rust_base(path: str) -> str:
+    """The folder that holds the child modules of `path`."""
+    name: str = path[path.rfind("/") + 1:]
+    if name == "mod.rs" or name == "lib.rs" or name == "main.rs":
+        return parent(path)
+    return path[:len(path) - 3]
+
+
+def rust_path(crates: _Crates, files: set[str], path: str, parts: list[str]) -> Binding:
+    """What a Rust path written in `path` names: a module, an item of a module file, or
+    something outside the project. An item may be "Type::method"."""
+    empty: list[str] = []
+    directory: str = _rust_base(path)
+    position: int = 0
+    first: str = parts[0]
+    if first == "crate":
+        for root in crates.roots:
+            if root == "" or path.startswith(root + "/"):
+                directory = root
+        position = 1
+    elif first == "self":
+        position = 1
+    elif first == "super":
+        while position < len(parts) and parts[position] == "super":
+            directory = parent(directory)
+            position += 1
+    elif first in crates.by_name:
+        directory = crates.by_name[first]
+        position = 1
+    elif _rust_file(files, join(directory, first)) == "":
+        return Binding("external", empty, "")
+    current: str = _rust_file(files, directory) if position > 0 else path
+    while position < len(parts):
+        below: str = join(directory, parts[position])
+        found: str = _rust_file(files, below)
+        if found == "" or parts[position] == "lib" or parts[position] == "main":
+            break
+        directory = below
+        current = found
+        position += 1
+    if current == "":
+        return Binding("external", empty, "")
+    targets: list[str] = [current]
+    if position == len(parts):
+        return Binding("module", targets, "")
+    rest: list[str] = parts[position:]
+    return Binding("name", targets, "::".join(rest))
+
+
+def _use(table: Imports, crates: _Crates, files: set[str], path: str, tokens: Tokens, number: int, prefix: list[str]) -> int:
+    """One branch of a `use` tree starting at token `number`; return the token after it."""
+    parts: list[str] = []
+    for part in prefix:
+        parts.append(part)
+    local: str = ""
+    while number < tokens.count:
+        word: str = tokens.text[number]
+        if word == "{":
+            number += 1
+            while number < tokens.count and tokens.text[number] != "}":
+                if tokens.text[number] == ",":
+                    number += 1
+                else:
+                    number = _use(table, crates, files, path, tokens, number, parts)
+            return number + 1
+        if word == "*":
+            if len(parts) > 0:
+                star: Binding = rust_path(crates, files, path, parts)
+                for target in star.targets:
+                    table.glob(path, target)
+            return number + 1
+        if word == "as":
+            local = tokens.at(number + 1)
+            number += 2
+            break
+        if word == ":":
+            number += 1
+            continue
+        if word == "," or word == "}" or word == ";":
+            break
+        parts.append(word)
+        number += 1
+    if len(parts) == 0:
+        return number + 1
+    if parts[len(parts) - 1] == "self" and len(parts) > 1:
+        parts.pop()
+    if local == "":
+        local = parts[len(parts) - 1]
+    found: Binding = rust_path(crates, files, path, parts)
+    table.bind(path, local, found.kind, found.targets, found.original)
+    return number
+
+
+def _rust(table: Imports, crates: _Crates, files: set[str], source: SourceFile) -> None:
+    tokens: Tokens = source.tokens
+    path: str = source.path
+    empty: list[str] = []
+    for number in range(tokens.count):
+        word: str = tokens.text[number]
+        if word == "use" and tokens.at(number - 1) != ".":
+            _use(table, crates, files, path, tokens, number + 1, empty)
+        elif word == "mod" and tokens.is_word(number + 1) and tokens.at(number + 2) == ";":
+            child: str = _rust_file(files, join(_rust_base(path), tokens.at(number + 1)))
+            if child != "":
+                targets: list[str] = [child]
+                table.bind(path, tokens.at(number + 1), "module", targets, "")
+
+
+def _crate_name(text: str) -> str:
+    """The `name` of a Cargo package or library."""
+    for line in text.split("\n"):
+        clean: str = line.strip()
+        if clean.startswith("name") and "=" in clean and "\"" in clean:
+            value: str = clean[clean.find("\"") + 1:]
+            return value[:value.find("\"")].replace("-", "_")
+    return ""
+
+
+class ImportTables:
+    """The bindings of every file and what Rust paths written in code need."""
+    table: Imports
+    crates: _Crates
+    files: set[str]
+
+    def __init__(self) -> None:
+        self.table = Imports()
+        self.crates = _Crates()
+        self.files = set()
+
+
+def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -> ImportTables:
+    result: ImportTables = ImportTables()
+    for path in paths:
+        result.files.add(path)
+    tigr: TigrIndex = TigrIndex(paths)
+    script: ScriptIndex = ScriptIndex(paths)
+    modules: dict[str, str] = {}
+    for manifest in manifests:
+        folder: str = parent(manifest)
+        try:
+            text: str = fs.read_text(project.root + "/" + manifest)
+            if manifest.endswith("go.mod"):
+                modules[folder] = go_module_path(text)
+            elif manifest.endswith(".json"):
+                script.add_config(manifest, read_script_config(text, folder))
+            else:
+                source_dir: str = join(folder, "src")
+                if join(source_dir, "lib.rs") in result.files or join(source_dir, "main.rs") in result.files:
+                    result.crates.roots.append(source_dir)
+                    name: str = _crate_name(text)
+                    if name != "":
+                        result.crates.by_name[name] = source_dir
+        except ValueError as error:
+            project.problems.append(manifest + ": " + str(error))
+        except OSError as error:
+            project.problems.append(manifest + ": " + str(error))
+    script.inherit()
+    for source in project.files:
+        if source.family == "go":
+            directory: str = parent(source.path)
+            if directory not in result.table.go_dirs:
+                result.table.go_dirs[directory] = []
+            result.table.go_dirs[directory].append(source.path)
+    for source in project.files:
+        if source.family == "script":
+            _script(result.table, script, source)
+        elif source.family == "go":
+            _go(result.table, source, modules)
+        elif source.family == "rust":
+            _rust(result.table, result.crates, result.files, source)
+        else:
+            tokens: Tokens = source.tokens
+            number: int = 0
+            while number < tokens.count:
+                word: str = tokens.text[number]
+                if tokens.bol[number] and (word == "import" or word == "from"):
+                    stop: int = number + 1
+                    while stop < tokens.count and not tokens.bol[stop] and tokens.text[stop] != ";":
+                        stop += 1
+                    statement: str = tokens.between(number, stop)
+                    _indented(result.table, tigr, result.files, source.path, statement)
+                    number = stop
+                else:
+                    number += 1
+    return result
