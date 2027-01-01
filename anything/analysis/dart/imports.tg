@@ -1,0 +1,120 @@
+"""Dart `import`, `export` and `part`. Relative URIs are resolved from the file, `package:`
+URIs through the `name:` of the project's `pubspec.yaml` files. `part of` adds no edge: the
+library's `part` already does.
+
+    index = DartIndex(paths)
+    index.add_pubspec(path, text)   # every pubspec.yaml
+    index.add(path, data)           # every .dart file; raises ValueError per file
+    index.link(edges)"""
+
+from anything.symbols.lexer import Tokens, STRING
+from anything.analysis.clike.lexer import clike_tokens
+from anything.analysis.clike.model import ImportEdges, folder_of, join_path
+
+
+def pubspec_name(text: str) -> str:
+    """The top-level `name:` of a pubspec, or ""."""
+    for row in text.split("\n"):
+        if row.startswith("name:"):
+            value: str = row[5:]
+            cut: int = value.find("#")
+            if cut >= 0:
+                value = value[:cut]
+            return value.strip().replace("\"", "").replace("'", "")
+    return ""
+
+
+def _uri(literal: str) -> str:
+    """The text of a plain string literal, or "" for an interpolated or triple-quoted one."""
+    if literal.startswith("r"):
+        literal = literal[1:]
+    if len(literal) < 2 or literal[0:3] == "'''" or literal[0:3] == "\"\"\"" or "$" in literal:
+        return ""
+    return literal[1:len(literal) - 1]
+
+
+class DartIndex:
+    files: set[str]
+    packages: dict[str, list[str]]
+    sources: list[str]
+    uris: list[str]
+    conditional: list[bool]
+
+    def __init__(self, paths: list[str]) -> None:
+        self.files = set()
+        for path in paths:
+            self.files.add(path)
+        self.packages = {}
+        self.sources = []
+        self.uris = []
+        self.conditional = []
+
+    def add_pubspec(self, path: str, text: str) -> None:
+        name: str = pubspec_name(text)
+        if name == "":
+            return
+        if name not in self.packages:
+            self.packages[name] = []
+        self.packages[name].append(folder_of(path))
+
+    def add(self, path: str, data: list[int]) -> None:
+        tokens: Tokens = clike_tokens(data, "dart")
+        depth: int = 0
+        index: int = 0
+        while index < tokens.count:
+            word: str = tokens.text[index]
+            if word == "{":
+                depth += 1
+            elif word == "}":
+                depth -= 1
+            elif depth == 0 and (word == "import" or word == "export" or word == "part") and index + 1 < tokens.count and tokens.kind[index + 1] == STRING:
+                cursor: int = index + 1
+                # With an `if (...)` any of the URIs can be the one compiled.
+                optional: bool = False
+                ahead: int = cursor
+                while ahead < tokens.count and tokens.text[ahead] != ";":
+                    if tokens.text[ahead] == "if":
+                        optional = True
+                    ahead += 1
+                while cursor < tokens.count and tokens.text[cursor] != ";":
+                    # The strings inside `if (...)` conditions are values, not URIs.
+                    if tokens.kind[cursor] == STRING and tokens.at(cursor - 1) != "=":
+                        written: str = _uri(tokens.source(tokens.start[cursor], tokens.end[cursor]))
+                        if written != "":
+                            self.sources.append(path)
+                            self.uris.append(written)
+                            self.conditional.append(optional)
+                    cursor += 1
+                index = cursor
+            index += 1
+
+    def _targets(self, source: str, uri: str) -> list[str]:
+        output: list[str] = []
+        if uri.startswith("package:"):
+            rest: str = uri[8:]
+            cut: int = rest.find("/")
+            if cut < 0:
+                return output
+            name: str = rest[:cut]
+            if name not in self.packages:
+                return output
+            for folder in self.packages[name]:
+                root: str = folder + "/lib" if folder != "" else "lib"
+                found: str = join_path(root, rest[cut + 1:])
+                if found in self.files:
+                    output.append(found)
+        elif ":" not in uri:
+            found: str = join_path(folder_of(source), uri)
+            if found in self.files:
+                output.append(found)
+        return output
+
+    def link(self, edges: ImportEdges) -> None:
+        for number in range(len(self.sources)):
+            uri: str = self.uris[number]
+            if uri.startswith("dart:"):
+                continue
+            targets: list[str] = self._targets(self.sources[number], uri)
+            if len(targets) == 0:
+                edges.unresolved += 1
+            edges.add_all(self.sources[number], targets, "inferred" if self.conditional[number] else "static")

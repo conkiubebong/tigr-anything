@@ -56,7 +56,7 @@ def port(root: str) -> None:
     check("\"kind\":\"simulation\"" in text and "not time" in text, "port kind")
     # __init__, base, the ping/pong cycle, left, right, app, test_app
     check(member(text, "summary", "tasks") == 7, "port tasks")
-    check(member(text, "summary", "unanalyzedFiles") == 1 and "no import extraction for c" in text, "unanalyzed")
+    check(member(text, "summary", "unanalyzedFiles") == 1 and "no import extraction for lua" in text, "unanalyzed")
     check("\"files\":[\"pkg/ping.py\",\"pkg/pong.py\"]" in text, "cycle is one task")
     check(member(text, "summary", "blocked") == 0 and member(text, "summary", "totalWeight") == 8, "weights")
     check(text == simulate_port(root, "files", 0, 50), "deterministic")

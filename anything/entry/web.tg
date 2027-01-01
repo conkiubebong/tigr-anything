@@ -4,23 +4,9 @@ from anything.entry.mask import has_word
 from anything.entry.script_like import Start
 
 
-class WebStart(Start):
-    """Start evidence with the kind its content shows; "" leaves the kind to the path."""
-    kind: str
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.kind = ""
-
-    def show(self, kind: str, line: int, confidence: str, weight: int) -> None:
-        if weight > self.weight:
-            self.kind = kind
-        self.offer(line, confidence, weight)
-
-
-def script_web_start(lines: list[str], raw: list[str]) -> WebStart:
+def script_web_start(lines: list[str], raw: list[str]) -> Start:
     """The start evidence of one JavaScript or TypeScript file."""
-    result: WebStart = WebStart()
+    result: Start = Start()
     if len(raw) > 0 and raw[0].startswith("#!") and "node" in raw[0]:
         result.show("cli", 1, "high", 70)
     for number in range(len(lines)):
@@ -33,6 +19,8 @@ def script_web_start(lines: list[str], raw: list[str]) -> WebStart:
                 result.show("web", number + 1, "low", 20)
             else:
                 result.show("web", number + 1, "high", 90)
+        elif not line.startswith(" ") and not line.startswith("\t") and ("= express()" in line or "= fastify(" in line or "= Fastify(" in line or "= new Koa(" in line or "= new Hono(" in line):
+            result.show("server", number + 1, "high", 88)
         elif "app.whenReady(" in line:
             result.show("app", number + 1, "high", 90)
         elif "server.listen(" in line or "app.listen(" in line or has_word(line, "createServer("):

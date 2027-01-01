@@ -4,6 +4,7 @@ module-level code, and markup files."""
 from anything.calls.load import inventory_calls
 from anything.calls.model import CallProject, SourceFile, Unit
 from anything.card.card import Facts, facts_of, file_globals
+from anything.entry.languages import code_language
 from anything.card.order import Order, build_order, is_test_source, port_unit
 from anything.portplan.markup import add_markup, is_markup
 from anything.portplan.model import Item, Plan, digest, estimate
@@ -14,7 +15,7 @@ from anything.symbols.lexer import Tokens
 from anything.wire.json_wire import utf8_bytes, utf8_line
 
 _TYPES: str = " class struct enum interface trait "
-_NO_ANALYZER: str = " c cpp java kotlin csharp ruby php lua zig sql shell powershell batch glsl hlsl wgsl "
+_NO_ANALYZER: str = " ruby php lua zig sql shell powershell batch glsl hlsl wgsl swift objective-c scala groovy elixir erlang haskell clojure r julia perl fsharp vb cuda solidity nim d ocaml "
 _IMPORTS: str = " import from use package include require export "
 
 
@@ -274,10 +275,12 @@ def collect(plan: Plan) -> None:
             continue
         if is_markup(entry.path, entry.language):
             markup.append(entry.path)
-        elif " " + entry.language + " " in _NO_ANALYZER:
-            if entry.language not in plan.unanalyzed:
-                plan.unanalyzed[entry.language] = 0
-            plan.unanalyzed[entry.language] += 1
+        else:
+            named: str = code_language(entry.path, entry.language)
+            if " " + named + " " in _NO_ANALYZER:
+                if named not in plan.unanalyzed:
+                    plan.unanalyzed[named] = 0
+                plan.unanalyzed[named] += 1
     for problem in project.problems:
         plan.warnings.append("not analyzed: " + problem)
     item_of: dict[int, int] = {}
@@ -285,6 +288,9 @@ def collect(plan: Plan) -> None:
     for file in range(len(project.files)):
         source: SourceFile = project.files[file]
         if _left_out(source.path, kinds[source.path] if source.path in kinds else ""):
+            continue
+        # A `.vue` or `.svelte` file is planned as markup, with one item for its script.
+        if source.language == "vue" or source.language == "svelte":
             continue
         ui: bool = ui_file(source)
         names: set[str] = file_globals(project, file)

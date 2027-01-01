@@ -43,7 +43,7 @@ def mask_style(language: str) -> str:
         return "hash"
     if language == "rust":
         return "rust"
-    if language in ["go", "c", "cpp", "java", "kotlin", "csharp", "zig", "javascript", "typescript", "jsx", "tsx", "vue", "svelte"]:
+    if language in ["go", "c", "cpp", "java", "kotlin", "csharp", "zig", "dart", "swift", "objective-c", "javascript", "typescript", "jsx", "tsx", "vue", "svelte"]:
         return "c"
     return ""
 

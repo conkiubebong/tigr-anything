@@ -1,11 +1,81 @@
-"""Start evidence of compiled languages: the `main` the linker or runtime calls."""
+"""Start evidence of compiled languages: the `main` the linker or runtime calls, and the
+forms that stand for it (`runApp`, `@main`, C# top-level statements)."""
 
 from anything.entry.mask import has_word
 from anything.entry.script_like import Start
 
 
+def _dart(lines: list[str]) -> Start:
+    result: Start = Start()
+    flutter: bool = False
+    for line in lines:
+        if has_word(line, "runApp("):
+            flutter = True
+    for number in range(len(lines)):
+        line: str = lines[number]
+        for lead in ["main(", "void main(", "Future<void> main(", "int main("]:
+            if line.startswith(lead):
+                result.show("app" if flutter else "", number + 1, "high", 90)
+    return result
+
+
+def _swift(lines: list[str], path: str) -> Start:
+    result: Start = Start()
+    screens: bool = False
+    for line in lines:
+        if line.startswith("import SwiftUI") or line.startswith("import UIKit") or line.startswith("import AppKit") or line.startswith("import Cocoa"):
+            screens = True
+    for number in range(len(lines)):
+        text: str = lines[number].strip()
+        if text == "@main" or text.startswith("@main ") or text.startswith("@UIApplicationMain") or text.startswith("@NSApplicationMain"):
+            result.show("app" if screens else "", number + 1, "high", 90)
+        elif path.endswith("main.swift") and text != "" and not text.startswith("import "):
+            result.show("app" if screens else "", number + 1, "medium", 60)
+    return result
+
+
+def _top_statement(line: str) -> bool:
+    """True for a column-0 C# line that is code run by the program, not a declaration."""
+    if line == "" or line.startswith(" ") or line.startswith("\t"):
+        return False
+    for lead in ["using ", "namespace", "[", "{", "}", "#", "public ", "internal ", "class ", "partial ", "static class", "sealed ", "abstract ", "record ", "enum ", "interface ", "struct ", "global using", "extern "]:
+        if line.startswith(lead):
+            return lead == "using " and "=" in line
+    return True
+
+
+def _csharp(lines: list[str], path: str) -> Start:
+    result: Start = Start()
+    kind: str = ""
+    for line in lines:
+        if "WebApplication.Create" in line or "Host.CreateDefaultBuilder" in line:
+            kind = "server"
+        elif has_word(line, "Application.Run("):
+            kind = "app"
+    for number in range(len(lines)):
+        text: str = lines[number].strip()
+        if "static " in text and " Main(" in text:
+            result.show(kind, number + 1, "high", 90)
+    name: str = path[path.rfind("/") + 1:]
+    if result.line > 0 or name != "Program.cs":
+        return result
+    for number in range(len(lines)):
+        line: str = lines[number]
+        if _top_statement(line):
+            result.show(kind, number + 1, "high", 70)
+            if line.startswith("app.Run"):
+                result.show(kind, number + 1, "high", 85)
+    return result
+
+
 def compiled_start(language: str, lines: list[str], path: str) -> Start:
-    """The `main` of one Go, Rust, C, C++, Java, Kotlin, C# or Zig file, from masked lines."""
+    """The start of one compiled source file, from masked lines."""
+    if language == "dart":
+        return _dart(lines)
+    if language == "swift":
+        return _swift(lines, path)
+    if language == "csharp":
+        return _csharp(lines, path)
     result: Start = Start()
     package_main: bool = False
     for number in range(len(lines)):
@@ -23,7 +93,7 @@ def compiled_start(language: str, lines: list[str], path: str) -> Start:
                 name: str = path[path.rfind("/") + 1:]
                 usual: bool = name == "main.rs" or name == "build.rs" or "/bin/" in "/" + path
                 result.offer(number + 1, "high" if usual else "medium", 90)
-        elif language == "c" or language == "cpp":
+        elif language in ["c", "cpp", "objective-c"]:
             if path.endswith(".h") or path.endswith(".hpp"):
                 break
             plain: bool = line.startswith("int main(") or line.startswith("void main(") or line.startswith("main(") or line.startswith("int wmain(")
@@ -33,10 +103,7 @@ def compiled_start(language: str, lines: list[str], path: str) -> Start:
             if "static void main(" in text:
                 result.offer(number + 1, "high", 90)
         elif language == "kotlin":
-            if line.startswith("fun main("):
-                result.offer(number + 1, "high", 90)
-        elif language == "csharp":
-            if "static " in text and " Main(" in text:
+            if line.startswith("fun main(") or line.startswith("suspend fun main("):
                 result.offer(number + 1, "high", 90)
         elif language == "zig":
             if line.startswith("pub fn main("):

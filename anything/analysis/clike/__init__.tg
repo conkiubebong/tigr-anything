@@ -1,0 +1,2 @@
+"""What the Dart, JVM, C# and C/C++ analyzers share: the tokenizer, the declaration reader and
+the import edge records. Lexical only: nothing is compiled or executed."""

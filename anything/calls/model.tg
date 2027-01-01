@@ -16,6 +16,7 @@ class SourceFile:
     owner: list[int]
     first: int
     count: int
+    size: int
 
     def __init__(self, path: str, language: str, family: str, data: list[int], tokens: Tokens) -> None:
         self.path = path
@@ -27,6 +28,7 @@ class SourceFile:
         self.owner = []
         self.first = 0
         self.count = 0
+        self.size = len(data)
 
 
 class Unit:

@@ -6,9 +6,10 @@ Python module resolution and Rust `use` paths are lexical guesses (`inferred`)."
 import fs
 from anything.analysis.go.scan import GoFacts, go_module_path, scan_go
 from anything.analysis.python.project import analyze_python_project
-from anything.analysis.rust.project import analyze_rust_project, RustPortPlan
+from anything.analysis.rust.project import analyze_rust_project, RustPortPlan, OVERSIZE_RISK
 from anything.plan.port_plan import PythonPortPlan
 from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
+from anything.calls.imports import crate_names
 
 
 def _parent(path: str) -> str:
@@ -119,11 +120,26 @@ def add_python_imports(graph: ProjectGraph, files: list[str]) -> None:
         coverage.errors.append(str(error))
 
 
+def _library_uses(graph: ProjectGraph, coverage: LanguageCoverage, crate: str, plan: RustPortPlan) -> None:
+    """A binary names the library of its own package by the package or `[lib]` name."""
+    manifest: str = _join(graph.root, _join(crate, "Cargo.toml"))
+    if not fs.exists(manifest):
+        return
+    names: list[str] = crate_names(fs.read_text(manifest))
+    library: str = _file_key(_join(crate, "src/lib.rs"))
+    for unit in plan.units:
+        for name in names:
+            if name in unit.roots:
+                if graph.add_edge(_file_key(_join(crate, unit.path)), library, "IMPORTS", "inferred"):
+                    coverage.imports += 1
+
+
 def add_rust_imports(graph: ProjectGraph, files: list[str]) -> None:
     """Analyze each crate that has `src/lib.rs` or `src/main.rs`. Files no crate reaches keep
     no import edges."""
     coverage: LanguageCoverage = graph.coverage["rust"]
     reached: set[str] = set()
+    skipped: set[str] = set()
     for path in files:
         if not (path == "src/lib.rs" or path == "src/main.rs" or path.endswith("/src/lib.rs") or path.endswith("/src/main.rs")):
             continue
@@ -133,12 +149,18 @@ def add_rust_imports(graph: ProjectGraph, files: list[str]) -> None:
             plan: RustPortPlan = analyze_rust_project(_join(graph.root, crate), entry)
             for unit in plan.units:
                 source: str = _join(crate, unit.path)
-                if source not in reached:
+                if OVERSIZE_RISK in unit.risks:
+                    if source not in skipped:
+                        skipped.add(source)
+                        coverage.errors.append(source + ": " + OVERSIZE_RISK)
+                elif source not in reached:
                     reached.add(source)
                     coverage.unresolved += len(unit.unresolved)
                 for dependency in unit.dependencies:
                     if graph.add_edge(_file_key(source), _file_key(_join(crate, dependency)), "IMPORTS", "inferred"):
                         coverage.imports += 1
+            if entry == "src/main.rs":
+                _library_uses(graph, coverage, crate, plan)
         except ValueError as error:
             coverage.errors.append(path + ": " + str(error))
         except OSError as error:

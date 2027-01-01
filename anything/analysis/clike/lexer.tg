@@ -1,0 +1,119 @@
+"""Tokenizer for Dart, Java, Kotlin, C#, C and C++ into the shared `Tokens` columns.
+
+Comments are dropped and every literal is one opaque token (raw, verbatim, text-block and
+interpolated forms included). `bol` marks the first token of a line. Preprocessor lines of C,
+C++ and C# leave the token stream; only the first branch of a conditional is read, so that
+brackets stay balanced, but `#include` lines of every branch except `#if 0` are reported."""
+
+from anything.symbols.lexer import Tokens, WORD, STRING, PUNCT
+from anything.analysis.clike.literals import word_byte, byte_at, comment_end, literal_end, word_end
+from anything.analysis.clike.preprocessor import Include, Lexed, Branches, directive, directive_end, text_of
+
+MAX_CLIKE_BYTES: int = 2097152
+
+
+def _newlines(data: list[int], begin: int, end: int) -> int:
+    total: int = 0
+    for index in range(begin, end):
+        if data[index] == 10:
+            total += 1
+    return total
+
+
+def lex_clike(data: list[int], language: str) -> Lexed:
+    """Tokenize `dart`, `java`, `kotlin`, `csharp`, `c` or `cpp`. Raise ValueError for a file over
+    the size limit or an unterminated literal or comment."""
+    size: int = len(data)
+    if size > MAX_CLIKE_BYTES:
+        raise ValueError("source file is over " + str(MAX_CLIKE_BYTES) + " bytes")
+    tokens: Tokens = Tokens(data)
+    lexed: Lexed = Lexed(tokens)
+    branches: Branches = Branches()
+    preprocessed: bool = language == "c" or language == "cpp" or language == "csharp"
+    nested: bool = language == "dart" or language == "kotlin"
+    native: bool = language == "c" or language == "cpp"
+    position: int = 0
+    if size >= 3 and data[0] == 239 and data[1] == 187 and data[2] == 191:
+        position = 3
+    line: int = 1
+    column: int = 0
+    fresh: bool = True
+    while position < size:
+        byte: int = data[position]
+        if byte == 10:
+            line += 1
+            column = 0
+            position += 1
+            fresh = True
+            continue
+        if byte == 32 or byte == 9 or byte == 13 or byte == 12:
+            column += 1
+            position += 1
+            continue
+        if preprocessed and fresh and byte == 35:
+            stop: int = directive_end(data, position)
+            directive(data, position, stop, line, branches, lexed)
+            line += _newlines(data, position, stop)
+            position = stop
+            # Dead text is not tokenized; only its directives are followed.
+            while branches.skipping() and position < size:
+                position += 1
+                line += 1
+                while position < size and (data[position] == 32 or data[position] == 9):
+                    position += 1
+                if byte_at(data, position) == 35:
+                    stop = directive_end(data, position)
+                    directive(data, position, stop, line, branches, lexed)
+                    line += _newlines(data, position, stop)
+                    position = stop
+                else:
+                    while position < size and data[position] != 10:
+                        position += 1
+            continue
+        after: int = comment_end(data, position, nested)
+        if after >= 0:
+            line += _newlines(data, position, after)
+            position = after
+            continue
+        begin: int = position
+        kind: int = PUNCT
+        text: str = ""
+        end: int = literal_end(data, position, language, 0)
+        if end >= 0:
+            position = end
+            kind = STRING
+        elif language == "kotlin" and byte == 96:
+            position += 1
+            while position < size and data[position] != 96 and data[position] != 10:
+                position += 1
+            kind = WORD
+            text = text_of(data, begin + 1, position)
+            position += 1
+        elif language == "csharp" and byte == 64 and word_byte(byte_at(data, position + 1)):
+            position = word_end(data, position + 1, language)
+            kind = WORD
+            text = text_of(data, begin + 1, position)
+        elif word_byte(byte):
+            position = word_end(data, position, language)
+            kind = WORD
+            text = text_of(data, begin, position)
+        elif native and byte == 45 and byte_at(data, position + 1) == 62:
+            # `a->b` reads like `a.b`.
+            position += 2
+            text = "."
+        else:
+            position += 1
+            text = chr(byte)
+        last: int = line
+        if kind == STRING:
+            last = line + _newlines(data, begin, position)
+        tokens.add(kind, text, begin, position, line, last, column, fresh)
+        fresh = False
+        line = last
+        column += position - begin
+    return lexed
+
+
+def clike_tokens(data: list[int], language: str) -> Tokens:
+    lexed: Lexed = lex_clike(data, language)
+    return lexed.tokens

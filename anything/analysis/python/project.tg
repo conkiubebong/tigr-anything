@@ -4,6 +4,7 @@ import fs
 from anything.analysis.graph import CondensedGraph, condense_dependencies
 from anything.plan.port_plan import PortGroup, PythonPortPlan, PythonUnit, port_starters, rank_groups, score_group
 from anything.analysis.python.scan import PythonFacts, PythonImport, scan_python
+from anything.scan.classify import require_readable
 
 
 def _path(value: str) -> str:
@@ -68,6 +69,7 @@ class _Inventory:
             seen.add(path)
             if not path.endswith(".py"):
                 raise ValueError("expected a Python source path: " + path)
+            require_readable(path)
             disk_path: str = self.root + "/" + path
             if not fs.exists(disk_path) or fs.exists(disk_path + "/"):
                 raise ValueError("Python source not found: " + path)

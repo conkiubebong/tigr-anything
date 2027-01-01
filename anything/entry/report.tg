@@ -1,6 +1,7 @@
 """The entry list as Markdown or as the `tigr-anything/entries@1` JSON document."""
 
 from anything.wire.json_wire import json_string
+from anything.entry.languages import finds_main
 from anything.entry.model import KINDS, EntryPoint
 
 KIND_LABELS: list[str] = ["app/GUI", "CLI", "server", "web page", "MCP", "worker", "script", "build", "test", "example/fixture"]
@@ -36,7 +37,41 @@ def entry_line(entry: EntryPoint) -> str:
     return text
 
 
-def entries_markdown(root: str, entries: list[EntryPoint]) -> str:
+def unmapped_lines(unmapped: dict[str, list[str]], shown: int) -> list[str]:
+    """One line per language that is not fully analyzed: count, what is missing, first files."""
+    names: list[str] = []
+    for language in unmapped:
+        names.append(language)
+    names.sort()
+    lines: list[str] = []
+    for language in names:
+        files: list[str] = unmapped[language]
+        what: str = "main found; imports not mapped" if finds_main(language) else "entries and imports not read"
+        text: str = "- " + language + ": " + str(len(files)) + " files (" + what + "): "
+        quoted: list[str] = []
+        for path in files[:shown]:
+            quoted.append("`" + path + "`")
+        tail: str = " +" + str(len(files) - shown) if len(files) > shown else ""
+        lines.append(text + ", ".join(quoted) + tail)
+    return lines
+
+
+def unmapped_object(unmapped: dict[str, list[str]]) -> str:
+    """`{"language":{"count":N,"files":[...]}}`."""
+    names: list[str] = []
+    for language in unmapped:
+        names.append(language)
+    names.sort()
+    rows: list[str] = []
+    for language in names:
+        quoted: list[str] = []
+        for path in unmapped[language]:
+            quoted.append(json_string(path))
+        rows.append(json_string(language) + ":{\"count\":" + str(len(quoted)) + ",\"files\":[" + ",".join(quoted) + "]}")
+    return "{" + ",".join(rows) + "}"
+
+
+def entries_markdown(root: str, entries: list[EntryPoint], unmapped: dict[str, list[str]]) -> str:
     """Every entry, grouped by kind."""
     name: str = root[root.rstrip("/").rfind("/") + 1:]
     lines: list[str] = ["# Entry points of " + name, "", totals_line(entries)]
@@ -48,6 +83,9 @@ def entries_markdown(root: str, entries: list[EntryPoint]) -> str:
             lines.append("")
             lines.append("## " + kind_label(current) + " (" + str(totals[KINDS.index(current)]) + ")")
         lines.append(entry_line(entry))
+    if len(unmapped) > 0:
+        lines.extend(["", "## Not analyzed", ""])
+        lines.extend(unmapped_lines(unmapped, 3))
     return "\n".join(lines) + "\n"
 
 
@@ -69,7 +107,8 @@ def totals_object(entries: list[EntryPoint]) -> str:
     return "{" + ",".join(rows) + "}"
 
 
-def entries_json(root: str, entries: list[EntryPoint]) -> str:
+def entries_json(root: str, entries: list[EntryPoint], unmapped: dict[str, list[str]]) -> str:
     text: str = "{\"schema\":\"tigr-anything/entries@1\",\"root\":" + json_string(root)
     text += ",\"total\":" + str(len(entries)) + ",\"totals\":" + totals_object(entries)
+    text += ",\"notAnalyzed\":" + unmapped_object(unmapped)
     return text + ",\"entries\":" + entries_array(entries) + "}"

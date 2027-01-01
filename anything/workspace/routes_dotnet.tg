@@ -1,0 +1,106 @@
+"""ASP.NET minimal APIs: `MapGet` and friends, `MapGroup` prefixes (also through extension
+methods) and the URLs given to `Run` or `UseUrls`."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, argument_end, closing, is_ident, is_punct, is_string
+from anything.workspace.address import Address, parse_address
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.source import SourceFile
+
+_MAPS: list[str] = ["Map", "MapGet", "MapPost", "MapPut", "MapDelete", "MapPatch", "MapMethods", "MapHub"]
+
+
+def _opening(tokens: list[Token], number: int) -> int:
+    """Index of the `(` that closes at `number`, or -1."""
+    depth: int = 0
+    cursor: int = number
+    while cursor >= 0:
+        if is_punct(tokens, cursor, ")"):
+            depth += 1
+        elif is_punct(tokens, cursor, "("):
+            depth -= 1
+            if depth == 0:
+                return cursor
+        cursor -= 1
+    return -1
+
+
+def _join(left: str, right: str) -> str:
+    if right != "" and not right.startswith("/"):
+        right = "/" + right
+    full: str = left + right
+    while len(full) > 1 and full.endswith("/"):
+        full = full[:len(full) - 1]
+    return full if full != "" else "/"
+
+
+def _receiver(tokens: list[Token], dot: int, groups: dict[str, str]) -> str:
+    """The group prefix of the expression that ends just before the `.` at `dot`."""
+    if is_punct(tokens, dot - 1, ")"):
+        opening: int = _opening(tokens, dot - 1)
+        if opening < 2:
+            return ""
+        before: str = _receiver(tokens, opening - 2, groups) if is_punct(tokens, opening - 2, ".") else ""
+        if is_ident(tokens, opening - 1, "MapGroup") and is_string(tokens, opening + 1):
+            joined: str = _join(before, tokens[opening + 1].text)
+            return "" if joined == "/" else joined
+        return before
+    if dot >= 1 and tokens[dot - 1].kind == IDENT and tokens[dot - 1].text in groups:
+        return groups[tokens[dot - 1].text]
+    return ""
+
+
+def _walk(space: Workspace, project: int, source: SourceFile, extensions: dict[str, str], collect: bool) -> None:
+    """With `collect`, only note which prefix each extension method is called on."""
+    tokens: list[Token] = source.tokens
+    groups: dict[str, str] = {}
+    for number in range(len(tokens)):
+        if is_ident(tokens, number, "this") and is_punct(tokens, number - 1, "(") and number >= 2:
+            method: str = tokens[number - 2].text
+            cursor: int = number + 1
+            while cursor + 1 < len(tokens) and not is_punct(tokens, cursor + 1, ")") and not is_punct(tokens, cursor + 1, ","):
+                cursor += 1
+            if method in extensions:
+                groups[tokens[cursor].text] = extensions[method]
+        if tokens[number].kind != IDENT or not is_punct(tokens, number + 1, "("):
+            continue
+        name: str = tokens[number].text
+        dotted: bool = is_punct(tokens, number - 1, ".")
+        if name == "MapGroup" and dotted:
+            # `var todos = app.MapGroup("/todos")`
+            start: int = number - 1
+            while start > 0 and not is_punct(tokens, start, "=") and not is_punct(tokens, start, ";") and not is_punct(tokens, start, "{"):
+                start -= 1
+            if is_punct(tokens, start, "=") and start >= 1:
+                end: int = closing(tokens, number + 1) + 1
+                while is_punct(tokens, end, ".") and is_punct(tokens, end + 2, "("):
+                    end = closing(tokens, end + 2) + 1
+                groups[tokens[start - 1].text] = _receiver(tokens, end, groups)
+            continue
+        if dotted and collect:
+            prefix: str = _receiver(tokens, number - 1, groups)
+            if prefix != "" and name.startswith("Map"):
+                extensions[name] = prefix
+        elif dotted and name in _MAPS and is_string(tokens, number + 2):
+            prefix: str = _receiver(tokens, number - 1, groups)
+            full: str = _join(prefix, tokens[number + 2].text)
+            protocol: str = "ws" if name == "MapHub" or full.startswith("/ws") else "http"
+            confidence: str = "static" if prefix == "" else "inferred"
+            space.add(WsEndpoint(project, source.path, tokens[number].line, "listen", protocol, 0, full, confidence, "route"))
+        elif (name == "UseUrls" or name == "Run") and dotted:
+            limit: int = closing(tokens, number + 1)
+            for cursor in range(number + 2, limit):
+                if is_string(tokens, cursor):
+                    for part in tokens[cursor].text.split(";"):
+                        address: Address = parse_address(part)
+                        if address.scheme != "none" and address.port > 0:
+                            space.add(WsEndpoint(project, source.path, tokens[cursor].line, "listen", "http", address.port, "", "static", "socket"))
+
+
+def dotnet_routes(space: Workspace, project: int, sources: list[SourceFile]) -> None:
+    extensions: dict[str, str] = {}
+    for source in sources:
+        if source.language == "cs":
+            _walk(space, project, source, extensions, True)
+    for source in sources:
+        if source.language == "cs":
+            _walk(space, project, source, extensions, False)

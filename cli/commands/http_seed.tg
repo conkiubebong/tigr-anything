@@ -3,6 +3,7 @@
 import fs
 from http_workspace_io import create_seed_directory, load_seed_file, workspace_path, write_new_seed_file
 from anything.wire.json_wire import framed_object, json_text
+from anything.scan.classify import require_readable
 from tigr_json import JsonArray, JsonObject, parse_array
 
 
@@ -45,6 +46,7 @@ def _within(root: str, path: str) -> bool:
 
 def read_http_seed(path: str) -> list[HttpSeedFile]:
     """Read a bounded inventory of regular files inside a resolved seed directory."""
+    require_readable(path)
     if path == "" or "\0" in path or not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("HTTP seed manifest is not a file")
     doc: JsonObject = framed_object(fs.read_text(path))
@@ -68,6 +70,7 @@ def read_http_seed(path: str) -> list[HttpSeedFile]:
         if key in seen:
             raise ValueError("duplicate HTTP seed path: " + name)
         seen.add(key)
+        require_readable(name)
         source: str = root + "/" + name
         if not _within(canonical, workspace_path(source)) or fs.exists(source + "/"):
             raise ValueError("HTTP seed file is outside the root or is a directory: " + name)

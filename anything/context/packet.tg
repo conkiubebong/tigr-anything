@@ -217,6 +217,18 @@ def context_packet(root: str, state: str, identifier: str, budget_bytes: int) ->
                 language = "rust"
             elif suffix == "go":
                 language = "go"
+            elif suffix == "dart":
+                language = "dart"
+            elif suffix == "java":
+                language = "java"
+            elif suffix == "kt" or suffix == "kts":
+                language = "kotlin"
+            elif suffix == "cs":
+                language = "csharp"
+            elif suffix == "c" or suffix == "h":
+                language = "c"
+            elif suffix in ["cc", "cpp", "cxx", "hpp", "hh", "hxx", "inl"]:
+                language = "cpp"
             if not symbol_language(language):
                 continue
             declared: FileSymbols = extract_symbols(file, language, content)

@@ -5,6 +5,7 @@ from anything.plan.port_plan import PortGroup, rank_groups
 from anything.analysis.rust.project import RustPortPlan, analyze_rust_project
 from anything.analysis.rust.cargo_resolution import CargoSelection, ResolvedCargoDependency, ResolvedCargoNode, cargo_feature_enabled, read_cargo_resolution
 from anything.wire.json_wire import framed_object, json_text
+from anything.scan.classify import is_sensitive
 from tigr_json import JsonArray, JsonObject, parse_array
 
 
@@ -163,6 +164,9 @@ def _source_targets(member: CargoMember, directory: str, workspace: CargoWorkspa
         relative: str = _relative(directory, absolute)
         if relative == "":
             _add(member.risks, "outside-package-source")
+            continue
+        if is_sensitive(source):
+            _add(member.risks, "secret-source-not-read")
             continue
         plan: RustPortPlan = analyze_rust_project(directory, relative)
         for unit in plan.units:

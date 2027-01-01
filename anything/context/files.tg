@@ -5,6 +5,7 @@ Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`) and 
 from scan_host import FsError, FileInfo, FILE_DIR, FILE_REGULAR
 from scan_host import absolute, is_dir, lstat, read_range
 from xxhash import Xxh64, u64_hex
+from anything.scan.classify import require_readable
 from anything.symbols.engine import MAX_SOURCE_BYTES
 from anything.wire.json_wire import utf8_bytes
 
@@ -45,7 +46,9 @@ def _status(root: str, path: str) -> int:
 
 
 def read_inside(root: str, path: str) -> list[int]:
-    """The bytes of the project file `path`. Parents, absolute names and links are refused."""
+    """The bytes of the project file `path`. Parents, absolute names, links and secret files
+    are refused."""
+    require_readable(path)
     if _status(root, path) != 0:
         raise ValueError("not a regular file inside the project: " + path)
     data: list[int] = []

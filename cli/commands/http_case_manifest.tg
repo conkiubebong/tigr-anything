@@ -2,6 +2,7 @@
 
 import fs
 from anything.record.workflow import CliInvocation, validate_invocations
+from anything.scan.classify import require_readable
 from cli.commands.case_manifest import parse_case_bytes
 from anything.wire.json_wire import framed_object, json_text
 from tigr_json import JsonArray, JsonObject, parse_array
@@ -52,6 +53,7 @@ def _request(method: str, target: str, extra: JsonObject, body: list[int]) -> li
 
 def read_http_manifest(path: str) -> list[CliInvocation]:
     """Produce tagged case invocations with exact HTTP wire bytes as input."""
+    require_readable(path)
     if path == "" or not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("HTTP manifest file does not exist")
     doc: JsonObject = framed_object(fs.read_text(path))

@@ -4,6 +4,7 @@ the evidence a finished packet needs."""
 import time
 from scan_host import FsError, DirEntry, FileInfo, create_dir_all, lstat, read_dir, read_range, remove_file, write_atomic
 from anything.card.state import evidence
+from anything.scan.classify import require_readable
 from anything.wire.json_wire import utf8_bytes, utf8_line
 from xxhash import u64_hex, xxh64
 from anything.portplan.model import digest
@@ -68,6 +69,7 @@ def check_evidence(path: str, reference: str, candidate: str, ids: list[str]) ->
         return "recordings " + evidence(reference, candidate)
     if path == "":
         raise ValueError("done needs --evidence FILE or --reference F --candidate F")
+    require_readable(path)
     data: list[int] = []
     try:
         data = read_range(path, 0, _MAX_EVIDENCE)

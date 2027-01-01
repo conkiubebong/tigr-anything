@@ -49,7 +49,7 @@ def map_tool(name: str, args: JsonObject) -> str:
     try:
         project: Project = load_project(root)
         if name == "project_entries":
-            return entries_markdown(project.root, project.entries)
+            return entries_markdown(project.root, project.entries, project.unmapped)
         view: MapView = MapView(project, 2)
         return map_markdown(view, budget)
     except FsError as failure:

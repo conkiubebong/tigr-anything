@@ -1,0 +1,39 @@
+"""Write `graph.jsonl` in blocks, so the whole text never exists in memory. The bytes are
+those of `anything.index.jsonl.graph_jsonl`.
+
+Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`)."""
+
+from scan_host import append_file, make_temp_file, remove_file, rename_path
+from anything.index.jsonl import edge_line, node_line
+from anything.index.model import ProjectGraph
+from anything.wire.json_wire import append_utf8
+
+_BLOCK_BYTES: int = 262144
+
+
+def _add(target: str, block: list[int], line: str) -> None:
+    """Put one line into `block` and write the block out once it is full."""
+    append_utf8(block, line)
+    block.append(10)
+    if len(block) >= _BLOCK_BYTES:
+        append_file(target, block)
+        block.clear()
+
+
+def write_graph_jsonl(path: str, graph: ProjectGraph) -> None:
+    """Replace `path` at once: fill a temporary file beside it, then rename it over `path`.
+    Raise FsError when it cannot be written; `path` is then untouched."""
+    temporary: str = make_temp_file(path[:path.rfind("/")], ".graph-", ".jsonl")
+    written: bool = False
+    try:
+        block: list[int] = []
+        for node in graph.nodes:
+            _add(temporary, block, node_line(node))
+        for edge in graph.edges:
+            _add(temporary, block, edge_line(edge))
+        append_file(temporary, block)
+        rename_path(temporary, path)
+        written = True
+    finally:
+        if not written:
+            remove_file(temporary)

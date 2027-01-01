@@ -40,14 +40,17 @@ def _problems(items: list[SymbolProblem]) -> str:
 
 def list_report(inventory: SymbolInventory, offset: int, limit: int) -> str:
     """Counts over all matches and one page of them. Problem and note lists stop at 50."""
-    names: list[str] = ["go", "python", "rust", "tigr"]
-    totals: dict[str, int] = {"go": 0, "python": 0, "rust": 0, "tigr": 0}
+    names: list[str] = []
+    totals: dict[str, int] = {}
     for symbol in inventory.symbols:
+        if symbol.language not in totals:
+            totals[symbol.language] = 0
+            names.append(symbol.language)
         totals[symbol.language] += 1
+    names.sort()
     languages: list[str] = []
     for name in names:
-        if totals[name] > 0:
-            languages.append(json_string(name) + ":" + str(totals[name]))
+        languages.append(json_string(name) + ":" + str(totals[name]))
     count: int = len(inventory.symbols)
     page: list[str] = []
     end: int = min(count, offset + limit)

@@ -1,0 +1,180 @@
+"""Read the head of one member of a Java, C#, Dart, C or C++ file: everything up to its body,
+`;` or `=>`, and the names in it that an argument list follows."""
+
+from anything.symbols.lexer import Tokens
+
+# Words an argument list can follow without naming a declaration.
+KEYWORDS: str = " if else for foreach while do switch case catch return new throw sizeof alignof typeof decltype noexcept throws static_assert assert await yield lock using fixed sizeof nameof default checked unchecked when with in is as super this base synchronized try finally Function operator public private protected internal static final abstract virtual override async unsafe extern readonly partial sealed const volatile inline constexpr explicit friend delegate typedef __attribute__ __declspec alignas requires "
+
+_TYPES: str = " class interface enum struct record union mixin extension trait namespace "
+
+
+def is_keyword(word: str) -> bool:
+    return " " + word + " " in KEYWORDS
+
+
+class Head:
+    """`stop` ends the head: `{`, `;`, `=>` or "" when the container ends first. `opens` and
+    `names` are the argument lists with the token that names each. `type_at` is the first type
+    keyword before any argument list, -1 without one."""
+    first: int
+    stop: str
+    at: int
+    opens: list[int]
+    names: list[int]
+    type_at: int
+    assigned: bool
+
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.stop = ""
+        self.at = first
+        self.opens = []
+        self.names = []
+        self.type_at = -1
+        self.assigned = False
+
+
+def angle_end(tokens: Tokens, partner: list[int], index: int, limit: int) -> int:
+    """The `>` that closes the `<` at `index`, or -1 when it is no generic list."""
+    depth: int = 0
+    position: int = index
+    stop: int = min(limit, index + 400)
+    while position < stop:
+        word: str = tokens.text[position]
+        if word == "<":
+            depth += 1
+        elif word == ">":
+            depth -= 1
+            if depth == 0:
+                return position
+        elif word == "(" or word == "[":
+            position = partner[position]
+        elif word == ";" or word == "{" or word == "}" or word == ")" or word == "]":
+            return -1
+        position += 1
+    return -1
+
+
+def angle_start(tokens: Tokens, index: int, low: int) -> int:
+    """The `<` that opens the `>` at `index`, or -1."""
+    depth: int = 0
+    position: int = index
+    while position >= low:
+        word: str = tokens.text[position]
+        if word == ">":
+            depth += 1
+        elif word == "<":
+            depth -= 1
+            if depth == 0:
+                return position
+        position -= 1
+    return -1
+
+
+def _name_before(tokens: Tokens, paren: int, low: int) -> int:
+    """The word naming the argument list at `paren`, past generics, or -1."""
+    index: int = paren - 1
+    if index >= low and tokens.text[index] == ">":
+        index = angle_start(tokens, index, low) - 1
+    if index < low or not tokens.is_word(index) or is_keyword(tokens.text[index]):
+        return -1
+    return index
+
+
+def _semicolon(tokens: Tokens, partner: list[int], index: int, limit: int) -> int:
+    """The `;` that ends an initializer, or `limit`."""
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == ";":
+            return index
+        if word == "(" or word == "[" or word == "{":
+            index = partner[index]
+        index += 1
+    return limit
+
+
+def _initializers(tokens: Tokens, partner: list[int], index: int, limit: int, language: str) -> int:
+    """Skip the constructor initializer list after `:`; return the body `{`, the `;` or `=>`."""
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == ";" or (word == "=" and tokens.at(index + 1) == ">" and language == "csharp"):
+            return index
+        if word == "{":
+            before: str = tokens.at(index - 1)
+            if language == "cpp" and (before == ">" or tokens.is_word(index - 1)):
+                index = partner[index]
+            elif language == "dart" and (before == "=" or before == "?" or before == ":" or before == "," or before == "const" or before == ">"):
+                index = partner[index]
+            else:
+                return index
+        elif word == "(" or word == "[":
+            index = partner[index]
+        index += 1
+    return limit
+
+
+def _stop_at(head: Head, tokens: Tokens, index: int, limit: int) -> Head:
+    head.at = index
+    if index < limit:
+        word: str = tokens.text[index]
+        head.stop = "=>" if word == "=" else word
+    return head
+
+
+def read_head(tokens: Tokens, partner: list[int], first: int, limit: int, language: str) -> Head:
+    head: Head = Head(first)
+    index: int = first
+    operator_ok: bool = language == "cpp" or language == "csharp" or language == "dart"
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == ";" or word == "{":
+            return _stop_at(head, tokens, index, limit)
+        if word == "}" or word == ")" or word == "]":
+            break
+        if word == "operator" and operator_ok:
+            paren: int = index + 1
+            if tokens.at(paren) == "(" and tokens.at(paren + 1) == ")":
+                paren += 2
+            while paren < limit and tokens.text[paren] != "(" and tokens.text[paren] != ";" and tokens.text[paren] != "{":
+                paren += 1
+            if paren < limit and tokens.text[paren] == "(":
+                head.opens.append(paren)
+                head.names.append(index)
+                index = partner[paren] + 1
+                continue
+            index = paren
+            continue
+        if word == "=":
+            if tokens.at(index + 1) == ">" and (language == "dart" or language == "csharp"):
+                return _stop_at(head, tokens, index, limit)
+            head.assigned = True
+            end: int = _semicolon(tokens, partner, index + 1, limit)
+            return _stop_at(head, tokens, end, limit)
+        if word == "(":
+            name: int = _name_before(tokens, index, first)
+            if name >= 0:
+                head.opens.append(index)
+                head.names.append(name)
+            index = partner[index] + 1
+            continue
+        if word == "[":
+            index = partner[index] + 1
+            continue
+        if word == "<" and index > first and (tokens.is_word(index - 1) or tokens.text[index - 1] == ">"):
+            close: int = angle_end(tokens, partner, index, limit)
+            if close >= 0:
+                index = close + 1
+                continue
+        if word == ":":
+            if tokens.at(index + 1) == ":":
+                index += 2
+                continue
+            if len(head.opens) > 0 and language != "java":
+                end: int = _initializers(tokens, partner, index + 1, limit, language)
+                return _stop_at(head, tokens, end, limit)
+        if head.type_at < 0 and len(head.opens) == 0 and " " + word + " " in _TYPES:
+            head.type_at = index
+        index += 1
+    head.at = index
+    return head

@@ -1,0 +1,155 @@
+"""Functions, methods and Dart getters found in the head of a member."""
+
+from anything.symbols.model import Symbol
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.emit import Reader, emit, named
+from anything.analysis.clike.head import Head, angle_end, angle_start
+
+_MODIFIERS: str = " public private protected internal static final abstract virtual override sealed partial async unsafe extern readonly new external factory const inline constexpr explicit friend synchronized native default strictfp transient volatile required covariant late "
+
+
+def visibility(reader: Reader, first: int, stop: int, name: str, default: str) -> str:
+    tokens: Tokens = reader.tokens
+    if reader.language == "dart":
+        return "private" if name.startswith("_") else "public"
+    for index in range(first, stop):
+        word: str = tokens.text[index]
+        if word == "public":
+            return "public"
+        if word == "private" or word == "protected" or word == "internal":
+            return "private"
+        if word == "static" and (reader.language == "c" or reader.language == "cpp") and default == "public":
+            return "private"
+    return default
+
+
+def _choose(reader: Reader, head: Head) -> int:
+    """Which argument list is the parameter list: the first whose name is no ALL_CAPS macro."""
+    tokens: Tokens = reader.tokens
+    for number in range(len(head.names)):
+        word: str = tokens.text[head.names[number]]
+        if word.upper() != word or word.lower() == word or len(word) < 3:
+            return number
+    return len(head.names) - 1
+
+
+def _scope_chain(reader: Reader, at: int, low: int) -> list[str]:
+    """`A::B::` or `IFace.` written before the name at `at`, and the token where it starts."""
+    tokens: Tokens = reader.tokens
+    parts: list[str] = []
+    index: int = at
+    if tokens.at(index - 1) == "~":
+        index -= 1
+    while index - 1 >= low:
+        step: int = 0
+        if tokens.text[index - 1] == "." and reader.language != "c" and reader.language != "cpp":
+            step = 1
+        elif index - 2 >= low and tokens.text[index - 1] == ":" and tokens.text[index - 2] == ":":
+            step = 2
+        if step == 0:
+            break
+        before: int = index - step - 1
+        if before >= low and tokens.text[before] == ">":
+            before = angle_start(tokens, before, low) - 1
+        if before < low or not tokens.is_word(before):
+            index -= step
+            break
+        parts.insert(0, tokens.text[before])
+        index = before
+    parts.append(str(index))
+    return parts
+
+
+def read_function(reader: Reader, head: Head, first: int, scope: str, default: str) -> bool:
+    tokens: Tokens = reader.tokens
+    language: str = reader.language
+    native: bool = language == "c" or language == "cpp"
+    body: int = head.at if head.stop == "{" or head.stop == "=>" else -1
+    # Prototypes, statements and fields are no definitions; abstract members are.
+    if body < 0 and (native or head.stop != ";" or head.assigned or (scope == "" and language != "dart")):
+        return False
+    number: int = _choose(reader, head)
+    at: int = head.names[number]
+    open: int = head.opens[number]
+    name: str = tokens.text[at]
+    conversion: bool = False
+    if name == "operator":
+        conversion = tokens.is_word(at + 1)
+        pieces: list[str] = []
+        for index in range(at + 1, open):
+            pieces.append(tokens.text[index])
+        name = "operator" + (" " if conversion else "") + "".join(pieces)
+    chain: list[str] = _scope_chain(reader, at, first)
+    start: int = int(chain.pop())
+    if tokens.at(at - 1) == "~":
+        name = "~" + name
+    returns_at: int = first
+    while returns_at < start and " " + tokens.text[returns_at] + " " in _MODIFIERS:
+        returns_at += 1
+    if returns_at < start and tokens.text[returns_at] == "template" and tokens.at(returns_at + 1) == "<":
+        end: int = angle_end(tokens, reader.partner, returns_at + 1, start)
+        returns_at = end + 1 if end >= 0 else returns_at
+    owner: str = scope
+    if len(chain) > 0 and language != "csharp":
+        # A C++ out-of-class member or a Dart named constructor.
+        if language == "dart":
+            if scope == "" or chain[len(chain) - 1] != scope[scope.rfind(".") + 1:]:
+                return False
+        elif native:
+            owner = (scope + "." if scope != "" else "") + ".".join(chain)
+        else:
+            return False
+    plain: str = owner[owner.rfind(".") + 1:]
+    constructor: bool = owner != "" and (name == plain or name == "~" + plain)
+    if language != "dart" and returns_at >= start and not constructor and not conversion:
+        return False
+    kind: str = "method" if owner != "" else "function"
+    symbol: Symbol = named(reader, name, kind, owner)
+    close: int = reader.partner[open]
+    symbol.params = tokens.between(open + 1, close)
+    symbol.returns = tokens.between(returns_at, start)
+    symbol.visibility = visibility(reader, first, start, name, "public" if len(chain) > 0 else default)
+    if tokens.at(at + 1) == "<":
+        symbol.generics = tokens.between(at + 1, open)
+    for index in range(first, start):
+        if tokens.text[index] == "async":
+            symbol.is_async = True
+    for index in range(close + 1, head.at + 4):
+        if tokens.at(index) == "async":
+            symbol.is_async = True
+    last: int = head.at
+    if head.stop == "{":
+        last = reader.partner[head.at]
+    elif head.stop == "=>":
+        last = statement_end(reader, head.at + 2, tokens.count)
+    emit(reader, symbol, head.first, body, last)
+    return True
+
+
+def statement_end(reader: Reader, index: int, limit: int) -> int:
+    tokens: Tokens = reader.tokens
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == ";":
+            return index
+        if word == "(" or word == "[" or word == "{":
+            index = reader.partner[index]
+        elif word == "}":
+            return index - 1
+        index += 1
+    return limit - 1
+
+
+def read_getter(reader: Reader, head: Head, first: int, scope: str) -> bool:
+    """Dart `Type get name => value;`."""
+    tokens: Tokens = reader.tokens
+    for index in range(first, head.at - 1):
+        if tokens.text[index] == "get" and tokens.is_word(index + 1):
+            name: str = tokens.text[index + 1]
+            symbol: Symbol = named(reader, name, "method" if scope != "" else "function", scope)
+            symbol.visibility = visibility(reader, first, index, name, "public")
+            symbol.returns = tokens.between(first, index)
+            last: int = reader.partner[head.at] if head.stop == "{" else statement_end(reader, head.at + 2, tokens.count)
+            emit(reader, symbol, head.first, head.at, last)
+            return True
+    return False

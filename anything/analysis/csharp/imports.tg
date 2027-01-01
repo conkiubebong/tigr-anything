@@ -1,0 +1,150 @@
+"""C# dependencies. `using` names a namespace, not a file, so a file links to the declaring
+files of the type names it writes, looked up in its own namespaces and its `using`s. A name
+found in two visible namespaces links nothing. `using static` and aliases link directly.
+
+    index = CsharpIndex()
+    index.add(path, data)     # every file first; raises ValueError per file
+    index.link(edges)"""
+
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.model import ImportEdges, dotted_at
+from anything.analysis.clike.names import Declared, referenced
+
+
+class _CsFile:
+    path: str
+    namespaces: list[str]
+    usings: list[str]
+    direct: list[str]
+    names: list[str]
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.namespaces = []
+        self.usings = []
+        self.direct = []
+        self.names = []
+
+
+def _closing(tokens: Tokens, open: int) -> int:
+    depth: int = 0
+    for index in range(open, tokens.count):
+        if tokens.text[index] == "{":
+            depth += 1
+        elif tokens.text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return tokens.end[index]
+    return len(tokens.data)
+
+
+class CsharpIndex:
+    files: list[_CsFile]
+    declared: dict[str, list[str]]
+    global_usings: list[str]
+
+    def __init__(self) -> None:
+        self.files = []
+        self.declared = {}
+        self.global_usings = []
+
+    def add(self, path: str, data: list[int]) -> None:
+        found: Declared = Declared(data, "csharp")
+        tokens: Tokens = found.tokens
+        file: _CsFile = _CsFile(path)
+        spaces: list[str] = []
+        starts: list[int] = []
+        ends: list[int] = []
+        for index in range(tokens.count):
+            word: str = tokens.text[index]
+            if word == "namespace":
+                name: str = dotted_at(tokens, index + 1)
+                if name == "":
+                    continue
+                after: int = index + 2 * len(name.split("."))
+                # A block namespace nests inside the enclosing one.
+                for number in range(len(spaces) - 1, -1, -1):
+                    if tokens.start[index] >= starts[number] and tokens.start[index] < ends[number]:
+                        name = spaces[number] + "." + name
+                        break
+                spaces.append(name)
+                starts.append(tokens.start[index])
+                ends.append(_closing(tokens, after) if tokens.at(after) == "{" else len(data))
+                file.namespaces.append(name)
+            elif word == "using":
+                at: int = index + 1
+                static: bool = tokens.at(at) == "static"
+                if static:
+                    at += 1
+                name: str = dotted_at(tokens, at)
+                if name == "":
+                    continue
+                after: int = at + 2 * len(name.split(".")) - 1
+                if tokens.at(after) == "=":
+                    target: str = dotted_at(tokens, after + 1)
+                    if target != "":
+                        file.direct.append(target)
+                elif tokens.at(after) == ";" and static:
+                    file.direct.append(name)
+                elif tokens.at(after) == ";":
+                    if tokens.at(index - 1) == "global":
+                        self.global_usings.append(name)
+                    else:
+                        file.usings.append(name)
+        for symbol in found.symbols:
+            if symbol.parent != "" or symbol.kind == "function":
+                continue
+            space: str = ""
+            for number in range(len(spaces)):
+                if symbol.start >= starts[number] and symbol.start < ends[number]:
+                    space = spaces[number]
+            key: str = space + "." + symbol.name if space != "" else symbol.name
+            if key not in self.declared:
+                self.declared[key] = []
+            if path not in self.declared[key]:
+                self.declared[key].append(path)
+        file.names = referenced(found, "csharp")
+        self.files.append(file)
+
+    def link(self, edges: ImportEdges) -> None:
+        for file in self.files:
+            for name in file.direct:
+                if name in self.declared:
+                    targets: list[str] = self.declared[name]
+                    edges.add_all(file.path, targets, "static")
+                else:
+                    edges.unresolved += 1
+            # The own namespace and its parents hide what a `using` brings in.
+            own: list[str] = []
+            for space in file.namespaces:
+                parts: list[str] = space.split(".")
+                while len(parts) > 0:
+                    own.append(".".join(parts))
+                    parts.pop()
+            for word in file.names:
+                matched: list[str] = []
+                for space in own:
+                    if space + "." + word in self.declared:
+                        matched = self.declared[space + "." + word]
+                        break
+                if len(matched) == 0 and word in self.declared:
+                    matched = self.declared[word]
+                if len(matched) == 0:
+                    keys: set[str] = set()
+                    for space in file.usings:
+                        keys.add(space + "." + word)
+                    for space in self.global_usings:
+                        keys.add(space + "." + word)
+                    hits: int = 0
+                    for key in keys:
+                        if key in self.declared:
+                            hits += 1
+                            matched = self.declared[key]
+                    if hits != 1:
+                        continue
+                # Several files for one name are the parts of a partial type; past three,
+                # which part is meant is unknown.
+                if len(matched) > 3:
+                    continue
+                for target in matched:
+                    edges.add(file.path, target, "inferred")

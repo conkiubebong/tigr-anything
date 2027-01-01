@@ -235,6 +235,18 @@ class ScriptIndex:
                 found: ScriptTarget = self._complete(candidate.replace("*", middle))
                 if len(found.paths) > 0:
                     return found
+        # SvelteKit's `$lib` is `src/lib` of the app around the importer; its generated
+        # tsconfig that says so is not in a fresh checkout.
+        if name == "$lib" or name.startswith("$lib/"):
+            folder: str = _parent(importer)
+            while True:
+                base: str = "src/lib" if folder == "" else folder + "/src/lib"
+                library: ScriptTarget = self._complete(base + name[4:])
+                if len(library.paths) > 0:
+                    return library
+                if folder == "":
+                    break
+                folder = _parent(folder)
         if config.has_base and not name.startswith("/") and name != "":
             return self._complete(_normalize(config.base, name))
         return ScriptTarget([], "")

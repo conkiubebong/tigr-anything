@@ -1,0 +1,74 @@
+"""Import edges between project files, and the path and token helpers of the analyzers."""
+
+from anything.symbols.lexer import Tokens
+
+
+class ImportEdges:
+    """Parallel columns of file-to-file imports, each pair once. `provenance` is `static` for a
+    single certain target and `inferred` otherwise. `unresolved` counts written imports that name
+    no project file."""
+    sources: list[str]
+    targets: list[str]
+    provenance: list[str]
+    unresolved: int
+    seen: dict[str, int]
+
+    def __init__(self) -> None:
+        self.sources = []
+        self.targets = []
+        self.provenance = []
+        self.unresolved = 0
+        self.seen = {}
+
+    def add(self, source: str, target: str, provenance: str) -> None:
+        if source == target:
+            return
+        key: str = source + "\n" + target
+        if key in self.seen:
+            if provenance == "static":
+                self.provenance[self.seen[key]] = "static"
+            return
+        self.seen[key] = len(self.sources)
+        self.sources.append(source)
+        self.targets.append(target)
+        self.provenance.append(provenance)
+
+    def add_all(self, source: str, targets: list[str], provenance: str) -> None:
+        certain: str = provenance if len(targets) == 1 else "inferred"
+        for target in targets:
+            self.add(source, target, certain)
+
+
+def folder_of(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def join_path(folder: str, relative: str) -> str:
+    """`relative` seen from `folder`, or "?" when it leaves the project."""
+    parts: list[str] = []
+    if folder != "":
+        parts = folder.split("/")
+    for part in relative.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if len(parts) == 0:
+                return "?"
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+def dotted_at(tokens: Tokens, index: int) -> str:
+    """The dotted name starting at token `index`, or ""."""
+    if not tokens.is_word(index):
+        return ""
+    parts: list[str] = [tokens.text[index]]
+    while tokens.at(index + 1) == "." and tokens.is_word(index + 2):
+        index += 2
+        parts.append(tokens.text[index])
+    return ".".join(parts)

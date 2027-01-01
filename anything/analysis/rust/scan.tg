@@ -6,9 +6,11 @@ class RustFacts:
     exports: list[str]
     references: list[list[str]]
     risks: list[str]
+    roots: list[str]
 
     def __init__(self) -> None:
         """Start with no source observations."""
+        self.roots = []
         self.modules = []
         self.exports = []
         self.references = []
@@ -138,9 +140,10 @@ def scan_rust(source: str) -> RustFacts:
                 attribute_depth += 1
             elif word == "]":
                 attribute_depth -= 1
-            elif word == "path" or word == "cfg_attr":
+            elif word == "path" and index + 1 < len(words) and words[index + 1] == "=":
+                # `#[path = ..]`, also inside `cfg_attr`; other uses of `cfg_attr` move no module.
                 _mark(facts, "alternate-module-path")
-            elif word == "cfg":
+            elif word == "cfg" or word == "cfg_attr":
                 _mark(facts, "conditional-module-review")
             continue
         if word == "[" and index > 0:
@@ -174,6 +177,9 @@ def scan_rust(source: str) -> RustFacts:
                 facts.exports.append(words[index + 2])
             elif words[index + 1] in ["use", "async", "unsafe", "extern"]:
                 _mark(facts, "additional-exports-review")
+        # The first segment of a path: a crate of the package can be named by it.
+        if index + 1 < len(words) and words[index + 1] == "::" and _name(word) and (index == 0 or words[index - 1] != "::") and word not in facts.roots:
+            facts.roots.append(word)
         if word == "use" and index + 2 < len(words) and words[index + 2] == "::":
             if words[index + 1] not in ["crate", "self", "super", "std", "core", "alloc"]:
                 _mark(facts, "unqualified-import")

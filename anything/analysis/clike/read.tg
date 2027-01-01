@@ -1,0 +1,52 @@
+"""The symbols of one Dart, Java, Kotlin, C#, C or C++ file, shaped like the other extractors:
+`clike_tokens(data, language)` then `read_clike(tokens, language)`."""
+
+from anything.symbols.model import FileSymbols, SymbolImport
+from anything.symbols.lexer import Tokens, match_brackets
+from anything.analysis.clike.emit import Reader
+from anything.analysis.clike.lexer import lex_clike
+from anything.analysis.clike.preprocessor import Lexed
+from anything.analysis.clike.walk import walk
+from anything.analysis.jvm.kotlin import walk_kotlin
+
+
+def clike_language(language: str) -> bool:
+    return language in ["dart", "java", "kotlin", "csharp", "c", "cpp"]
+
+
+def _imports(reader: Reader) -> None:
+    """The import statements as written."""
+    tokens: Tokens = reader.tokens
+    language: str = reader.language
+    if language == "c" or language == "cpp":
+        lexed: Lexed = lex_clike(tokens.data, language)
+        for include in lexed.includes:
+            written: str = "\"" + include.path + "\"" if include.quoted else "<" + include.path + ">"
+            reader.found.imports.append(SymbolImport(include.line, "#include " + written))
+        return
+    words: list[str] = ["using"] if language == "csharp" else (["import", "export", "part"] if language == "dart" else ["import"])
+    index: int = 0
+    while index < tokens.count:
+        word: str = tokens.text[index]
+        if word == "{" and language != "csharp":
+            index = reader.partner[index]
+        elif word in words and tokens.bol[index] and tokens.at(index + 1) != "(":
+            end: int = index + 1
+            while end < tokens.count and tokens.text[end] != ";" and not (language == "kotlin" and tokens.bol[end]):
+                end += 1
+            stop: int = end if language == "kotlin" else min(end + 1, tokens.count)
+            reader.found.imports.append(SymbolImport(tokens.line[index], tokens.between(index, stop)))
+            index = end - 1
+        index += 1
+
+
+def read_clike(tokens: Tokens, language: str) -> FileSymbols:
+    """Raise ValueError when brackets do not balance."""
+    partner: list[int] = match_brackets(tokens)
+    reader: Reader = Reader(tokens, partner, language)
+    _imports(reader)
+    if language == "kotlin":
+        walk_kotlin(reader, 0, tokens.count, "", 0)
+    else:
+        walk(reader, 0, tokens.count, "", "public", 0)
+    return reader.found

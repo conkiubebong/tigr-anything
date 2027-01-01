@@ -34,7 +34,7 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Entry files by kind, project map with Mermaid diagram and "where is X" table | CLI `entries`, `map`; MCP `project_entries`, `project_map` | `anything/entry/`, `anything/map/`, `cli/commands/entry_commands.tg` |
 | Phased port plan: work packets per function group, target file split, claim/done state | CLI `port-plan`; MCP tools | `anything/portplan/`, `cli/commands/portplan_commands.tg` |
 | Links between projects through listen/connect ports and HTTP routes | CLI `workspace`; MCP `workspace_links` | `anything/workspace/`, `cli/commands/workspace_commands.tg` |
-| Secret files known by name (`secrets/`, keys, `.env*`): scan lists them and never opens them | `anything.scan.classify.is_sensitive` | `anything/scan/classify.tg` |
+| Secret files known by name (`secrets/`, keys, `.env*`): scan lists them and never opens them; every other reader skips them, and one asked for by name is refused | `anything.scan.classify.is_sensitive`, `require_readable` | `anything/scan/classify.tg` |
 | Simulation: impact, port dry run, agent schedule, token estimate | CLI `simulate` | `anything/simulate/`, `cli/commands/simulate_commands.tg` |
 | Module registry queries and verified Python-to-Tigr port rules | CLI `registry`, `port` | `anything/registry/`, `anything/port/`, `cli/commands/port_commands.tg` |
 | Tigr and JavaScript/TypeScript imports, web and cross-language links | CLI `graph build` | `anything/analysis/{tigr,javascript,web,link}/` |
@@ -97,8 +97,10 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | `anything/index/build.tg` | Nodes and `CONTAINS` edges from a scan inventory. | `anything.scan.model`, `anything.index.model`, `anything.index.imports` |
 | `anything/index/imports.tg` | `IMPORTS` edges from the Go, Python and Rust analyzers. | built-in `fs`, `anything.analysis.*`, `anything.plan.port_plan`, `anything.index.model` |
 | `anything/index/jsonl.tg` | `tigrgraph` JSON Lines and the build report. | `anything.index.*`, `anything.wire.json_wire` |
+| `anything/index/store.tg` | `graph.jsonl` written in blocks, replaced at once. | `scan_host`, `anything.index.jsonl`, `anything.wire.json_wire` |
 | `anything/index/model.tg` | Graph records and coverage. | None |
 | `anything/index/links.tg` | Endpoint nodes and cross-language edges. | `anything.analysis.link`, `anything.index.model` |
+| `anything/index/lang_imports.tg` | Dart, Java, Kotlin, C#, C and C++ `IMPORTS` edges; secret files are never read. | built-in `fs`, `scan_host`, `anything.analysis.{clike,jvm,csharp,dart,cpp}`, `anything.index.model` |
 | `anything/index/script_imports.tg` | Tigr and JavaScript/TypeScript `IMPORTS` edges. | built-in `fs`, `anything.analysis.{tigr,javascript}`, `anything.index.model` |
 | `anything/analysis/{tigr,javascript}/` | Import scanners and loader-like resolution. | See source |
 | `anything/analysis/{web,link}/` | HTML and CSS references, HTTP and WebSocket routes, JNI and embedded assets. | See source |

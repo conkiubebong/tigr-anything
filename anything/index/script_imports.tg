@@ -6,6 +6,9 @@ from anything.analysis.javascript.scan import ScriptImports, scan_script
 from anything.analysis.tigr.resolve import TigrIndex, TigrTarget
 from anything.analysis.tigr.scan import TigrFacts, TigrImport, scan_tigr
 from anything.index.model import LanguageCoverage, ProjectGraph
+from anything.scan.classify import is_sensitive
+from anything.symbols.script import script_blocks
+from anything.wire.json_wire import utf8_bytes, utf8_line
 
 
 def _link(graph: ProjectGraph, coverage: LanguageCoverage, source: str, targets: list[str], provenance: str) -> None:
@@ -16,6 +19,9 @@ def _link(graph: ProjectGraph, coverage: LanguageCoverage, source: str, targets:
 
 def _read(graph: ProjectGraph, path: str) -> TigrFacts:
     coverage: LanguageCoverage = graph.coverage["tigr"]
+    # A package initializer is found by name, so it can be a file the scan never opened.
+    if is_sensitive(path):
+        return TigrFacts()
     try:
         return scan_tigr(fs.read_text(graph.root + "/" + path))
     except ValueError as error:
@@ -85,7 +91,13 @@ def add_script_imports(graph: ProjectGraph, files: list[str], languages: list[st
         path: str = files[number]
         coverage: LanguageCoverage = graph.coverage[languages[number]]
         try:
-            found: ScriptImports = scan_script(fs.read_text(graph.root + "/" + path))
+            text: str = fs.read_text(graph.root + "/" + path)
+            if path.endswith(".vue") or path.endswith(".svelte"):
+                # Only the `<script>` blocks are code.
+                data: list[int] = utf8_bytes(text)
+                code: list[int] = script_blocks(data)
+                text = utf8_line(code)
+            found: ScriptImports = scan_script(text)
         except ValueError as error:
             coverage.errors.append(path + ": " + str(error))
             continue

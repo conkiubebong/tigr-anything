@@ -1,0 +1,245 @@
+"""FastAPI and Flask decorators, with the prefixes of `APIRouter`, `Blueprint`,
+`include_router` and `register_blueprint` joined across files."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, argument_end, closing, is_ident, is_punct, is_string
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.source import SourceFile
+
+_VERBS: list[str] = ["get", "post", "put", "delete", "patch", "head", "options", "route", "api_route", "websocket"]
+
+
+class _Import:
+    dots: int
+    parts: list[str]
+    symbol: str
+
+    def __init__(self, dots: int, parts: list[str], symbol: str) -> None:
+        self.dots = dots
+        self.parts = parts
+        self.symbol = symbol
+
+
+class _App:
+    """Routers of one project. A router is keyed by file and variable name."""
+    modules: dict[str, str]
+    imports: dict[str, _Import]
+    strings: dict[str, str]
+    own: dict[str, str]
+    parents: dict[str, list[str]]
+    mounted: dict[str, list[str]]
+
+    def __init__(self) -> None:
+        self.modules = {}
+        self.imports = {}
+        self.strings = {}
+        self.own = {}
+        self.parents = {}
+        self.mounted = {}
+
+
+def _imports(app: _App, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if not is_ident(tokens, number, "from"):
+            continue
+        cursor: int = number + 1
+        dots: int = 0
+        while is_punct(tokens, cursor, "."):
+            dots += 1
+            cursor += 1
+        parts: list[str] = []
+        while cursor < len(tokens) and tokens[cursor].kind == IDENT and tokens[cursor].text != "import":
+            parts.append(tokens[cursor].text)
+            cursor += 2 if is_punct(tokens, cursor + 1, ".") else 1
+        if not is_ident(tokens, cursor, "import"):
+            continue
+        line: int = tokens[cursor].line
+        cursor += 1
+        bracket: bool = is_punct(tokens, cursor, "(")
+        if bracket:
+            cursor += 1
+        while cursor < len(tokens) and tokens[cursor].kind == IDENT and (bracket or tokens[cursor].line == line):
+            symbol: str = tokens[cursor].text
+            alias: str = symbol
+            cursor += 1
+            if is_ident(tokens, cursor, "as") and cursor + 1 < len(tokens):
+                alias = tokens[cursor + 1].text
+                cursor += 2
+            copied: list[str] = parts[:]
+            app.imports[source.path + "\n" + alias] = _Import(dots, copied, symbol)
+            if not is_punct(tokens, cursor, ","):
+                break
+            cursor += 1
+
+
+def _module_file(app: _App, importer: str, dots: int, parts: list[str]) -> str:
+    target: str = "/".join(parts)
+    if dots > 0:
+        folders: list[str] = importer.split("/")
+        base: list[str] = []
+        for number in range(max(0, len(folders) - dots)):
+            base.append(folders[number])
+        for part in parts:
+            base.append(part)
+        exact: str = "/".join(base)
+        return app.modules[exact] if exact in app.modules else ""
+    if target == "":
+        return ""
+    best: str = ""
+    shared: int = -1
+    for name in app.modules:
+        if name != target and not name.endswith("/" + target):
+            continue
+        path: str = app.modules[name]
+        common: int = 0
+        while common < len(path) and common < len(importer) and path[common] == importer[common]:
+            common += 1
+        if common > shared or (common == shared and path < best):
+            best = path
+            shared = common
+    return best
+
+
+def _router(app: _App, file: str, names: list[str]) -> str:
+    """The key of the router that `name` or `module.name` means inside `file`."""
+    first: str = file + "\n" + names[0]
+    if first in app.imports:
+        found: _Import = app.imports[first]
+        parts: list[str] = found.parts[:]
+        if len(names) > 1:
+            parts.append(found.symbol)
+            module: str = _module_file(app, file, found.dots, parts)
+            if module != "":
+                return module + "\n" + names[len(names) - 1]
+        else:
+            module: str = _module_file(app, file, found.dots, parts)
+            if module != "":
+                return module + "\n" + found.symbol
+    return file + "\n" + names[len(names) - 1]
+
+
+def _prefix_text(app: _App, tokens: list[Token], number: int) -> str:
+    """A prefix given as a literal or as a name such as `settings.API_V1_STR`."""
+    if is_string(tokens, number):
+        return tokens[number].text
+    end: int = argument_end(tokens, number)
+    name: str = ""
+    for cursor in range(number, end):
+        if tokens[cursor].kind == IDENT:
+            name = tokens[cursor].text
+    return app.strings[name] if name in app.strings else ""
+
+
+def _keyword(app: _App, tokens: list[Token], opening: int, keywords: list[str]) -> str:
+    limit: int = closing(tokens, opening)
+    for number in range(opening + 1, limit):
+        if tokens[number].kind == IDENT and tokens[number].text in keywords and is_punct(tokens, number + 1, "="):
+            return _prefix_text(app, tokens, number + 2)
+    return ""
+
+
+def _strings(app: _App, source: SourceFile) -> None:
+    """`NAME = "/path"` or `NAME: str = "/path"`, for prefixes kept in settings."""
+    tokens: list[Token] = source.tokens
+    for number in range(1, len(tokens)):
+        if not is_string(tokens, number) or not is_punct(tokens, number - 1, "=") or not tokens[number].text.startswith("/"):
+            continue
+        name: int = number - 2
+        if name >= 2 and is_punct(tokens, name - 1, ":"):
+            name -= 2
+        if name >= 0 and tokens[name].kind == IDENT:
+            app.strings[tokens[name].text] = tokens[number].text
+
+
+def _routers(app: _App, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    keywords: list[str] = ["prefix", "url_prefix"]
+    for number in range(len(tokens)):
+        if tokens[number].kind != IDENT or not is_punct(tokens, number + 1, "("):
+            continue
+        name: str = tokens[number].text
+        if name == "APIRouter" or name == "Blueprint":
+            if is_punct(tokens, number - 1, "=") and number >= 2:
+                app.own[source.path + "\n" + tokens[number - 2].text] = _keyword(app, tokens, number + 1, keywords)
+        elif (name == "include_router" or name == "register_blueprint") and is_punct(tokens, number - 1, ".") and number >= 2:
+            end: int = argument_end(tokens, number + 2)
+            names: list[str] = []
+            for cursor in range(number + 2, end):
+                if tokens[cursor].kind == IDENT:
+                    names.append(tokens[cursor].text)
+            if len(names) == 0:
+                continue
+            child: str = _router(app, source.path, names)
+            owner: list[str] = [tokens[number - 2].text]
+            if child not in app.parents:
+                above: list[str] = []
+                mounted: list[str] = []
+                app.parents[child] = above
+                app.mounted[child] = mounted
+            app.parents[child].append(_router(app, source.path, owner))
+            app.mounted[child].append(_keyword(app, tokens, number + 1, keywords))
+
+
+def _prefixes(app: _App, key: str, depth: int) -> list[str]:
+    """Every full prefix a router is reachable under, at most six."""
+    own: str = app.own[key] if key in app.own else ""
+    found: list[str] = []
+    if key in app.parents and depth < 6:
+        for number in range(len(app.parents[key])):
+            parent: str = app.parents[key][number]
+            above: list[str] = _prefixes(app, parent, depth + 1)
+            for prefix in above:
+                full: str = prefix + app.mounted[key][number] + own
+                if full not in found and len(found) < 6:
+                    found.append(full)
+    if len(found) == 0:
+        found.append(own)
+    return found
+
+
+def python_routes(space: Workspace, project: int, sources: list[SourceFile]) -> None:
+    app: _App = _App()
+    for source in sources:
+        if source.language == "py" and source.path.endswith(".py"):
+            name: str = source.path[:len(source.path) - 3]
+            if name.endswith("/__init__"):
+                name = name[:len(name) - 9]
+            app.modules[name] = source.path
+    for source in sources:
+        if source.language == "py":
+            _imports(app, source)
+            _strings(app, source)
+    for source in sources:
+        if source.language == "py":
+            _routers(app, source)
+    for source in sources:
+        if source.language == "py":
+            _decorated(space, app, project, source)
+
+
+def _decorated(space: Workspace, app: _App, project: int, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if not is_punct(tokens, number, "@") or not is_punct(tokens, number + 2, ".") or not is_punct(tokens, number + 4, "("):
+            continue
+        verb: str = tokens[number + 3].text
+        value: int = number + 5
+        if is_ident(tokens, value, "path") and is_punct(tokens, value + 1, "="):
+            value += 2
+        if verb not in _VERBS or not is_string(tokens, value):
+            continue
+        path: str = tokens[value].text
+        if path != "" and not path.startswith("/"):
+            continue
+        owner: list[str] = [tokens[number + 1].text]
+        key: str = _router(app, source.path, owner)
+        prefixes: list[str] = _prefixes(app, key, 0)
+        for prefix in prefixes:
+            full: str = prefix + path
+            while len(full) > 1 and full.endswith("/"):
+                full = full[:len(full) - 1]
+            if full == "":
+                full = "/"
+            protocol: str = "ws" if verb == "websocket" or full == "/ws" or full.startswith("/ws/") else "http"
+            confidence: str = "static" if prefix == "" else "inferred"
+            space.add(WsEndpoint(project, source.path, tokens[value].line, "listen", protocol, 0, full, confidence, "route"))

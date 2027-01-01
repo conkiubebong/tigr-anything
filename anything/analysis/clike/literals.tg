@@ -1,0 +1,202 @@
+"""Where comments and string literals of Dart, Java, Kotlin, C#, C and C++ end."""
+
+
+def word_byte(byte: int) -> bool:
+    if byte >= 128 or byte == 95 or byte == 36:
+        return True
+    if byte >= 97:
+        return byte <= 122
+    if byte >= 65:
+        return byte <= 90
+    return byte >= 48 and byte <= 57
+
+
+def byte_at(data: list[int], position: int) -> int:
+    if position < 0 or position >= len(data):
+        return 0
+    return data[position]
+
+
+def _run(data: list[int], position: int, byte: int) -> int:
+    """How many times `byte` repeats from `position`."""
+    count: int = 0
+    while byte_at(data, position + count) == byte:
+        count += 1
+    return count
+
+
+def comment_end(data: list[int], position: int, nested: bool) -> int:
+    """The offset after the comment at `position`, or -1 when no comment starts there."""
+    if byte_at(data, position) != 47:
+        return -1
+    size: int = len(data)
+    if byte_at(data, position + 1) == 47:
+        while position < size and data[position] != 10:
+            position += 1
+        return position
+    if byte_at(data, position + 1) != 42:
+        return -1
+    depth: int = 1
+    position += 2
+    while position < size:
+        if data[position] == 42 and byte_at(data, position + 1) == 47:
+            depth -= 1
+            position += 2
+            if depth == 0:
+                return position
+        elif nested and data[position] == 47 and byte_at(data, position + 1) == 42:
+            depth += 1
+            position += 2
+        else:
+            position += 1
+    raise ValueError("unterminated block comment")
+
+
+def _hole_end(data: list[int], position: int, language: str, depth: int) -> int:
+    """`position` is after the `{` of an interpolation; return the offset after its `}`."""
+    if depth > 12:
+        raise ValueError("string interpolation nests too deeply")
+    size: int = len(data)
+    braces: int = 1
+    while position < size:
+        skip: int = comment_end(data, position, language != "csharp")
+        if skip < 0:
+            skip = literal_end(data, position, language, depth + 1)
+        if skip >= 0:
+            position = skip
+            continue
+        if data[position] == 123:
+            braces += 1
+        elif data[position] == 125:
+            braces -= 1
+            if braces == 0:
+                return position + 1
+        position += 1
+    raise ValueError("unterminated string interpolation")
+
+
+def _quoted_end(data: list[int], position: int, width: int, escapes: bool, hole: int, language: str, depth: int) -> int:
+    """`position` is at the opening quote of `width` quotes. `hole` is 0 for none, 36 for `${`,
+    123 for a C# `{`."""
+    size: int = len(data)
+    quote: int = data[position]
+    position += width
+    while position < size:
+        byte: int = data[position]
+        if escapes and byte == 92:
+            position += 2
+            continue
+        if byte == quote:
+            if width == 1:
+                # A C# verbatim string writes a quote twice.
+                if not escapes and language == "csharp" and byte_at(data, position + 1) == quote:
+                    position += 2
+                    continue
+                return position + 1
+            run: int = _run(data, position, quote)
+            if run >= width:
+                return position + run
+            position += run
+            continue
+        if byte == 10 and width == 1 and escapes:
+            break
+        if hole == 36 and byte == 36 and byte_at(data, position + 1) == 123:
+            position = _hole_end(data, position + 2, language, depth)
+            continue
+        if hole == 123 and byte == 123:
+            if byte_at(data, position + 1) == 123:
+                position += 2
+                continue
+            position = _hole_end(data, position + 1, language, depth)
+            continue
+        position += 1
+    raise ValueError("unterminated string or character literal")
+
+
+def _raw_cpp_end(data: list[int], position: int) -> int:
+    """`position` is at the quote of `R"delim(`."""
+    size: int = len(data)
+    cursor: int = position + 1
+    delimiter: list[int] = []
+    while cursor < size and data[cursor] != 40 and len(delimiter) <= 16:
+        delimiter.append(data[cursor])
+        cursor += 1
+    width: int = len(delimiter)
+    while cursor < size:
+        if data[cursor] == 41 and byte_at(data, cursor + 1 + width) == 34:
+            same: bool = True
+            for index in range(width):
+                if data[cursor + 1 + index] != delimiter[index]:
+                    same = False
+                    break
+            if same:
+                return cursor + width + 2
+        cursor += 1
+    raise ValueError("unterminated raw string")
+
+
+def literal_end(data: list[int], position: int, language: str, depth: int) -> int:
+    """The offset after the literal starting at `position`, prefixes included, or -1."""
+    byte: int = data[position]
+    following: int = byte_at(data, position + 1)
+    fresh: bool = position == 0 or not word_byte(data[position - 1])
+    if language == "csharp":
+        cursor: int = position
+        verbatim: bool = False
+        dollar: bool = False
+        while byte_at(data, cursor) == 36 or byte_at(data, cursor) == 64:
+            if data[cursor] == 64:
+                verbatim = True
+            else:
+                dollar = True
+            cursor += 1
+        if byte_at(data, cursor) == 34:
+            quotes: int = _run(data, cursor, 34)
+            if quotes >= 3 and not verbatim:
+                return _quoted_end(data, cursor, quotes, False, 0, language, depth)
+            return _quoted_end(data, cursor, 1, not verbatim, 123 if dollar else 0, language, depth)
+        if cursor != position:
+            return -1
+    elif language == "c" or language == "cpp":
+        if fresh and (byte == 82 or byte == 117 or byte == 85 or byte == 76):
+            cursor: int = position
+            if byte != 82:
+                cursor += 1
+                if byte == 117 and following == 56:
+                    cursor += 1
+            if byte_at(data, cursor) == 82 and byte_at(data, cursor + 1) == 34:
+                return _raw_cpp_end(data, cursor + 1)
+    elif language == "dart":
+        if fresh and byte == 114 and (following == 34 or following == 39):
+            width: int = 3 if _run(data, position + 1, following) >= 3 else 1
+            return _quoted_end(data, position + 1, width, False, 0, language, depth)
+    if byte == 34:
+        triple: bool = _run(data, position, 34) >= 3
+        if language == "dart":
+            return _quoted_end(data, position, 3 if triple else 1, True, 36, language, depth)
+        if language == "kotlin":
+            return _quoted_end(data, position, 3 if triple else 1, not triple, 36, language, depth)
+        if language == "java" and triple:
+            return _quoted_end(data, position, 3, True, 0, language, depth)
+        return _quoted_end(data, position, 1, True, 0, language, depth)
+    if byte == 39:
+        if language == "dart":
+            width: int = 3 if _run(data, position, 39) >= 3 else 1
+            return _quoted_end(data, position, width, True, 36, language, depth)
+        return _quoted_end(data, position, 1, True, 0, language, depth)
+    return -1
+
+
+
+
+def word_end(data: list[int], position: int, language: str) -> int:
+    size: int = len(data)
+    digit: bool = data[position] >= 48 and data[position] <= 57
+    while position < size:
+        if word_byte(data[position]):
+            position += 1
+        elif digit and language == "cpp" and data[position] == 39 and word_byte(byte_at(data, position + 1)):
+            position += 2
+        else:
+            break
+    return position

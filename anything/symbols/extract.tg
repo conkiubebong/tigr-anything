@@ -5,19 +5,26 @@ from anything.symbols.lexer import Tokens, tokenize
 from anything.symbols.indent import read_indented
 from anything.symbols.rust import read_rust
 from anything.symbols.go import read_go
-from anything.symbols.script import read_script, tokenize_script
+from anything.symbols.script import read_script, script_blocks, tokenize_script
+from anything.analysis.clike.lexer import clike_tokens
+from anything.analysis.clike.read import clike_language, read_clike
 
 
 def script_language(language: str) -> bool:
-    return language == "javascript" or language == "typescript" or language == "jsx" or language == "tsx"
+    """`.vue` and `.svelte` count: their `<script>` blocks are JavaScript or TypeScript."""
+    return language == "javascript" or language == "typescript" or language == "jsx" or language == "tsx" or language == "vue" or language == "svelte"
 
 
 def symbol_language(language: str) -> bool:
     """True for the languages symbol extraction reads."""
-    return language == "tigr" or language == "python" or language == "rust" or language == "go" or script_language(language)
+    return language == "tigr" or language == "python" or language == "rust" or language == "go" or script_language(language) or clike_language(language)
 
 
 def _read(tokens: Tokens, language: str) -> FileSymbols:
+    if script_language(language):
+        return read_script(tokens)
+    if clike_language(language):
+        return read_clike(tokens, language)
     if language == "rust":
         return read_rust(tokens)
     if language == "go":
@@ -27,8 +34,13 @@ def _read(tokens: Tokens, language: str) -> FileSymbols:
 
 def file_tokens(data: list[int], language: str) -> Tokens:
     """The tokens symbol extraction reads."""
+    if language == "vue" or language == "svelte":
+        code: list[int] = script_blocks(data)
+        return tokenize_script(code)
     if script_language(language):
         return tokenize_script(data)
+    if clike_language(language):
+        return clike_tokens(data, language)
     return tokenize(data, language)
 
 
@@ -39,10 +51,11 @@ def extract_symbols(path: str, language: str, data: list[int]) -> FileSymbols:
     if not symbol_language(language):
         raise ValueError("unsupported language: " + language)
     tokens: Tokens = file_tokens(data, language)
-    found: FileSymbols = read_script(tokens) if script_language(language) else _read(tokens, language)
+    found: FileSymbols = _read(tokens, language)
     seen: dict[str, int] = {}
     for symbol in found.symbols:
         symbol.path = path
+        symbol.language = language
         number: int = seen[symbol.qualified] + 1 if symbol.qualified in seen else 1
         seen[symbol.qualified] = number
         symbol.id = path + "::" + symbol.qualified

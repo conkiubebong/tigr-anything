@@ -1,0 +1,58 @@
+"""File-system routes: a file is an entry because of where it is (Next.js `app/` and
+`pages/`, SvelteKit `+page`, `+server`)."""
+
+from anything.entry.roles import stem_of, suffix_of
+
+
+def next_root(path: str, raw: list[str]) -> bool:
+    """True when the manifest or config at `path` shows that its folder is a Next.js app."""
+    name: str = path[path.rfind("/") + 1:]
+    if name.startswith("next.config."):
+        return True
+    if name != "package.json":
+        return False
+    for line in raw:
+        if "\"next\":" in line or "\"next\" :" in line:
+            return True
+    return False
+
+
+def route_kind(path: str, roots: list[str]) -> str:
+    """`web` or `server` for a route file, else "". `roots` are the Next.js folders, each
+    empty or ending in `/`."""
+    name: str = path[path.rfind("/") + 1:]
+    extension: str = suffix_of(path)
+    if extension in ["svelte", "js", "ts"]:
+        if name.startswith("+page.server.") or name.startswith("+server."):
+            return "server"
+        if name.startswith("+page."):
+            return "web"
+    if extension not in ["js", "jsx", "ts", "tsx"] or name.endswith(".d.ts"):
+        return ""
+    stem: str = stem_of(path)
+    for root in roots:
+        if not path.startswith(root):
+            continue
+        rest: str = path[len(root):]
+        if rest.startswith("src/"):
+            rest = rest[4:]
+        if rest.startswith("app/"):
+            if stem == "page":
+                return "web"
+            if stem == "route":
+                return "server"
+        elif rest.startswith("pages/") and not stem.startswith("_"):
+            return "server" if rest.startswith("pages/api/") else "web"
+    return ""
+
+
+def route_line(lines: list[str]) -> int:
+    """The line that exports the route, else the first line with code."""
+    first: int = 0
+    for number in range(len(lines)):
+        line: str = lines[number]
+        if line.startswith("export default") or line.startswith("export async function") or line.startswith("export function") or line.startswith("export const") or line.startswith("export let"):
+            return number + 1
+        if first == 0 and line.strip() != "":
+            first = number + 1
+    return first if first > 0 else 1

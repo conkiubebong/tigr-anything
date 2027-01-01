@@ -1,14 +1,14 @@
 """Symbol nodes and `CALLS` edges: a `file` CONTAINS its functions and types, and a function
 CALLS what `anything.calls` resolves. Unresolved calls get no edge, only a count."""
 
-from anything.calls.load import inventory_calls
+from anything.calls.load import graph_calls
 from anything.calls.model import CallProject, Unit
 from anything.index.model import GraphNode, ProjectGraph
 from anything.scan.model import ScanInventory
 
 
 def add_call_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
-    project: CallProject = inventory_calls(graph.root.rstrip("/"), inventory)
+    project: CallProject = graph_calls(graph.root.rstrip("/"), inventory)
     for unit in project.units:
         key: str = "sym:" + unit.symbol.id
         graph.add_node(GraphNode(key, "symbol", unit.symbol.qualified, unit.symbol.path, unit.symbol.body_hash, unit.symbol.kind))

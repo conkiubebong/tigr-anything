@@ -155,6 +155,44 @@ def refused(root: str, identifier: str) -> None:
     check(failed, "context accepted " + identifier)
 
 
+def names_of(language: str, source: str) -> str:
+    data: list[int] = utf8_bytes(source)
+    found: FileSymbols = extract_symbols("x", language, data)
+    names: list[str] = []
+    for symbol in found.symbols:
+        names.append(symbol.qualified)
+    return " ".join(names)
+
+
+def script(work: str) -> None:
+    guard: str = "class G {\n  canActivate(a: string): Observable<boolean> {\n    return pipe(tap(ok => {\n      if (!ok) { go(); }\n      for (const x of a) { use(x); }\n      while (ok) { ok = false; }\n    }));\n  }\n  X(a) {\n    call(() => {\n      switch (a) { case 1: break; }\n      try { run(); } catch (e) { log(e); }\n    });\n  }\n  make(): () => { a: number } {\n    return null;\n  }\n}\nfunction load(): Promise<void> {\n}\n"
+    found: str = names_of("typescript", guard)
+    check(found == "G G.canActivate G.X G.make load", "typescript methods: " + found)
+    plain: str = names_of("javascript", "const o = {\n  go() {\n    run(() => {\n      if (a) { b(); }\n    });\n  },\n};\n")
+    check(plain == "o.go", "statements are not methods: " + plain)
+    private_members: str = names_of("javascript", "class K {\n  #a(x) {\n    if (x) { return 1 }\n    for (;;) {}\n  }\n  #b = () => 2\n}\n")
+    check(private_members == "K K.#a K.#b", "private methods: " + private_members)
+    exported: str = names_of("javascript", "export default async function delay() {}\n")
+    check(exported == "delay", "default async function: " + exported)
+    generic: str = names_of("typescript", "export function a<T = unknown>(e: T): e is H<T> {\n  return true;\n}\nexport function b() {}\n")
+    check(generic == "a b", "type predicate: " + generic)
+    assigned: str = names_of("javascript", "G.prototype.move = function () {};\nexports.foo = function () {};\nmodule.exports.bar = () => 1\nwindow.onload = function () {};\n")
+    check(assigned == "G.move foo bar", "assigned functions: " + assigned)
+    component: list[int] = utf8_bytes("<template>\n  <p>é { </p>\n</template>\n<script setup lang=\"ts\" generic=\"T extends X<Y>\">\nimport x from './x'\nfunction go() {}\n</script>\n")
+    for language in ["vue", "svelte"]:
+        found_in: FileSymbols = extract_symbols("c", language, component)
+        check(len(found_in.symbols) == 1 and found_in.symbols[0].name == "go" and found_in.symbols[0].line == 6, language + " script")
+        check(len(found_in.imports) == 1 and found_in.imports[0].line == 5, language + " import")
+    create_dir_all(work)
+    write_atomic(work + "/a.js", utf8_bytes("function f(){}"))
+    write_atomic(work + "/b.ts", utf8_bytes("export function g(){}"))
+    listed: SymbolInventory = list_symbols(work, "", "")
+    report: str = list_report(listed, 0, 10)
+    framed_object(report)
+    check("\"byLanguage\":{\"javascript\":1,\"typescript\":1}" in report, "script totals: " + report)
+    remove_all(work)
+
+
 def project(fixtures: str, work: str) -> None:
     found: SymbolInventory = list_symbols(fixtures, "", "")
     check(found.files == 4 and len(found.symbols) == 36, "project totals " + str(found.files) + " " + str(len(found.symbols)))
@@ -200,6 +238,7 @@ def main(args: list[str]) -> int:
     rejected("go", "package a\nfunc @P@Ready() {}\n")
     rejected("python", "x = '''open")
     rejected("tigr", "def f(:\n")
+    script(work)
     project(fixtures, work)
     print("symbols: ok")
     return 0

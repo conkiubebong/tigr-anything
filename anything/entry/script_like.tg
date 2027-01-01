@@ -9,11 +9,19 @@ class Start:
     line: int
     confidence: str
     weight: int
+    kind: str
 
     def __init__(self) -> None:
         self.line = 0
         self.confidence = ""
         self.weight = 0
+        self.kind = ""
+
+    def show(self, kind: str, line: int, confidence: str, weight: int) -> None:
+        """Offer evidence that also states the kind; "" leaves the kind to the path."""
+        if weight > self.weight:
+            self.kind = kind
+        self.offer(line, confidence, weight)
 
     def offer(self, line: int, confidence: str, weight: int) -> None:
         if weight > self.weight:
@@ -102,6 +110,16 @@ def script_start(lines: list[str], raw: list[str], path: str) -> Start:
         if defined == "main":
             main_line = number + 1
     last: int = body[len(body) - 1] if len(body) > 0 else -1
+    # A web application object is what `uvicorn module:app` or `flask run` starts.
+    for number in range(len(lines)):
+        text: str = lines[number].strip()
+        for made in ["FastAPI(", "Flask(", "Starlette(", "Sanic(", "Quart(", "Litestar("]:
+            if made not in text:
+                continue
+            if number in body and ("= " + made in text or "." + made in text):
+                result.show("server", number + 1, "high", 88)
+            elif text.startswith("return " + made) or " = " + made in text:
+                result.show("server", number + 1, "medium", 45)
     for number in body:
         text: str = lines[number].strip()
         if text.startswith("if __name__") and "__main__" in raw[number]:

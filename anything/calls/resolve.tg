@@ -5,6 +5,7 @@ anything else that may be project code is listed as unresolved and gets no edge.
 from anything.calls.imports import Binding, ImportTables, read_imports, rust_path, parent
 from anything.calls.model import CallProject, SourceFile, Unit
 from anything.symbols.lexer import Tokens, STRING
+from anything.analysis.clike.head import is_keyword
 
 _KEYWORDS: str = " if while for return match switch catch function def fn func and or not in is await typeof else elif except with assert yield lambda raise throw new super sizeof case when unsafe move loop let const var go defer select range instanceof delete void import from as async class struct enum impl trait type pub use mod where dyn ref mut static extern crate Some Ok Err None Self "
 
@@ -15,6 +16,10 @@ _COMMON: str = " get set add append push pop insert remove delete clear len keys
 
 def _in(words: str, word: str) -> bool:
     return " " + word + " " in words
+
+
+def _clike(family: str) -> bool:
+    return family == "cpp" or family == "jvm" or family == "csharp" or family == "dart"
 
 
 def _last(name: str) -> str:
@@ -271,7 +276,7 @@ class _Resolver:
             key: str = path + "\n" + outer
             classlike: bool = key in self.tables.names and _is_type(self.project.units[self.tables.names[key][0]].symbol.kind)
             inner: str = path + "\n" + outer + separator + name
-            if not classlike and inner in self.tables.names:
+            if (not classlike or _clike(source.family)) and inner in self.tables.names:
                 hit: list[int] = [self.tables.names[inner][0]]
                 return _Found("static", hit)
             cut: int = outer.rfind(separator)
@@ -426,7 +431,9 @@ def _opens_call(tokens: Tokens, index: int, family: str) -> bool:
     word: str = tokens.at(after)
     if word == "(":
         return True
-    if word == "<" and (family == "rust" or family == "script") and (after == index + 3 or family == "script"):
+    # `f<T>(`: the angle touches the name, unlike a comparison.
+    generic: bool = _clike(family) and after == index + 1 and after < tokens.count and tokens.start[after] == tokens.end[index]
+    if word == "<" and (generic or family == "rust" or family == "script") and (generic or after == index + 3 or family == "script"):
         depth: int = 0
         while after < tokens.count and after < index + 40:
             part: str = tokens.text[after]
@@ -574,18 +581,23 @@ def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> 
                 if source.owner[index] != number or not tokens.is_word(index) or index in skipped:
                     continue
                 name: str = tokens.text[index]
+                # `this.#name()`: the `#` belongs to the name.
+                written: int = index
+                if source.family == "script" and tokens.at(index - 1) == "#":
+                    name = "#" + name
+                    written = index - 1
                 jsx: bool = markup and _component(tokens, index)
                 if not jsx and not _opens_call(tokens, index, source.family):
                     continue
                 if not declared and name == unit.symbol.name:
                     declared = True
                     continue
-                before: str = tokens.at(index - 1)
+                before: str = tokens.at(written - 1)
                 if before == "def" or before == "fn" or before == "func" or before == "function" or before == "class":
                     continue
-                chain: list[str] = _chain(tokens, index)
+                chain: list[str] = _chain(tokens, written)
                 if len(chain) == 0:
-                    if _in(_KEYWORDS, name) or before == "@":
+                    if _in(_KEYWORDS, name) or before == "@" or (_clike(source.family) and is_keyword(name)):
                         continue
                     found: _Found = _none("external") if name in setters else resolver.plain(number, name)
                     _record(project, number, found, name, seen)

@@ -4,6 +4,7 @@ from anything.scan.model import ScanFile
 from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
 from anything.index.imports import add_go_imports, add_python_imports, add_rust_imports
 from anything.index.script_imports import add_script_imports, add_tigr_imports
+from anything.index.lang_imports import add_clike_imports
 
 
 class Deps:
@@ -44,7 +45,7 @@ class Deps:
 
 
 def build_deps(root: str, files: list[ScanFile]) -> Deps:
-    """The Go, Python, Rust, Tigr, JavaScript and TypeScript imports between `files`, which
+    """The imports `anything.index` reads between `files`, which
     must already be free of vendor and build output."""
     graph: ProjectGraph = ProjectGraph(root)
     go_files: list[str] = []
@@ -55,6 +56,9 @@ def build_deps(root: str, files: list[ScanFile]) -> Deps:
     script_files: list[str] = []
     script_languages: list[str] = []
     script_configs: list[str] = []
+    clike_files: list[str] = []
+    clike_languages: list[str] = []
+    pubspecs: list[str] = []
     paths: list[str] = []
     result: Deps = Deps()
     for file in files:
@@ -65,6 +69,8 @@ def build_deps(root: str, files: list[ScanFile]) -> Deps:
             go_modules.append(file.path)
         if name.endswith(".json") and (name.startswith("tsconfig") or name.startswith("jsconfig")):
             script_configs.append(file.path)
+        if name == "pubspec.yaml":
+            pubspecs.append(file.path)
         if file.note != "":
             continue
         language: str = file.language
@@ -76,9 +82,12 @@ def build_deps(root: str, files: list[ScanFile]) -> Deps:
             rust_files.append(file.path)
         elif language == "tigr" and name.endswith(".tg"):
             tigr_files.append(file.path)
-        elif language in ["javascript", "typescript", "jsx", "tsx"]:
+        elif language in ["javascript", "typescript", "jsx", "tsx", "vue", "svelte"]:
             script_files.append(file.path)
             script_languages.append(language)
+        elif language in ["c", "cpp", "java", "kotlin", "csharp", "dart"]:
+            clike_files.append(file.path)
+            clike_languages.append(language)
         else:
             continue
         if language not in graph.coverage:
@@ -94,6 +103,8 @@ def build_deps(root: str, files: list[ScanFile]) -> Deps:
         add_tigr_imports(graph, tigr_files, paths)
     if len(script_files) > 0:
         add_script_imports(graph, script_files, script_languages, script_configs, paths)
+    if len(clike_files) > 0:
+        add_clike_imports(graph, clike_files, clike_languages, pubspecs, paths)
     members: dict[str, list[str]] = {}
     for edge in graph.edges:
         if edge.kind == "CONTAINS" and edge.source.startswith("package:"):

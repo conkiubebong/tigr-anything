@@ -2,7 +2,7 @@
 
 from tigrfs.types import FsError, FileInfo, DirEntry, FILE_DIR, FILE_REGULAR, FILE_SYMLINK
 from tigrfs_linux import absolute, create_dir_all, exists, is_dir, lstat, read_dir, read_file, read_range, write_atomic
-from tigrfs_linux import remove_all, remove_file
+from tigrfs_linux import remove_all, remove_file, append_file, make_temp_file, rename_path
 
 
 def path_key(path: str) -> str:

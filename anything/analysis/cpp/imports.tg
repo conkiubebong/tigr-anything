@@ -1,0 +1,71 @@
+"""`#include` edges. A quoted path is looked up beside the including file; otherwise, since the
+include folders are build settings, only the single project file ending in that path counts
+(`inferred`). An angle include needs a folder in it and a file under an `include/` folder.
+
+    index = CppIndex(paths)
+    index.add(path, data, "cpp")    # every C and C++ file; raises ValueError per file
+    index.link(edges)"""
+
+from anything.analysis.clike.lexer import lex_clike
+from anything.analysis.clike.preprocessor import Lexed, Include
+from anything.analysis.clike.model import ImportEdges, folder_of, join_path
+
+
+class CppIndex:
+    files: set[str]
+    tails: dict[str, list[str]]
+    sources: list[str]
+    includes: list[Include]
+
+    def __init__(self, paths: list[str]) -> None:
+        self.files = set()
+        self.tails = {}
+        self.sources = []
+        self.includes = []
+        for path in paths:
+            self.files.add(path)
+            name: str = path[path.rfind("/") + 1:]
+            if name not in self.tails:
+                self.tails[name] = []
+            self.tails[name].append(path)
+
+    def add(self, path: str, data: list[int], language: str) -> None:
+        lexed: Lexed = lex_clike(data, language)
+        for include in lexed.includes:
+            self.sources.append(path)
+            self.includes.append(include)
+
+    def _suffix(self, written: str) -> list[str]:
+        output: list[str] = []
+        name: str = written[written.rfind("/") + 1:]
+        if name not in self.tails:
+            return output
+        for path in self.tails[name]:
+            if path == written or path.endswith("/" + written):
+                output.append(path)
+        return output
+
+    def link(self, edges: ImportEdges) -> None:
+        for number in range(len(self.sources)):
+            source: str = self.sources[number]
+            include: Include = self.includes[number]
+            written: str = include.path.replace("\\", "/")
+            certain: str = "inferred" if include.conditional else "static"
+            if include.quoted:
+                local: str = join_path(folder_of(source), written)
+                if local in self.files:
+                    edges.add(source, local, certain)
+                    continue
+            elif "/" not in written:
+                continue
+            matched: list[str] = self._suffix(written)
+            if not include.quoted:
+                kept: list[str] = []
+                for path in matched:
+                    if path.startswith("include/") or "/include/" in path:
+                        kept.append(path)
+                matched = kept
+            if len(matched) == 1:
+                edges.add(source, matched[0], "inferred")
+            elif include.quoted:
+                edges.unresolved += 1

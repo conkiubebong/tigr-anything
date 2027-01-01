@@ -1,0 +1,43 @@
+"""Build one `Symbol` from token positions."""
+
+from xxhash import u64_hex, xxh64
+from anything.symbols.model import FileSymbols, Symbol
+from anything.symbols.lexer import Tokens
+
+
+class Reader:
+    """One file being read."""
+    tokens: Tokens
+    partner: list[int]
+    language: str
+    found: FileSymbols
+
+    def __init__(self, tokens: Tokens, partner: list[int], language: str) -> None:
+        self.tokens = tokens
+        self.partner = partner
+        self.language = language
+        self.found = FileSymbols()
+
+
+def emit(reader: Reader, symbol: Symbol, first: int, body: int, last: int) -> None:
+    """Place `symbol` over tokens `first..last`; `body` is where its body starts, or -1."""
+    tokens: Tokens = reader.tokens
+    if last >= tokens.count:
+        last = tokens.count - 1
+    symbol.start = tokens.start[first]
+    symbol.line = tokens.line[first]
+    symbol.end = tokens.end[last]
+    symbol.end_line = tokens.last[last]
+    if body >= 0:
+        content: list[int] = tokens.data[tokens.start[body]:symbol.end]
+        symbol.body_hash = u64_hex(xxh64(content, 0))
+    reader.found.symbols.append(symbol)
+
+
+def named(reader: Reader, name: str, kind: str, scope: str) -> Symbol:
+    """A symbol called `name` inside the type `scope` ("" at file or namespace level)."""
+    symbol: Symbol = Symbol(reader.language, name, kind)
+    if scope != "":
+        symbol.qualified = scope + "." + name
+        symbol.parent = scope
+    return symbol

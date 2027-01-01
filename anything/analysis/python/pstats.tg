@@ -2,6 +2,7 @@
 
 import fs
 from anything.analysis.python.pstats_marshal import MarshalValue, ProfileMarshal
+from anything.scan.classify import require_readable
 
 
 class PythonProfileLocation:
@@ -130,4 +131,5 @@ def decode_python_pstats(data: list[int]) -> list[PythonFunctionProfile]:
 
 def read_python_pstats(path: str) -> list[PythonFunctionProfile]:
     """Read a CPython cProfile output file and preserve locations, times, calls and caller edges."""
+    require_readable(path)
     return decode_python_pstats(fs.read_bytes(path))

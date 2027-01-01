@@ -6,7 +6,7 @@ tigr_xxhash. Nothing is written and no source is executed."""
 from scan_host import FsError, FILE_DIR, FILE_REGULAR
 from scan_host import absolute, is_dir, lstat, read_range
 from scan_host import FileInfo
-from anything.scan.classify import extension_languages, name_language, shebang_language
+from anything.scan.classify import extension_languages, name_language, shebang_language, require_readable
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanInventory, ScanOptions
 from anything.symbols.model import FileSymbols, Symbol, SymbolContext, SymbolInventory, SymbolProblem
@@ -46,7 +46,8 @@ def _is_file(root: str, path: str) -> int:
 
 def _inside(root: str, path: str) -> str:
     """The full name of the regular file `path` under `root`. Parents, absolute names and links
-    are refused, so an ID cannot read outside the project."""
+    are refused, so an ID cannot read outside the project. Secret files are refused."""
+    require_readable(path)
     status: int = _is_file(root, path)
     if status == 1:
         raise ValueError("not a relative project path: " + path)

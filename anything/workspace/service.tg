@@ -5,6 +5,9 @@ from anything.workspace.config import config_endpoints, vite_endpoints
 from anything.workspace.defs import Defs, collect_defs
 from anything.workspace.match import match_workspace
 from anything.workspace.model import Workspace, WsProject
+from anything.workspace.routes_dotnet import dotnet_routes
+from anything.workspace.routes_express import express_routes
+from anything.workspace.routes_python import python_routes
 from anything.workspace.sockets import socket_endpoints
 from anything.workspace.source import SourceFile, load_sources
 from anything.workspace.web import route_endpoints, request_endpoints
@@ -43,6 +46,9 @@ def _project(space: Workspace, number: int, root: str) -> None:
         socket_endpoints(space, defs, number, source)
         route_endpoints(space, number, source)
         request_endpoints(space, defs, number, source)
+    python_routes(space, number, sources)
+    dotnet_routes(space, number, sources)
+    express_routes(space, number, sources)
 
 
 def analyze_workspace(roots: list[str]) -> Workspace:

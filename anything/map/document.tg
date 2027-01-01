@@ -1,7 +1,7 @@
 """The complete map as the `tigr-anything/map@1` JSON document."""
 
 from anything.wire.json_wire import json_string
-from anything.entry.report import entries_array, totals_object
+from anything.entry.report import entries_array, totals_object, unmapped_object
 from anything.map.layers import LAYERS
 from anything.map.view import MapView
 from anything.map.topics import Row
@@ -26,6 +26,7 @@ def map_json(view: MapView) -> str:
     text: str = "{\"schema\":\"tigr-anything/map@1\",\"root\":" + json_string(project.root)
     text += ",\"files\":" + str(len(project.files)) + ",\"totals\":" + totals_object(project.entries)
     text += ",\"entries\":" + entries_array(project.entries)
+    text += ",\"notAnalyzed\":" + unmapped_object(project.unmapped)
     trees: list[str] = []
     for tree in view.trees:
         trees.append("{\"entry\":" + json_string(tree.root) + ",\"kind\":" + json_string(tree.entry.kind) + ",\"tree\":" + _strings(tree.lines) + "}")

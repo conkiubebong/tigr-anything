@@ -1,0 +1,118 @@
+"""The preprocessor lines of C, C++ and C#: conditional blocks and `#include`."""
+
+from anything.symbols.lexer import Tokens
+from anything.wire.json_wire import utf8_line
+from anything.analysis.clike.literals import word_byte, byte_at, comment_end
+
+
+class Include:
+    """One `#include`: the written path, its line, `"` or `<`, and whether it is conditional."""
+    path: str
+    line: int
+    quoted: bool
+    conditional: bool
+
+    def __init__(self, path: str, line: int, quoted: bool, conditional: bool) -> None:
+        self.path = path
+        self.line = line
+        self.quoted = quoted
+        self.conditional = conditional
+
+
+class Lexed:
+    tokens: Tokens
+    includes: list[Include]
+
+    def __init__(self, tokens: Tokens) -> None:
+        self.tokens = tokens
+        self.includes = []
+
+def text_of(data: list[int], begin: int, end: int) -> str:
+    chars: list[str] = []
+    for index in range(begin, end):
+        if data[index] >= 128:
+            piece: list[int] = data[begin:end]
+            return utf8_line(piece)
+        chars.append(chr(data[index]))
+    return "".join(chars)
+
+
+class Branches:
+    """The open `#if` blocks: `dead` while the text is skipped, `taken` once a branch was read,
+    `guard` for an include guard, `never` inside `#if 0`."""
+    dead: list[bool]
+    taken: list[bool]
+    guard: list[bool]
+    never: list[bool]
+
+    def __init__(self) -> None:
+        self.dead = []
+        self.taken = []
+        self.guard = []
+        self.never = []
+
+    def skipping(self) -> bool:
+        return True in self.dead
+
+    def conditional(self) -> bool:
+        return False in self.guard
+
+
+def directive(data: list[int], begin: int, end: int, line: int, branches: Branches, lexed: Lexed) -> None:
+    """The directive whose `#` is at `begin` and whose logical line ends at `end`."""
+    position: int = begin + 1
+    while position < end and (data[position] == 32 or data[position] == 9):
+        position += 1
+    stop: int = position
+    while stop < end and word_byte(data[stop]):
+        stop += 1
+    name: str = text_of(data, position, stop)
+    rest_bytes: list[int] = data[stop:end]
+    rest: str = utf8_line(rest_bytes).strip()
+    if name == "if" or name == "ifdef" or name == "ifndef":
+        dead: bool = rest == "0" or rest.startswith("0 ") or rest.startswith("0/")
+        branches.guard.append(name == "ifndef" and len(branches.guard) == 0 and (rest.endswith("_H") or rest.endswith("_H_") or rest.endswith("_") or rest.endswith("_HPP")))
+        branches.dead.append(dead)
+        branches.taken.append(not dead)
+        branches.never.append(dead)
+    elif name == "else" or name == "elif" or name == "elifdef" or name == "elifndef":
+        top: int = len(branches.dead) - 1
+        if top >= 0:
+            branches.dead[top] = branches.taken[top]
+            branches.taken[top] = True
+            branches.never[top] = False
+    elif name == "endif":
+        if len(branches.dead) > 0:
+            branches.dead.pop()
+            branches.taken.pop()
+            branches.guard.pop()
+            branches.never.pop()
+    elif name == "include" or name == "include_next" or name == "import":
+        if len(rest) > 1 and (rest[0] == "\"" or rest[0] == "<"):
+            quoted: bool = rest[0] == "\""
+            close: int = rest.find("\"" if quoted else ">", 1)
+            # Only `#if 0` is certainly never compiled.
+            if close > 1 and True not in branches.never:
+                lexed.includes.append(Include(rest[1:close], line, quoted, branches.conditional()))
+
+
+def directive_end(data: list[int], position: int) -> int:
+    """The newline that ends the logical line, past `\\` continuations and block comments."""
+    size: int = len(data)
+    while position < size:
+        byte: int = data[position]
+        if byte == 10:
+            back: int = position - 1
+            if byte_at(data, back) == 13:
+                back -= 1
+            if byte_at(data, back) != 92:
+                return position
+        elif byte == 47 and byte_at(data, position + 1) == 42:
+            position = comment_end(data, position, False)
+            continue
+        elif byte == 47 and byte_at(data, position + 1) == 47:
+            while position < size and data[position] != 10:
+                position += 1
+            return position
+        position += 1
+    return size

@@ -44,9 +44,9 @@ def entries_command(args: list[str]) -> int:
             return 2
         project: Project = load_project(root)
         if as_json:
-            print(entries_json(project.root, project.entries))
+            print(entries_json(project.root, project.entries, project.unmapped))
         else:
-            print(entries_markdown(project.root, project.entries))
+            print(entries_markdown(project.root, project.entries, project.unmapped))
         return 0
     except ValueError as error:
         print(str(error))

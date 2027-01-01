@@ -55,8 +55,21 @@ class Tokens:
         """True for an identifier or keyword (not a number or lifetime)."""
         if index < 0 or index >= self.count or self.kind[index] != WORD:
             return False
+        if len(self.data) == 0:
+            return True  # `release` has already unmarked numbers and lifetimes
         first: int = self.data[self.start[index]]
         return first != 39 and (first < 48 or first > 57)
+
+    def release(self) -> None:
+        """Drop the bytes and the two columns only declaration reading needs, to save memory.
+        `at` and `is_word` still answer; `source` and `between` need `data` put back."""
+        for index in range(self.count):
+            if self.kind[index] == WORD and not self.is_word(index):
+                self.kind[index] = 0
+        empty: list[int] = []
+        self.data = empty
+        self.column = []
+        self.last = []
 
     def source(self, begin: int, end: int) -> str:
         """Decoded bytes `begin..end` without surrounding white space."""

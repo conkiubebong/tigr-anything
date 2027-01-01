@@ -5,6 +5,7 @@ from anything.analysis.graph import CondensedGraph, condense_dependencies
 from anything.analysis.go.build import _GoTarget, _accepts_header, _filename_tags, _go_target
 from anything.analysis.go.scan import GoFacts, go_module_path, scan_go
 from anything.plan.port_plan import PortGroup, rank_groups
+from anything.scan.classify import require_readable
 
 
 class GoPackage:
@@ -97,6 +98,7 @@ def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int],
     packages: list[GoPackage] = []
     tests: list[str] = []
     for file in paths:
+        require_readable(file)
         disk: str = root + "/" + file
         if not fs.exists(disk) or fs.exists(disk + "/"):
             raise ValueError("Go source does not exist: " + file)

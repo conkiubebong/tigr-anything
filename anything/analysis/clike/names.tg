@@ -1,0 +1,41 @@
+"""The declared types and the referenced names of a file, for the languages whose imports name
+a package or namespace rather than a file."""
+
+from anything.symbols.model import FileSymbols, Symbol
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.lexer import clike_tokens
+from anything.analysis.clike.read import read_clike
+
+
+class Declared:
+    tokens: Tokens
+    symbols: list[Symbol]
+
+    def __init__(self, data: list[int], language: str) -> None:
+        self.tokens = clike_tokens(data, language)
+        found: FileSymbols = read_clike(self.tokens, language)
+        self.symbols = found.symbols
+
+
+def referenced(declared: Declared, language: str) -> list[str]:
+    """Capitalized words that can name a type of another file, in source order. Member names,
+    calls without `new` (outside Kotlin) and the file's own declarations are left out."""
+    tokens: Tokens = declared.tokens
+    own: set[str] = set()
+    for symbol in declared.symbols:
+        own.add(symbol.name)
+    output: list[str] = []
+    for index in range(tokens.count):
+        if not tokens.is_word(index):
+            continue
+        word: str = tokens.text[index]
+        if word[0] < "A" or word[0] > "Z" or word in own:
+            continue
+        before: str = tokens.at(index - 1)
+        if before == "." or before in ["namespace", "package", "class", "interface", "enum", "struct", "record", "object"]:
+            continue
+        if language != "kotlin" and tokens.at(index + 1) == "(" and before != "new" and before != "@" and before != "[" and before != "record":
+            continue
+        own.add(word)
+        output.append(word)
+    return output

@@ -2,6 +2,7 @@
 
 import fs
 from anything.record.cases import Capture, CliCase
+from anything.scan.classify import require_readable
 
 
 def _put_int(data: list[int], value: int) -> None:
@@ -96,6 +97,7 @@ def write_recording(path: str, cases: list[CliCase]) -> None:
 def read_recording(path: str) -> list[CliCase]:
     """Read a version 1 recording from path. Raise ValueError for invalid format or case IDs.
     Filesystem errors follow the selected runtime's fs.read_bytes behavior."""
+    require_readable(path)
     data: list[int] = fs.read_bytes(path)
     reader: _Reader = _Reader(data)
     if reader.integer() != 0x01434154:

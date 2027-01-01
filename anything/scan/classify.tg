@@ -3,7 +3,7 @@
 
 def extension_languages() -> dict[str, str]:
     """Map a lowercase extension without its dot to a language id."""
-    table: str = "tigr=tg rust=rs go=go c=c,h cpp=cc,cpp,cxx,hpp,hh,hxx,inl zig=zig python=py,pyi,pyw lua=lua ruby=rb php=php java=java kotlin=kt,kts csharp=cs javascript=js,mjs,cjs typescript=ts,mts,cts jsx=jsx tsx=tsx html=html,htm css=css scss=scss,sass vue=vue svelte=svelte sql=sql glsl=glsl,vert,frag,comp,geom,tesc,tese hlsl=hlsl,fx wgsl=wgsl shell=sh,bash,zsh powershell=ps1,psm1,psd1 batch=bat,cmd json=json,jsonc,json5,jsonl yaml=yaml,yml toml=toml xml=xml,xsd,xsl,plist ini=ini,cfg,conf,properties,env markdown=md,markdown text=txt,rst image=png,jpg,jpeg,gif,bmp,webp,ico,svg,tif,tiff,avif font=ttf,otf,woff,woff2,eot audio=mp3,wav,ogg,flac,aac,m4a,opus binary=dll,so,wasm,lib,a,o,obj,exe,pdb,dylib,class,jar,apk,zip,7z,gz,tar,bin,pyc,pdf,mp4 cmake=cmake make=mk docker=dockerfile gradle=gradle msbuild=csproj,vcxproj,sln,fsproj"
+    table: str = "tigr=tg rust=rs go=go c=c,h cpp=cc,cpp,cxx,hpp,hh,hxx,inl zig=zig python=py,pyi,pyw lua=lua ruby=rb php=php java=java kotlin=kt,kts csharp=cs dart=dart javascript=js,mjs,cjs typescript=ts,mts,cts jsx=jsx tsx=tsx html=html,htm css=css scss=scss,sass vue=vue svelte=svelte sql=sql glsl=glsl,vert,frag,comp,geom,tesc,tese hlsl=hlsl,fx wgsl=wgsl shell=sh,bash,zsh powershell=ps1,psm1,psd1 batch=bat,cmd json=json,jsonc,json5,jsonl yaml=yaml,yml toml=toml xml=xml,xsd,xsl,plist ini=ini,cfg,conf,properties,env markdown=md,markdown text=txt,rst image=png,jpg,jpeg,gif,bmp,webp,ico,svg,tif,tiff,avif font=ttf,otf,woff,woff2,eot audio=mp3,wav,ogg,flac,aac,m4a,opus binary=dll,so,wasm,lib,a,o,obj,exe,pdb,dylib,class,jar,apk,zip,7z,gz,tar,bin,pyc,pdf,mp4 cmake=cmake make=mk docker=dockerfile gradle=gradle msbuild=csproj,vcxproj,sln,fsproj"
     result: dict[str, str] = {}
     for group in table.split(" "):
         parts: list[str] = group.split("=")
@@ -48,6 +48,25 @@ def is_sensitive(path: str) -> bool:
     if stem in ["credentials", "secrets", "secret"]:
         return True
     return "private_key" in stem or "private-key" in stem or "privatekey" in stem
+
+
+def names_secret(path: str) -> bool:
+    """`is_sensitive` for a path somebody asked to open. `\\` separates too, and the trailing
+    dots and spaces that Windows drops when it opens a file do not hide the name."""
+    parts: list[str] = []
+    for part in path.replace("\\", "/").split("/"):
+        end: int = len(part)
+        while end > 0 and (part[end - 1] == "." or part[end - 1] == " "):
+            end -= 1
+        parts.append(part[:end])
+    joined: str = "/".join(parts)
+    return is_sensitive(joined)
+
+
+def require_readable(path: str) -> None:
+    """Call before opening a file a caller named. Raise ValueError for a secret file."""
+    if names_secret(path):
+        raise ValueError("refused: " + path + " names a secret file; it is never read")
 
 
 def _manifest_language(path: str, name: str) -> str:

@@ -4,6 +4,12 @@ import fs
 from anything.analysis.graph import CondensedGraph, condense_dependencies
 from anything.plan.port_plan import PortGroup, rank_groups
 from anything.analysis.rust.scan import RustFacts, scan_rust
+from anything.scan.classify import is_sensitive, require_readable
+
+
+# The toolkit's own cap per file, not a limit of the compiler: a longer file is not read.
+_MAX_SOURCE_CHARS: int = 65536
+OVERSIZE_RISK: str = "over-65536-characters-not-read"
 
 
 class RustUnit:
@@ -14,6 +20,7 @@ class RustUnit:
     dependencies: list[str]
     unresolved: list[str]
     risks: list[str]
+    roots: list[str]
 
     def __init__(self, path: str, module: str, exports: list[str], risks: list[str]) -> None:
         """Initialize facts before resolving module edges."""
@@ -23,6 +30,7 @@ class RustUnit:
         self.dependencies = []
         self.unresolved = []
         self.risks = risks
+        self.roots = []
 
 
 class RustPortPlan:
@@ -89,15 +97,20 @@ class _Crate:
         if len(self.units) >= 256:
             raise ValueError("Rust crate exceeds 256 discovered source files")
         source: str = fs.read_text(self.root + path)
-        if len(source) > 65536:
-            raise ValueError("Rust source exceeds 65536 characters: " + path)
-        facts: RustFacts = scan_rust(source)
+        facts: RustFacts = RustFacts()
+        if len(source) > _MAX_SOURCE_CHARS:
+            # Stays in the plan, flagged: it still has to be ported.
+            facts.risks.append(OVERSIZE_RISK)
+        else:
+            facts = scan_rust(source)
         index: int = len(self.units)
         self.by_module[module] = index
         name: str = "crate"
         if module != "":
             name += "::" + module.replace("/", "::")
-        self.units.append(RustUnit(path, name, facts.exports, facts.risks))
+        unit: RustUnit = RustUnit(path, name, facts.exports, facts.risks)
+        unit.roots = facts.roots
+        self.units.append(unit)
         self.facts.append(facts)
         self.edges.append([])
         return index
@@ -136,6 +149,9 @@ class _Crate:
             _unique(self.units[source].unresolved, "mod " + module.replace("/", "::"))
             return
         path: str = flat if has_flat else nested
+        if is_sensitive(path):
+            _unique(self.units[source].unresolved, "mod " + module.replace("/", "::") + " (secret file, not read)")
+            return
         target: int = self._add(path, module)
         modules.append(module)
         self._edge(source, target)
@@ -219,7 +235,8 @@ def analyze_rust_project(root: str, entry: str) -> RustPortPlan:
     Choose a normalized relative entry .rs file. With an empty entry choose
     src/lib.rs first, then src/main.rs. Conventional file-backed modules are
     inspected recursively. Missing and ambiguous module paths are reported.
-    Raise ValueError for an invalid entry or exceeded source limits.
+    A file over 65536 characters is not read and carries `OVERSIZE_RISK`.
+    Raise ValueError for an invalid entry or more than 256 files.
     """
     chosen: str = entry
     if root == "" or not fs.exists(root + "/"):
@@ -227,6 +244,7 @@ def analyze_rust_project(root: str, entry: str) -> RustPortPlan:
     if chosen == "":
         chosen = "src/lib.rs" if _file(root + "/src/lib.rs") else "src/main.rs"
     chosen = _entry_path(chosen)
+    require_readable(chosen)
     if not _file(root + "/" + chosen):
         raise ValueError("Rust crate entry does not exist: " + chosen)
     crate: _Crate = _Crate(root, chosen)

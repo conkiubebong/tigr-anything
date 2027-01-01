@@ -73,7 +73,8 @@ def clean_path(path: str) -> str:
 def parse_address(text: str) -> Address:
     """An Address with scheme "none" when `text` is not one or names a public host."""
     nothing: Address = Address("none", 0, "")
-    if len(text) < 2 or len(text) > 300 or text.find(" ") >= 0 or text.find("\n") >= 0:
+    # a `;` list of URLs is several addresses, not one with a strange path
+    if len(text) < 2 or len(text) > 300 or text.find(" ") >= 0 or text.find("\n") >= 0 or text.find(";") >= 0:
         return nothing
     scheme: str = ""
     rest: str = text

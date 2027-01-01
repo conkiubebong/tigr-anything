@@ -99,6 +99,8 @@ def _classify(language: str, name: str, owner: str, dotted: bool, datagram: bool
             return _Call("connect", "tcp", 0)
         if name == "connect_async":
             return _Call("connect", "ws", 0)
+    elif language == "cs":
+        return _none()
     elif language == "go":
         if name == "Listen" and owner == "net":
             return _Call("listen", "tcp", 1)

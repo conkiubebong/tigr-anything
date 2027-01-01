@@ -2,6 +2,7 @@
 except environment *templates* whose names say they hold no secrets."""
 
 from scan_host import read_file, FsError
+from anything.scan.classify import is_sensitive
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanInventory, ScanOptions
 from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, closing, is_ident, is_punct, scan_tokens
@@ -30,7 +31,7 @@ def env_template(path: str) -> bool:
     """`.env.example` and friends, outside any secrets directory."""
     parts: list[str] = path.lower().split("/")
     for part in parts:
-        if part in ["secrets", ".secrets"]:
+        if part in ["secrets", ".secrets", ".ssh", ".gnupg", ".aws"]:
             return False
     name: str = parts[len(parts) - 1]
     return name in [".env.example", ".env.sample", ".env.template", ".env.dist", "env.example", "example.env"] or name.endswith(".env.example")
@@ -52,6 +53,8 @@ def _language(path: str, kind: str) -> str:
         return "rust"
     if ending == "go":
         return "go"
+    if ending == "cs":
+        return "cs"
     if ending in ["py", "tg"]:
         return "py"
     if ending in ["json", "toml", "yaml", "yml"]:
@@ -132,6 +135,9 @@ def load_sources(root: str) -> list[SourceFile]:
         language: str = _language(item.path, item.kind)
         if language == "" or item.size > _MAX_BYTES or item.binary_content:
             continue
+        # A template such as `.env.example` holds names and ports, not secrets.
+        if is_sensitive(item.path) and not env_template(item.path):
+            continue
         text: str = ""
         try:
             data: list[int] = read_file(inventory.root + "/" + item.path)
@@ -146,7 +152,9 @@ def load_sources(root: str) -> list[SourceFile]:
             code: str = code_only(text)
             tokens = scan_tokens(code, "c", 1)
         elif language != "config":
-            tokens = scan_tokens(text, language, 1)
+            # the shared scanner reads C# as Java
+            dialect: str = "java" if language == "cs" else language
+            tokens = scan_tokens(text, dialect, 1)
         if language == "rust":
             tokens = _drop_tests(tokens)
         if language == "config" or item.path[item.path.rfind("/") + 1:].startswith("vite.config."):

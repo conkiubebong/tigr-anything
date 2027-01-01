@@ -10,7 +10,10 @@ from anything.entry.model import EntryPoint
 from anything.entry.report import entries_json, entries_markdown, totals_line
 from anything.map.document import map_json
 from anything.map.render import map_markdown
+from anything.map.layers import layer_of
 from anything.map.view import MapView
+from anything.portplan.collect import collect
+from anything.portplan.model import Plan
 from anything.wire.json_wire import framed_object, utf8_bytes
 from cli.commands.entry_commands import entries_command, map_command
 from mcp.tools.map import map_catalog, map_tool
@@ -61,9 +64,9 @@ def entries() -> None:
     expect(project, "examples/demo.tg", "example:5:high")
     total: str = totals_line(project.entries)
     check("app/GUI 1" in total and "MCP 1" in total and "server 2" in total and "test 2" in total and "example/fixture 1" in total, total)
-    text: str = entries_markdown(project.root, project.entries)
+    text: str = entries_markdown(project.root, project.entries, project.unmapped)
     check("## MCP (1)" in text and "`mcp/main.tg:10` [high] `_serve()`" in text, text)
-    document: str = entries_json(project.root, project.entries)
+    document: str = entries_json(project.root, project.entries, project.unmapped)
     parsed: JsonObject = framed_object(document)
     check(parsed.has("totals") and parsed.has("entries"), "entries JSON")
 
@@ -115,9 +118,128 @@ def commands(work: str) -> None:
         remove_all(work)
 
 
+def put(path: str, text: str) -> None:
+    create_dir_all(path[:path.rfind("/")])
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def languages(work: str) -> None:
+    """Languages without an import analyzer are listed and their entries found."""
+    put(work + "/lib/main.dart", "import 'package:flutter/material.dart';\n\nvoid main() {\n  runApp(const App());\n}\n")
+    put(work + "/ios/App.swift", "import SwiftUI\n\n@main\nstruct Demo: App {}\n")
+    put(work + "/api/Program.cs", "using System;\n\nvar builder = WebApplication.CreateBuilder(args);\nvar app = builder.Build();\napp.Run();\n")
+    put(work + "/tool/Runner.cs", "class Runner {\n    static void Main(string[] args) { }\n}\n")
+    put(work + "/lib/model.scala", "class Model\n")
+    project: Project = load_project(work)
+    expect(project, "lib/main.dart", "app:3:high")
+    expect(project, "ios/App.swift", "app:3:high")
+    expect(project, "api/Program.cs", "server:5:high")
+    expect(project, "tool/Runner.cs", "cli:2:high")
+    text: str = entries_markdown(project.root, project.entries, project.unmapped)
+    for part in ["## Not analyzed", "- swift: 1 files", "- scala: 1 files (entries and imports not read): `lib/model.scala`"]:
+        check(part in text, "entries lacks " + part + "\n" + text)
+    view: MapView = MapView(project, 2)
+    shown: str = map_markdown(view, 20)
+    check("## Not analyzed" in shown and "- swift: 1 files" in shown, shown)
+    check("\"notAnalyzed\":{\"scala\":{\"count\":1" in map_json(view), "map JSON lacks notAnalyzed")
+    plan: Plan = Plan(project.root, "bottom-up", 6000, 400)
+    collect(plan)
+    for language in ["swift", "scala"]:
+        check(language in plan.unanalyzed, "port plan drops " + language)
+    for language in ["dart", "csharp"]:
+        check(language not in plan.unanalyzed and "- " + language + ":" not in text, "still listed as not analyzed: " + language)
+
+
+def android(work: str) -> None:
+    """`com/example` below a source root is application code; the manifest names its file."""
+    base: str = work + "/app/src/main"
+    put(base + "/AndroidManifest.xml", "<manifest>\n <application>\n  <activity android:name=\".MainActivity\">\n   <action android:name=\"android.intent.action.MAIN\"/>\n  </activity>\n </application>\n</manifest>\n")
+    put(base + "/java/com/example/shop/MainActivity.kt", "package com.example.shop\n\nimport androidx.activity.ComponentActivity\n\nclass MainActivity : ComponentActivity()\n")
+    put(work + "/app/src/test/java/com/example/shop/ShopTest.java", "class ShopTest {\n    public static void main(String[] a) { }\n}\n")
+    project: Project = load_project(work)
+    expect(project, "app/src/main/AndroidManifest.xml", "app:3:high")
+    expect(project, "app/src/test/java/com/example/shop/ShopTest.java", "test:2:high")
+    view: MapView = MapView(project, 2)
+    check("app/src/main/java/com/example/shop/MainActivity.kt" in view.facts.ranked, "com.example code is left out")
+    check(project.entries[0].target == "app/src/main/java/com/example/shop/MainActivity.kt", "manifest target " + project.entries[0].target)
+
+
+def servers(work: str) -> None:
+    """A web application object starts a server without a `__main__` guard."""
+    put(work + "/app/main.py", "from fastapi import FastAPI\n\napp = FastAPI()\n")
+    put(work + "/web/factory.py", "from flask import Flask\n\n\ndef create_app():\n    app = Flask(__name__)\n    return app\n")
+    put(work + "/node/index.js", "const express = require(\"express\");\nconst app = express();\n")
+    project: Project = load_project(work)
+    expect(project, "app/main.py", "server:3:high")
+    expect(project, "web/factory.py", "server:5:medium")
+    expect(project, "node/index.js", "server:2:high")
+
+
+def pages(work: str) -> None:
+    """Every script of a page, framework routes, and a map of a project without programs."""
+    put(work + "/game/index.html", "<html>\n<script src=\"js/bind.js\"></script><script src=\"js/application.js\"></script>\n<script src=\"https://cdn.invalid/x.js\"></script>\n</html>\n")
+    put(work + "/game/js/bind.js", "var a = 1;\n")
+    put(work + "/game/js/application.js", "var b = 2;\n")
+    put(work + "/site/package.json", "{\"dependencies\": {\"next\": \"15\"}}\n")
+    put(work + "/site/app/page.tsx", "export default function Home() { return null; }\n")
+    put(work + "/site/app/blog/[slug]/page.tsx", "export default async function Post() { return null; }\n")
+    put(work + "/site/app/api/items/route.ts", "export async function GET() { return null; }\n")
+    put(work + "/site/src/pages/about.tsx", "export default function About() { return null; }\n")
+    put(work + "/site/pages/_app.tsx", "export default function App() { return null; }\n")
+    put(work + "/plain/app/page.tsx", "export default function NotNext() { return null; }\n")
+    put(work + "/kit/src/routes/+page.svelte", "<script>\n  let a = 1;\n</script>\n")
+    put(work + "/kit/src/routes/+page.server.js", "export function load() {}\n")
+    project: Project = load_project(work)
+    expect(project, "game/index.html", "web:2:high web:2:high")
+    var_targets: list[str] = []
+    for entry in project.entries:
+        if entry.path == "game/index.html":
+            var_targets.append(entry.target)
+    var_targets.sort()
+    check(" ".join(var_targets) == "game/js/application.js game/js/bind.js", "script targets " + " ".join(var_targets))
+    expect(project, "site/app/page.tsx", "web:1:high")
+    expect(project, "site/app/blog/[slug]/page.tsx", "web:1:high")
+    expect(project, "site/app/api/items/route.ts", "server:1:high")
+    expect(project, "site/src/pages/about.tsx", "web:1:high")
+    expect(project, "site/pages/_app.tsx", "")
+    expect(project, "plain/app/page.tsx", "")
+    expect(project, "kit/src/routes/+page.svelte", "web:1:high")
+    expect(project, "kit/src/routes/+page.server.js", "server:1:high")
+
+
+def static_site(work: str) -> None:
+    put(work + "/index.html", "<!doctype html>\n<link rel=\"stylesheet\" href=\"a.css\">\n")
+    put(work + "/a.css", "body { margin: 0 }\n")
+    project: Project = load_project(work)
+    view: MapView = MapView(project, 2)
+    shown: str = map_markdown(view, 40)
+    check("## Where it starts\n\n- web: `index.html:1` [low]" in shown, shown)
+
+
+def layers() -> None:
+    none: set[str] = set()
+    screens: set[str] = set(["gui"])
+    check(layer_of("mylib/windows/widgets/button.py", "python", none) == "ui", "widget under windows")
+    check(layer_of("mylib/windows/button.py", "python", screens) == "ui", "GUI file under windows")
+    check(layer_of("mylib/windows/registry.py", "python", none) == "platform", "windows adapter")
+    check(layer_of("app/widgets/platform/clipboard.tg", "tigr", none) == "platform", "adapter under widgets")
+    check(layer_of("ui/state/session.ts", "typescript", none) == "ui-logic", "state under ui")
+
+
 def main(work: str) -> None:
     entries()
     commands(work)
+    layers()
+    create_dir_all(work)
+    try:
+        languages(work + "/languages")
+        android(work + "/android")
+        servers(work + "/servers")
+        pages(work + "/pages")
+        static_site(work + "/static")
+    finally:
+        remove_all(work)
     print("entry tests passed")
 
 

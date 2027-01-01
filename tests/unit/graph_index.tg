@@ -160,6 +160,54 @@ def script_imports() -> None:
     check("\"dynamic\":2" in graph_summary(graph), "dynamic in the report")
 
 
+def web_and_crates(root: str) -> None:
+    """`cfg_attr` keeps the modules, a `[lib]` name reaches the library, `<script>` blocks
+    and `$lib` are read and `#private` methods are called."""
+    put(root, "app/Cargo.toml", "[package]\nname = \"my-app\"\n\n[lib]\nname = \"my_lib\"\n")
+    put(root, "app/src/lib.rs", "mod a;\n#[cfg_attr(test, allow(dead_code))]\npub fn run() {}\n")
+    put(root, "app/src/a.rs", "pub fn f() {}\n")
+    put(root, "app/src/main.rs", "fn main() { my_lib::run(); }\n")
+    put(root, "site/src/lib/x.ts", "export function help() {}\n")
+    put(root, "site/src/routes/page.svelte", "<p>é</p>\n<script lang=\"ts\">\n  import { help } from '$lib/x.js';\n  function go() { help(); }\n</script>\n<button on:click={go}>x</button>\n")
+    put(root, "site/src/k.js", "export class K {\n  #a(x) { if (x) { return 1 } }\n  b() { return this.#a(1) }\n}\n")
+    graph: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    check(has(graph, "file:app/src/lib.rs", "file:app/src/a.rs", "IMPORTS", "inferred"), "cfg_attr keeps mod")
+    check(has(graph, "file:app/src/main.rs", "file:app/src/lib.rs", "IMPORTS", "inferred"), "lib name import")
+    check(has(graph, "sym:app/src/main.rs::main", "sym:app/src/lib.rs::run", "CALLS", "static"), "lib name call")
+    page: str = "site/src/routes/page.svelte"
+    check(has(graph, "file:" + page, "file:site/src/lib/x.ts", "IMPORTS", "inferred") or has(graph, "file:" + page, "file:site/src/lib/x.ts", "IMPORTS", "static"), "$lib alias")
+    check(has(graph, "sym:" + page + "::go", "sym:site/src/lib/x.ts::help", "CALLS", "static"), "svelte call")
+    check(has(graph, "sym:site/src/k.js::K.b", "sym:site/src/k.js::K.#a", "CALLS", "static"), "private call")
+    check(kind_of(graph, "sym:site/src/k.js::K.if") == "", "no statement symbol")
+
+
+def languages_of_clike(root: str) -> None:
+    """Dart, Java, C# and C++ imports become edges, their calls resolve and secrets stay unread."""
+    put(root, "app/pubspec.yaml", "name: demo\n")
+    put(root, "app/lib/main.dart", "import 'package:demo/src/a.dart';\nvoid main() { helper(); }\nvoid helper() {}\n")
+    put(root, "app/lib/src/a.dart", "class A {}\n")
+    put(root, "j/p/Main.java", "package p;\nimport q.Tool;\nclass Main { void go() { step(); this.<Integer>pick(1); Tool.run(); if (true) {} } void step() {} <T> T pick(T x) { return x; } }\n")
+    put(root, "j/q/Tool.kt", "package q\nclass Tool\n")
+    put(root, "cs/Main.cs", "using N.M;\nnamespace N; class Main { User u; void Go() { Make<User>(); } T Make<T>() { return default; } }\n")
+    put(root, "cs/User.cs", "namespace N.M { class User {} }\n")
+    put(root, "c/main.cpp", "#include \"util.h\"\nint main() { return sizeof(int); }\n")
+    put(root, "c/util.h", "#include \"secrets/key.h\"\n")
+    put(root, "c/secrets/key.h", "#include \"../util.h\"\n")
+    put(root, "c/bad.c", "/* open")
+    graph: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    check(has(graph, "file:app/lib/main.dart", "file:app/lib/src/a.dart", "IMPORTS", "static"), "dart pubspec import")
+    check(has(graph, "file:j/p/Main.java", "file:j/q/Tool.kt", "IMPORTS", "static"), "jvm import")
+    check(has(graph, "file:cs/Main.cs", "file:cs/User.cs", "IMPORTS", "inferred") or has(graph, "file:cs/Main.cs", "file:cs/User.cs", "IMPORTS", "static"), "csharp import")
+    check(has(graph, "file:c/main.cpp", "file:c/util.h", "IMPORTS", "static"), "include")
+    check(not has(graph, "file:c/secrets/key.h", "file:c/util.h", "IMPORTS", "static"), "secret header unread")
+    check(has(graph, "sym:app/lib/main.dart::main", "sym:app/lib/main.dart::helper", "CALLS", "static"), "dart call")
+    check(has(graph, "sym:j/p/Main.java::Main.go", "sym:j/p/Main.java::Main.step", "CALLS", "static"), "java sibling call")
+    check(has(graph, "sym:j/p/Main.java::Main.go", "sym:j/p/Main.java::Main.pick", "CALLS", "static"), "java generic call")
+    check(has(graph, "sym:cs/Main.cs::Main.Go", "sym:cs/Main.cs::Main.Make", "CALLS", "static"), "csharp generic call")
+    check(len(graph.coverage["c"].errors) == 1 and graph.coverage["cpp"].analyzed >= 1, "c coverage")
+    check(graph.coverage["java"].analyzed == 1 and graph.coverage["dart"].analyzed == 2, "coverage")
+
+
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
@@ -169,6 +217,9 @@ def main(work: str) -> None:
             tigr_imports()
             script_imports()
             link_relations()
+        web_and_crates(work + "/web")
+        for round in range(20):
+            languages_of_clike(work + "/clike" + str(round))
         first: str = ""
         for round in range(20):
             graph: ProjectGraph = build_graph(scan_project(work + "/project", ScanOptions()))

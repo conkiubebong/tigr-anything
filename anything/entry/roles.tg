@@ -15,6 +15,15 @@ def stem_of(path: str) -> str:
     return name[:dot]
 
 
+def suffix_of(path: str) -> str:
+    """The lowercase extension without its dot, or ""."""
+    name: str = path[path.rfind("/") + 1:]
+    dot: int = name.rfind(".")
+    if dot <= 0:
+        return ""
+    return name[dot + 1:].lower()
+
+
 def ignored(path: str, kind: str) -> bool:
     """Files that are not the project's own: installed modules, build output, secrets,
     caches, chat logs and this tool's own output."""
@@ -24,7 +33,7 @@ def ignored(path: str, kind: str) -> bool:
     if len(parts) > 1 and parts[0] in ["modules", "modules-replaced", "work", "out"]:
         return True
     for part in parts:
-        if part in [".tigr-anything", ".claude", "__tgcache__", "__pycache__", "node_modules"]:
+        if part in [".tigr-anything", ".claude", ".dart_tool", "__tgcache__", "__pycache__", "node_modules"]:
             return True
     return False
 
@@ -32,11 +41,20 @@ def ignored(path: str, kind: str) -> bool:
 def role_of(path: str) -> str:
     """`example` (examples and fixtures), `test` or "" for application code."""
     parts: list[str] = segments(path)
-    for index in range(len(parts) - 1):
+    end: int = len(parts) - 1
+    # Below a JVM or Android source root the folders are package names: `com/example` is the
+    # default package of a real application, not an example.
+    for index in range(2, len(parts) - 1):
+        if parts[index] in ["java", "kotlin", "scala"] and parts[index - 2] == "src":
+            end = index
+            break
+    for index in range(end):
         if parts[index] in ["fixtures", "fixture", "testdata", "__fixtures__", "examples", "example", "demo", "demos", "samples"]:
+            if index > 0 and parts[index - 1] in ["com", "org", "net", "io", "dev"]:
+                continue
             return "example"
-    for index in range(len(parts) - 1):
-        if parts[index] in ["test", "tests", "__tests__", "spec", "e2e"]:
+    for index in range(end):
+        if parts[index] in ["test", "tests", "__tests__", "spec", "e2e", "androidtest", "testfixtures"]:
             return "test"
     if runs_as_test(path):
         return "test"

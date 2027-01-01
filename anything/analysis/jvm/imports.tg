@@ -1,0 +1,128 @@
+"""Java and Kotlin imports. A file declares its package; `import a.b.C` names the file that
+declares `C` in `a.b`. Wildcard imports and types of the own package link only the names the
+file writes.
+
+    index = JvmIndex()
+    index.add(path, data, "java")     # every file first; raises ValueError per file
+    index.link(edges)"""
+
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.model import ImportEdges, dotted_at
+from anything.analysis.clike.names import Declared, referenced
+
+
+class _JvmFile:
+    path: str
+    package: str
+    imports: list[str]
+    wildcards: list[str]
+    names: list[str]
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.package = ""
+        self.imports = []
+        self.wildcards = []
+        self.names = []
+
+
+class JvmIndex:
+    files: list[_JvmFile]
+    declared: dict[str, list[str]]
+
+    def __init__(self) -> None:
+        self.files = []
+        self.declared = {}
+
+    def _declare(self, name: str, path: str) -> None:
+        if name not in self.declared:
+            self.declared[name] = []
+        if path not in self.declared[name]:
+            self.declared[name].append(path)
+
+    def add(self, path: str, data: list[int], language: str) -> None:
+        found: Declared = Declared(data, language)
+        tokens: Tokens = found.tokens
+        file: _JvmFile = _JvmFile(path)
+        top: list[str] = []
+        depth: int = 0
+        for index in range(tokens.count):
+            word: str = tokens.text[index]
+            if word == "{" or word == "(":
+                depth += 1
+            elif word == "}" or word == ")":
+                depth -= 1
+            if depth != 0 or not tokens.bol[index]:
+                continue
+            if word == "package":
+                file.package = dotted_at(tokens, index + 1)
+            elif word == "import":
+                at: int = index + 2 if tokens.at(index + 1) == "static" else index + 1
+                name: str = dotted_at(tokens, at)
+                end: int = at + 2 * len(name.split(".")) - 1
+                if name == "":
+                    continue
+                if tokens.at(end) == "." and tokens.at(end + 1) == "*":
+                    file.wildcards.append(name)
+                else:
+                    file.imports.append(name)
+        # Kotlin also imports top-level properties and aliases.
+        if language == "kotlin":
+            for index in range(tokens.count):
+                word: str = tokens.text[index]
+                if word == "{":
+                    depth += 1
+                elif word == "}":
+                    depth -= 1
+                elif depth == 0 and (word == "val" or word == "var" or word == "typealias"):
+                    if tokens.is_word(index + 1) and tokens.at(index + 2) != ".":
+                        top.append(tokens.at(index + 1))
+        for symbol in found.symbols:
+            if symbol.parent == "":
+                top.append(symbol.name)
+        prefix: str = file.package + "." if file.package != "" else ""
+        for name in top:
+            self._declare(prefix + name, path)
+        file.names = referenced(found, language)
+        self.files.append(file)
+
+    def _resolve(self, name: str) -> list[str]:
+        """The files declaring `name`, or the type that holds the member or nested type `name`."""
+        parts: list[str] = name.split(".")
+        while len(parts) > 0:
+            key: str = ".".join(parts)
+            if key in self.declared:
+                return self.declared[key]
+            # Only members of a type are stripped, never package segments.
+            parts.pop()
+            if len(parts) == 0:
+                break
+            last: str = parts[len(parts) - 1]
+            if last == "" or last[0] < "A" or last[0] > "Z":
+                break
+        empty: list[str] = []
+        return empty
+
+    def link(self, edges: ImportEdges) -> None:
+        for file in self.files:
+            shadowed: set[str] = set()
+            for name in file.imports:
+                shadowed.add(name[name.rfind(".") + 1:])
+                targets: list[str] = self._resolve(name)
+                if len(targets) == 0:
+                    edges.unresolved += 1
+                edges.add_all(file.path, targets, "static")
+            prefix: str = file.package + "." if file.package != "" else ""
+            for word in file.names:
+                if word in shadowed:
+                    continue
+                if prefix + word in self.declared:
+                    same: list[str] = self.declared[prefix + word]
+                    edges.add_all(file.path, same, "inferred")
+                    continue
+                matched: list[str] = []
+                for package in file.wildcards:
+                    if package + "." + word in self.declared:
+                        matched.extend(self.declared[package + "." + word])
+                if len(matched) == 1:
+                    edges.add(file.path, matched[0], "inferred")

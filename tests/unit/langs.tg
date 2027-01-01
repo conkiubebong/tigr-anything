@@ -1,0 +1,291 @@
+"""Dart, Java, Kotlin, C# and C/C++ symbols and import edges.
+
+daomai run --path . --path modules tests/unit/langs.tg -- <tests/fixtures/langs>"""
+
+import sys
+import fs
+from anything.symbols.model import FileSymbols, Symbol
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.lexer import clike_tokens
+from anything.analysis.clike.read import read_clike
+from anything.analysis.clike.model import ImportEdges
+from anything.analysis.jvm.imports import JvmIndex
+from anything.analysis.csharp.imports import CsharpIndex
+from anything.analysis.dart.imports import DartIndex
+from anything.analysis.cpp.imports import CppIndex
+from anything.wire.json_wire import utf8_bytes
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def equal(actual: str, expected: str, label: str) -> None:
+    check(actual == expected, label + ": got [" + actual + "] expected [" + expected + "]")
+
+
+def read(source: str, language: str) -> FileSymbols:
+    data: list[int] = utf8_bytes(source)
+    tokens: Tokens = clike_tokens(data, language)
+    return read_clike(tokens, language)
+
+
+def outline(found: FileSymbols) -> str:
+    rows: list[str] = []
+    for symbol in found.symbols:
+        mark: str = "+" if symbol.visibility == "public" else "-"
+        rows.append(symbol.kind + " " + mark + symbol.qualified + " " + str(symbol.line) + "-" + str(symbol.end_line))
+    return "\n".join(rows)
+
+
+def symbol(found: FileSymbols, qualified: str) -> int:
+    for number in range(len(found.symbols)):
+        if found.symbols[number].qualified == qualified:
+            return number
+    raise ValueError("FAILED: missing " + qualified)
+
+
+def sample(fixtures: str, name: str, language: str, expected: list[str]) -> FileSymbols:
+    found: FileSymbols = read(fs.read_text(fixtures + "/" + name), language)
+    wanted: str = "\n".join(expected)
+    equal(outline(found), wanted, language + " outline")
+    return found
+
+
+def dart(fixtures: str) -> None:
+    found: FileSymbols = sample(fixtures, "sample.dart", "dart", [
+        "class +Cart 12-31",
+        "method +Cart.Cart 15-17",
+        "method +Cart.empty 18-18",
+        "method +Cart.add 20-26",
+        "method +Cart.total 28-28",
+        "method +Cart.total 29-29",
+        "method +Cart.operator== 30-30",
+        "enum +Color 33-39",
+        "method +Color.Color 36-36",
+        "method +Color.label 38-38",
+        "function +main 41-43"])
+    add: Symbol = found.symbols[symbol(found, "Cart.add")]
+    equal(add.params, "T item, {int count = 1}", "dart params")
+    equal(add.returns, "Future<void>", "dart returns")
+    equal(add.generics, "<K>", "dart generics")
+    check(add.is_async and add.body_hash != "", "dart async body")
+    equal(str(len(found.imports)), "4", "dart imports")
+
+
+def java(fixtures: str) -> None:
+    found: FileSymbols = sample(fixtures, "Sample.java", "java", [
+        "class +Sample 9-47",
+        "method +Sample.Sample 17-19",
+        "method +Sample.run 21-27",
+        "method -Sample.helper 29-29",
+        "method -Sample.size 31-31",
+        "interface -Sample.Visitor 33-35",
+        "method +Sample.Visitor.visit 34-34",
+        "enum -Sample.Mode 37-42",
+        "method -Sample.Mode.Mode 40-40",
+        "method -Sample.Mode.value 41-41",
+        "class -Sample.Point 44-46",
+        "method -Sample.Point.length 45-45"])
+    check(found.symbols[symbol(found, "Sample.size")].body_hash == "", "java abstract body")
+    equal(found.symbols[symbol(found, "Sample.helper")].returns, "<K> List<K>", "java returns")
+    equal(str(len(found.imports)), "4", "java imports")
+
+
+def kotlin(fixtures: str) -> None:
+    found: FileSymbols = sample(fixtures, "sample.kt", "kotlin", [
+        "class +Id 11-12",
+        "class +Box 14-34",
+        "method +Box.of 18-18",
+        "method +Box.constructor 21-21",
+        "method +Box.run 25-28",
+        "method +Box.load all 30-33",
+        "interface +Shape 36-38",
+        "method +Shape.area 37-37",
+        "enum +Color 40-44",
+        "method +Color.label 43-43",
+        "function +shout 46-48",
+        "function +main 50-52",
+        "class +Bytes 54-59",
+        "method +Bytes.size 58-58"])
+    equal(found.symbols[symbol(found, "shout")].receiver, "String", "kotlin receiver")
+    equal(found.symbols[symbol(found, "Box.load all")].returns, "List<T>", "kotlin returns")
+
+
+def csharp(fixtures: str) -> None:
+    found: FileSymbols = sample(fixtures, "Sample.cs", "csharp", [
+        "class +Sample 9-43",
+        "method +Sample.Sample 24-24",
+        "method +Sample.LoadAsync 26-32",
+        "method +Sample.ToString 34-34",
+        "method +Sample.Dispose 36-36",
+        "method +Sample.operator+ 38-38",
+        "class +Sample.Point 40-40",
+        "enum +Sample.Mode 42-42",
+        "interface +IRunner 45-48",
+        "method +IRunner.Run 47-47"])
+    equal(found.symbols[symbol(found, "Sample.LoadAsync")].params, "K key, int limit = 10", "csharp params")
+
+
+def cpp(fixtures: str) -> None:
+    found: FileSymbols = sample(fixtures, "sample.cpp", "cpp", [
+        "function +c_entry 19-19",
+        "struct +Point 22-25",
+        "method +Point.sum 24-24",
+        "class +Widget 27-42",
+        "method +Widget.Widget 29-29",
+        "method +Widget.operator== 32-32",
+        "method +Widget.get 33-37",
+        "method +Widget.~Widget 44-46",
+        "method +Widget.name 48-51",
+        "struct +Holder 62-64"])
+    equal(found.symbols[symbol(found, "Widget.name")].params, "int a", "cpp params")
+    equal(found.symbols[symbol(found, "Widget.get")].returns, "T", "cpp returns")
+
+
+def edges_text(edges: ImportEdges) -> str:
+    rows: list[str] = []
+    for number in range(len(edges.sources)):
+        rows.append(edges.sources[number] + " " + edges.targets[number] + " " + edges.provenance[number])
+    rows.sort()
+    return "\n".join(rows) + "\nunresolved " + str(edges.unresolved)
+
+
+def expect(edges: ImportEdges, rows: list[str], label: str) -> None:
+    wanted: str = "\n".join(rows)
+    equal(edges_text(edges), wanted, label)
+
+
+def put_jvm(index: JvmIndex, path: str, source: str, language: str) -> None:
+    data: list[int] = utf8_bytes(source)
+    index.add(path, data, language)
+
+
+def jvm_imports() -> None:
+    index: JvmIndex = JvmIndex()
+    put_jvm(index, "a/Main.java", "package p.a;\nimport p.b.Tool;\nimport static p.b.Maths.sum;\nimport p.c.*;\nimport java.util.List;\n// import p.b.Ghost;\nclass Main { Near n; Wide w; Ghost g; void Helper() { Helper(); } String s = \"Other\"; }\n", "java")
+    put_jvm(index, "a/Near.java", "package p.a;\nclass Near {}\n", "java")
+    put_jvm(index, "a/Other.java", "package p.a;\nclass Other {}\nclass Helper {}\n", "java")
+    put_jvm(index, "b/Tool.java", "package p.b;\npublic class Tool {}\n", "java")
+    put_jvm(index, "b/Maths.java", "package p.b;\npublic class Maths { public static int sum() { return 0; } }\n", "java")
+    put_jvm(index, "b/Ghost.java", "package p.b;\npublic class Ghost {}\n", "java")
+    put_jvm(index, "c/Wide.kt", "package p.c\nclass Wide\nfun spread() = 1\nval limit = 2\n", "kotlin")
+    put_jvm(index, "c/Use.kt", "package p.d\nimport p.c.spread\nimport p.c.limit\nfun go() = spread() + limit\n", "kotlin")
+    edges: ImportEdges = ImportEdges()
+    index.link(edges)
+    expect(edges, [
+        "a/Main.java a/Near.java inferred",
+        "a/Main.java b/Maths.java static",
+        "a/Main.java b/Tool.java static",
+        "a/Main.java c/Wide.kt inferred",
+        "c/Use.kt c/Wide.kt static",
+        "unresolved 1"], "jvm edges")
+
+
+def put_cs(index: CsharpIndex, path: str, source: str) -> None:
+    data: list[int] = utf8_bytes(source)
+    index.add(path, data)
+
+
+def cs_imports() -> None:
+    index: CsharpIndex = CsharpIndex()
+    put_cs(index, "Main.cs", "using A.Model;\nusing A.Other;\nusing static A.Util.Maths;\nnamespace A.App;\nclass Main { Near n; User u; Both b; Part p; void Log() { Log(); var x = n.Hidden; } }\n")
+    put_cs(index, "Near.cs", "namespace A { class Near {} }\n")
+    put_cs(index, "User.cs", "namespace A.Model { class User {} class Log {} class Hidden {} }\n")
+    put_cs(index, "Both1.cs", "namespace A.Model { class Both {} }\n")
+    put_cs(index, "Both2.cs", "namespace A.Other { class Both {} }\n")
+    put_cs(index, "Maths.cs", "namespace A.Util { static class Maths {} }\n")
+    put_cs(index, "Part1.cs", "namespace A.App { partial class Part {} }\n")
+    put_cs(index, "Part2.cs", "namespace A { namespace App { partial class Part {} } }\n")
+    edges: ImportEdges = ImportEdges()
+    index.link(edges)
+    expect(edges, [
+        "Main.cs Maths.cs static",
+        "Main.cs Near.cs inferred",
+        "Main.cs Part1.cs inferred",
+        "Main.cs Part2.cs inferred",
+        "Main.cs User.cs inferred",
+        "unresolved 0"], "csharp edges")
+
+
+def put_dart(index: DartIndex, path: str, source: str) -> None:
+    data: list[int] = utf8_bytes(source)
+    index.add(path, data)
+
+
+def dart_imports() -> None:
+    paths: list[str] = ["app/lib/main.dart", "app/lib/src/a.dart", "app/lib/io.dart", "app/lib/stub.dart", "app/lib/main.g.dart"]
+    index: DartIndex = DartIndex(paths)
+    index.add_pubspec("app/pubspec.yaml", "name: demo # app\ndependencies:\n  name: other\n")
+    put_dart(index, "app/lib/main.dart", "import 'dart:io';\nimport 'package:demo/src/a.dart' show A;\nimport 'stub.dart' if (dart.library.io) 'io.dart';\nimport 'package:http/http.dart';\nimport 'gone.dart';\n// import 'x.dart';\npart 'main.g.dart';\n")
+    put_dart(index, "app/lib/src/a.dart", "export '../io.dart';\nconst s = \"import 'stub.dart';\";\n")
+    put_dart(index, "app/lib/main.g.dart", "part of 'main.dart';\n")
+    edges: ImportEdges = ImportEdges()
+    index.link(edges)
+    expect(edges, [
+        "app/lib/main.dart app/lib/io.dart inferred",
+        "app/lib/main.dart app/lib/main.g.dart static",
+        "app/lib/main.dart app/lib/src/a.dart static",
+        "app/lib/main.dart app/lib/stub.dart inferred",
+        "app/lib/src/a.dart app/lib/io.dart static",
+        "unresolved 2"], "dart edges")
+
+
+def put_cpp(index: CppIndex, path: str, source: str) -> None:
+    data: list[int] = utf8_bytes(source)
+    index.add(path, data, "cpp")
+
+
+def cpp_imports() -> None:
+    paths: list[str] = ["src/a.cpp", "src/a.h", "include/lib/b.h", "x/dup.h", "y/dup.h", "src/c.h", "src/dead.h"]
+    index: CppIndex = CppIndex(paths)
+    put_cpp(index, "src/a.cpp", "#include \"a.h\"\n#include <lib/b.h>\n#include <vector>\n#include \"dup.h\"\n// #include \"c.h\"\n#if 0\n#include \"dead.h\"\n#endif\n#ifdef X\n#else\n  #  include \"c.h\"\n#endif\n")
+    edges: ImportEdges = ImportEdges()
+    index.link(edges)
+    expect(edges, [
+        "src/a.cpp include/lib/b.h inferred",
+        "src/a.cpp src/a.h static",
+        "src/a.cpp src/c.h inferred",
+        "unresolved 1"], "cpp edges")
+
+
+def fails(source: str, language: str) -> bool:
+    try:
+        read(source, language)
+    except ValueError as error:
+        del error
+        return True
+    return False
+
+
+def broken() -> None:
+    check(fails("class A { void f() { ", "java"), "unbalanced")
+    check(fails("var s = \"open", "dart"), "unterminated string")
+    check(fails("/* open", "cpp"), "unterminated comment")
+    check(fails("x = @\"open", "csharp"), "unterminated verbatim")
+    for language in ["java", "kotlin", "csharp", "dart", "c", "cpp"]:
+        # Truncated declarations must end the reading, not fault.
+        for source in ["", "class", "fun", "a(", "template<", "operator", "@", "x.", "::", "enum E", "x =", "get"]:
+            fails(source, language)
+
+
+def main() -> None:
+    fixtures: str = sys.argv[len(sys.argv) - 1]
+    dart(fixtures)
+    java(fixtures)
+    kotlin(fixtures)
+    csharp(fixtures)
+    cpp(fixtures)
+    jvm_imports()
+    cs_imports()
+    dart_imports()
+    cpp_imports()
+    for round in range(20):
+        broken()
+        cpp_imports()
+        java(fixtures)
+    print("langs ok")
+
+
+main()

@@ -5,16 +5,17 @@ The tool comes only from the TIGRGRAPH environment variable, so a caller cannot 
 which program runs."""
 
 from graph_host import environment_value, run_tool
-from scan_host import FsError, create_dir_all, exists, write_atomic
+from scan_host import FsError, create_dir_all, exists
 from tigr_json import JsonObject, parse_object
 from anything.index.build import build_graph
-from anything.index.jsonl import graph_jsonl, graph_summary
+from anything.index.jsonl import graph_summary
+from anything.index.store import write_graph_jsonl
 from anything.index.model import ProjectGraph
 from anything.process.core.result import ProcessResult
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanInventory, ScanOptions
 from anything.context.files import byte_size, project_root, state_path
-from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+from anything.wire.json_wire import json_string, utf8_line
 
 _TIMEOUT_MS: int = 600000
 _ANSWER_BYTES: int = 16777216
@@ -75,9 +76,7 @@ def graph_build(root: str, state: str) -> str:
         inventory: ScanInventory = scan_project(full, options)
         graph: ProjectGraph = build_graph(inventory)
         create_dir_all(folder)
-        records: str = graph_jsonl(graph)
-        data: list[int] = utf8_bytes(records)
-        write_atomic(input, data)
+        write_graph_jsonl(input, graph)
         summary = graph_summary(graph)
     except FsError as failure:
         raise ValueError(failure.text)

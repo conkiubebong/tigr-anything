@@ -15,6 +15,10 @@ _MAX_BYTES: int = 1048576
 
 def family_of(language: str) -> str:
     """Languages that can call each other by name."""
+    if language == "c" or language == "cpp":
+        return "cpp"
+    if language == "java" or language == "kotlin":
+        return "jvm"
     return "script" if script_language(language) else language
 
 
@@ -52,7 +56,7 @@ def _units(project: CallProject, source: SourceFile, found: FileSymbols) -> None
         project.units.append(unit)
 
 
-def _add(project: CallProject, path: str, language: str) -> None:
+def _add(project: CallProject, path: str, language: str, keep: bool) -> None:
     try:
         data: list[int] = read_range(project.root + "/" + path, 0, _MAX_BYTES + 1)
         if len(data) > _MAX_BYTES:
@@ -64,6 +68,10 @@ def _add(project: CallProject, path: str, language: str) -> None:
         source.partner = loose_brackets(tokens)
         project.files.append(source)
         _units(project, source, found)
+        if not keep:
+            empty: list[int] = []
+            source.data = empty
+            tokens.release()
     except ValueError as error:
         project.problems.append(path + ": " + str(error))
     except FsError as error:
@@ -80,8 +88,17 @@ def load_calls(root: str) -> CallProject:
 
 
 def inventory_calls(full: str, scanned: ScanInventory) -> CallProject:
-    """Every Tigr, Python, Rust, Go and script file of a scan with resolved calls. Vendor files,
+    """Every file of a language `symbol_language` accepts of a scan with resolved calls. Vendor files,
     installed modules and build output are left out."""
+    return _calls(full, scanned, True)
+
+
+def graph_calls(full: str, scanned: ScanInventory) -> CallProject:
+    """`inventory_calls` for a caller that needs the calls but not the file bytes: `data` and
+    `tokens.data` come back empty, which keeps a large project in far less memory."""
+    return _calls(full, scanned, False)
+
+def _calls(full: str, scanned: ScanInventory, keep: bool) -> CallProject:
     project: CallProject = CallProject(full)
     paths: list[str] = []
     manifests: list[str] = []
@@ -94,6 +111,6 @@ def inventory_calls(full: str, scanned: ScanInventory) -> CallProject:
             manifests.append(entry.path)
         if not symbol_language(entry.language) or entry.kind == "vendor" or entry.binary_content or entry.hash == "" or _skipped(entry.path):
             continue
-        _add(project, entry.path, entry.language)
+        _add(project, entry.path, entry.language, keep)
     link_calls(project, paths, manifests)
     return project

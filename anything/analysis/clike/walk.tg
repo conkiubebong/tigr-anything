@@ -1,0 +1,177 @@
+"""Declarations of Java, C#, Dart, C and C++. Lexical: macros are not expanded and bodies of
+functions are not searched for local declarations. C and C++ list definitions only."""
+
+from anything.symbols.model import Symbol
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.emit import Reader, emit, named
+from anything.analysis.clike.head import Head, read_head, angle_end
+from anything.analysis.clike.functions import visibility, read_function, read_getter, statement_end
+
+_ACCESS: str = " public private protected signals slots Q_SIGNALS Q_SLOTS "
+_OPENERS: str = " template namespace class struct enum union using typedef static inline extern auto void "
+
+
+def _macro(word: str) -> bool:
+    """`LIKE_THIS`: capitals with an underscore."""
+    return "_" in word and word.upper() == word and word.lower() != word
+
+
+def _annotations(reader: Reader, index: int, limit: int) -> int:
+    """The position after leading `@Name(...)`, `[...]` and C++ `[[...]]`."""
+    tokens: Tokens = reader.tokens
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == "@" and tokens.at(index + 1) != "interface" and tokens.is_word(index + 1):
+            index += 2
+            while tokens.at(index) == "." and tokens.is_word(index + 1):
+                index += 2
+            if tokens.at(index) == "(":
+                index = reader.partner[index] + 1
+        elif word == "[":
+            index = reader.partner[index] + 1
+        else:
+            break
+    return index
+
+
+def _type_name(reader: Reader, head: Head) -> int:
+    """The token naming the type declared at `head.type_at`, or -1."""
+    tokens: Tokens = reader.tokens
+    index: int = head.type_at + 1
+    if tokens.at(index) == "class" or tokens.at(index) == "struct":
+        index += 1
+    if reader.language != "c" and reader.language != "cpp":
+        if tokens.at(index) == "on" and tokens.at(head.type_at) == "extension":
+            index += 1
+        return index if tokens.is_word(index) else -1
+    # `class EXPORT_MACRO Name final : public Base`: the last word before the base list.
+    found: int = -1
+    while index < head.at:
+        word: str = tokens.text[index]
+        if word == ":" and tokens.at(index + 1) != ":" and tokens.at(index - 1) != ":":
+            break
+        if word == "<":
+            close: int = angle_end(tokens, reader.partner, index, head.at)
+            if close >= 0:
+                index = close
+        elif word == "(" or word == "[":
+            index = reader.partner[index]
+        elif tokens.is_word(index) and word != "final" and word != "sealed":
+            found = index
+        index += 1
+    return found
+
+
+def _type(reader: Reader, head: Head, first: int, scope: str, default: str, depth: int) -> bool:
+    """Record the type declared by `head` and its members; False when it declares none."""
+    tokens: Tokens = reader.tokens
+    word: str = tokens.text[head.type_at]
+    body: int = head.at if head.stop == "{" else -1
+    at: int = _type_name(reader, head)
+    name: str = tokens.text[at] if at >= 0 else ""
+    close: int = reader.partner[body] if body >= 0 else head.at
+    if name == "" and body >= 0:
+        # `typedef struct { ... } Name;`
+        for index in range(head.first, head.type_at):
+            if tokens.text[index] == "typedef" and tokens.is_word(close + 1):
+                name = tokens.text[close + 1]
+    if name == "":
+        return body >= 0
+    # A forward declaration or a variable of a struct type.
+    if body < 0 and (word != "record" or head.stop != ";"):
+        return False
+    kind: str = "class"
+    if word == "struct" or word == "union":
+        kind = "struct"
+    elif word == "enum":
+        kind = "enum"
+    elif word == "interface":
+        kind = "interface"
+    elif word == "mixin" and tokens.at(head.type_at + 1) != "class":
+        kind = "trait"
+    symbol: Symbol = named(reader, name, kind, scope)
+    symbol.visibility = visibility(reader, first, head.type_at, name, default)
+    if tokens.at(at + 1) == "<":
+        end: int = angle_end(tokens, reader.partner, at + 1, head.at + 1)
+        if end >= 0:
+            symbol.generics = tokens.between(at + 1, end + 1)
+    emit(reader, symbol, head.first, body, close)
+    if body < 0:
+        return True
+    start: int = body + 1
+    if kind == "enum":
+        if reader.language != "java" and reader.language != "dart":
+            return True
+        # Constants come first and look like calls; members follow the first `;`.
+        while start < close and tokens.text[start] != ";":
+            if tokens.text[start] == "(" or tokens.text[start] == "{" or tokens.text[start] == "[":
+                start = reader.partner[start]
+            start += 1
+    inner: str = "public" if word == "struct" or word == "union" or word == "interface" or reader.language == "dart" else "private"
+    walk(reader, start, close, symbol.qualified, inner, depth + 1)
+    return True
+
+
+def _member(reader: Reader, index: int, limit: int, scope: str, default: str, depth: int) -> int:
+    """Read the member at `index` and return the position after it."""
+    tokens: Tokens = reader.tokens
+    first: int = _annotations(reader, index, limit)
+    if first >= limit:
+        return limit
+    head: Head = read_head(tokens, reader.partner, first, limit, reader.language)
+    head.first = index
+    after: int = head.at + 1
+    if head.stop == "{":
+        after = reader.partner[head.at] + 1
+    elif head.stop == "=>":
+        after = statement_end(reader, head.at + 2, limit) + 1
+    elif head.stop == "":
+        after = head.at + 1
+    if head.stop == "{":
+        # A namespace or `extern "C"` block keeps the scope of its surroundings.
+        block: bool = tokens.at(head.at - 2) == "extern" and len(head.opens) == 0
+        for position in range(first, head.at):
+            if tokens.text[position] == "namespace":
+                block = True
+        if block:
+            walk(reader, head.at + 1, reader.partner[head.at], scope, default, depth + 1)
+            return after
+    if head.type_at >= 0 and (len(head.names) == 0 or head.names[0] <= head.type_at + 2 and reader.language != "c" and reader.language != "cpp"):
+        if tokens.text[head.type_at] != "namespace" and _type(reader, head, first, scope, default, depth):
+            return after
+    if len(head.names) > 0:
+        read_function(reader, head, first, scope, default)
+    elif reader.language == "dart" and (head.stop == "{" or head.stop == "=>"):
+        read_getter(reader, head, first, scope)
+    return after
+
+
+def walk(reader: Reader, index: int, limit: int, scope: str, default: str, depth: int) -> None:
+    """The members between two token positions of the type `scope`."""
+    if depth > 24:
+        reader.found.notes.append("declarations nested over 24 levels are not read")
+        return
+    tokens: Tokens = reader.tokens
+    access: str = default
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == ";" or word == "}" or word == ")" or word == "]" or word == ",":
+            index += 1
+            continue
+        if reader.language == "cpp" and " " + word + " " in _ACCESS:
+            colon: int = index + 1
+            while tokens.at(colon) in ["slots", "Q_SLOTS"]:
+                colon += 1
+            if tokens.at(colon) == ":" and tokens.at(colon + 1) != ":":
+                access = "public" if word == "public" else "private"
+                index = colon + 1
+                continue
+        # `BEGIN_NAMESPACE` alone on a line is no part of the declaration after it.
+        if (reader.language == "c" or reader.language == "cpp") and _macro(word) and index + 1 < limit and tokens.bol[index + 1]:
+            following_word: str = tokens.text[index + 1]
+            invocation: bool = following_word.upper() == following_word and tokens.at(index + 2) == "("
+            if _macro(following_word) or invocation or " " + following_word + " " in _OPENERS:
+                index += 1
+                continue
+        following: int = _member(reader, index, limit, scope, access, depth)
+        index = following if following > index else index + 1

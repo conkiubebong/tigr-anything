@@ -1,12 +1,14 @@
 """What each imported name of a file refers to, for the languages of the call graph."""
 
 import fs
+from scan_host import FsError, read_range
 from anything.analysis.go.scan import go_module_path
 from anything.analysis.javascript.resolve import ScriptIndex, ScriptTarget, read_script_config
 from anything.analysis.tigr.resolve import TigrIndex, TigrTarget
 from anything.symbols.lexer import Tokens, STRING, tokenize
 from anything.symbols.script import tokenize_script
 from anything.calls.model import CallProject, SourceFile
+from anything.scan.classify import is_sensitive
 from anything.wire.json_wire import utf8_bytes
 
 
@@ -356,14 +358,19 @@ def _rust(table: Imports, crates: _Crates, files: set[str], source: SourceFile) 
                 table.bind(path, tokens.at(number + 1), "module", targets, "")
 
 
-def _crate_name(text: str) -> str:
-    """The `name` of a Cargo package or library."""
+def crate_names(text: str) -> list[str]:
+    """The names code can use for the library of a `Cargo.toml`: the `[package]` name and
+    the `[lib]` name."""
+    names: list[str] = []
+    section: str = ""
     for line in text.split("\n"):
         clean: str = line.strip()
-        if clean.startswith("name") and "=" in clean and "\"" in clean:
+        if clean.startswith("["):
+            section = clean[:clean.find("]") + 1]
+        elif (section == "[package]" or section == "[lib]") and clean.startswith("name") and "=" in clean and "\"" in clean:
             value: str = clean[clean.find("\"") + 1:]
-            return value[:value.find("\"")].replace("-", "_")
-    return ""
+            names.append(value[:value.find("\"")].replace("-", "_"))
+    return names
 
 
 class ImportTables:
@@ -387,6 +394,8 @@ def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -
     modules: dict[str, str] = {}
     for manifest in manifests:
         folder: str = parent(manifest)
+        if is_sensitive(manifest):
+            continue
         try:
             text: str = fs.read_text(project.root + "/" + manifest)
             if manifest.endswith("go.mod"):
@@ -397,8 +406,8 @@ def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -
                 source_dir: str = join(folder, "src")
                 if join(source_dir, "lib.rs") in result.files or join(source_dir, "main.rs") in result.files:
                     result.crates.roots.append(source_dir)
-                    name: str = _crate_name(text)
-                    if name != "":
+                    names: list[str] = crate_names(text)
+                    for name in names:
                         result.crates.by_name[name] = source_dir
         except ValueError as error:
             project.problems.append(manifest + ": " + str(error))
@@ -412,13 +421,24 @@ def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -
                 result.table.go_dirs[directory] = []
             result.table.go_dirs[directory].append(source.path)
     for source in project.files:
+        # Rust reads no source text; the others do, so a released file is read again.
+        released: bool = source.family in ["script", "go", "python", "tigr"] and len(source.tokens.data) == 0 and source.size > 0
+        if released:
+            data: list[int] = []
+            try:
+                data = read_range(project.root + "/" + source.path, 0, source.size + 1)
+            except FsError as failure:
+                project.problems.append(source.path + ": " + failure.text)
+            if len(data) != source.size:
+                continue
+            source.tokens.data = data
         if source.family == "script":
             _script(result.table, script, source)
         elif source.family == "go":
             _go(result.table, source, modules)
         elif source.family == "rust":
             _rust(result.table, result.crates, result.files, source)
-        else:
+        elif source.family == "python" or source.family == "tigr":
             tokens: Tokens = source.tokens
             number: int = 0
             while number < tokens.count:
@@ -432,4 +452,7 @@ def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -
                     number = stop
                 else:
                     number += 1
+        if released:
+            empty: list[int] = []
+            source.tokens.data = empty
     return result

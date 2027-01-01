@@ -1,0 +1,25 @@
+"""Code languages the scanner has no name for, and what this toolkit can read of each one."""
+
+from anything.entry.roles import suffix_of
+
+
+def code_language(path: str, scanned: str) -> str:
+    """The language of a file: the scanner's answer, or one from the extension for code the
+    scanner calls `unsupported`."""
+    if scanned != "unsupported":
+        return scanned
+    table: dict[str, str] = {"dart": "dart", "swift": "swift", "m": "objective-c", "mm": "objective-c", "scala": "scala", "groovy": "groovy", "ex": "elixir", "exs": "elixir", "erl": "erlang", "hs": "haskell", "clj": "clojure", "r": "r", "jl": "julia", "pl": "perl", "fs": "fsharp", "vb": "vb", "cu": "cuda", "sol": "solidity", "nim": "nim", "d": "d", "ml": "ocaml"}
+    extension: str = suffix_of(path)
+    if extension in table:
+        return table[extension]
+    return scanned
+
+
+def unmapped(language: str) -> bool:
+    """True for a code language whose imports are not read, so the map has no edges for it."""
+    return language in ["swift", "objective-c", "scala", "groovy", "elixir", "erlang", "haskell", "clojure", "r", "julia", "perl", "fsharp", "vb", "cuda", "solidity", "nim", "d", "ocaml", "ruby", "php", "lua", "zig"]
+
+
+def finds_main(language: str) -> bool:
+    """True for an unmapped language whose `main` is still listed by `entries`."""
+    return language in ["swift", "objective-c", "zig"]

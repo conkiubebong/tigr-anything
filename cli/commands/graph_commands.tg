@@ -3,14 +3,15 @@
 `graph_host` (cli/windows or cli/linux) runs the tool; `scan_host` reads the project."""
 
 from anything.index.build import build_graph
-from anything.index.jsonl import graph_jsonl, graph_summary
+from anything.index.jsonl import graph_summary
+from anything.index.store import write_graph_jsonl
 from anything.index.model import ProjectGraph
 from anything.process.core.result import ProcessResult
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanInventory, ScanOptions
-from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+from anything.wire.json_wire import json_string, utf8_line
 from graph_host import environment_value, run_tool
-from scan_host import FsError, absolute, create_dir_all, exists, write_atomic
+from scan_host import FsError, absolute, create_dir_all, exists
 from tigr_json import JsonObject, parse_object
 
 GRAPH_USAGE: str = "       tigr-anything graph build <project-root> --state DIR [--tigrgraph PATH]\n       tigr-anything graph [query] node|neighbors|find|path|impact|sccs|stats|export --state DIR [--tigrgraph PATH] [tigrgraph arguments...]"
@@ -128,7 +129,7 @@ def _build(root: str, options: _Options) -> int:
     create_dir_all(state)
     input: str = state + "/graph.jsonl"
     database: str = state + "/graph.db"
-    write_atomic(input, utf8_bytes(graph_jsonl(graph)))
+    write_graph_jsonl(input, graph)
     result: ProcessResult = _run(tool, ["build", "--input", input, "--db", database, "--replace"])
     answer: str = _answer(result, "tigrgraph/build@1")
     _forward_stderr(result)

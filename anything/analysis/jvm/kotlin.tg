@@ -1,0 +1,240 @@
+"""Kotlin declarations. Statements need no `;`, so reading follows the `fun`, `class`,
+`interface`, `object` and `constructor` words; every other bracket group is skipped."""
+
+from anything.symbols.model import Symbol
+from anything.symbols.lexer import Tokens
+from anything.analysis.clike.emit import Reader, emit, named
+from anything.analysis.clike.head import angle_end
+
+_MODIFIERS: str = " public private protected internal open final abstract override suspend inline data sealed inner enum annotation companion operator infix external tailrec actual expect const lateinit value noinline crossinline "
+_DECLARES: str = " fun class interface object val var typealias constructor init package import "
+
+
+def _annotation(reader: Reader, index: int) -> int:
+    """The position after `@name(...)`, `@file:name` or `@get:[A B]`."""
+    tokens: Tokens = reader.tokens
+    index += 1
+    if tokens.at(index + 1) == ":" and tokens.at(index + 2) != ":":
+        index += 2
+    if tokens.at(index) == "[":
+        return reader.partner[index] + 1
+    index += 1
+    while tokens.at(index) == "." and tokens.is_word(index + 1):
+        index += 2
+    if tokens.at(index) == "<":
+        close: int = angle_end(tokens, reader.partner, index, tokens.count)
+        if close >= 0:
+            index = close + 1
+    if tokens.at(index) == "(" and not tokens.bol[index]:
+        return reader.partner[index] + 1
+    return index
+
+
+def _starts_declaration(tokens: Tokens, index: int) -> bool:
+    if not tokens.bol[index]:
+        return False
+    word: str = tokens.text[index]
+    return word == "@" or " " + word + " " in _DECLARES or " " + word + " " in _MODIFIERS
+
+
+def _continues(tokens: Tokens, index: int) -> bool:
+    """True when the line starting at `index` continues the expression before it."""
+    word: str = tokens.text[index]
+    before: str = tokens.at(index - 1)
+    if word in [".", "?", ":", "|", "&", "+", "-", "*", "/", "=", ")", "]", "else"]:
+        return True
+    return before in [".", "=", "+", "-", "*", "/", "&", "|", "(", ",", ":", "else"]
+
+
+def _expression_end(reader: Reader, index: int, limit: int) -> int:
+    """The last token of the expression that starts at `index`."""
+    tokens: Tokens = reader.tokens
+    start: int = index
+    while index < limit:
+        word: str = tokens.text[index]
+        if index > start and tokens.bol[index] and not _continues(tokens, index):
+            break
+        if word == ";" or word == "}":
+            break
+        if word == "(" or word == "[" or word == "{":
+            index = reader.partner[index]
+        index += 1
+    return index - 1
+
+
+def _body(reader: Reader, index: int, limit: int) -> int:
+    """The `{` or `=` that opens the body of a declaration whose header continues at `index`,
+    or the negated position after a declaration without one."""
+    tokens: Tokens = reader.tokens
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == "{" or word == "=":
+            return index
+        if word == "}" or word == ";" or _starts_declaration(tokens, index):
+            break
+        if word == "(" or word == "[":
+            index = reader.partner[index]
+        elif word == "<":
+            close: int = angle_end(tokens, reader.partner, index, limit)
+            if close >= 0:
+                index = close
+        index += 1
+    return -index
+
+
+def _visibility(tokens: Tokens, first: int, stop: int) -> str:
+    for index in range(first, stop):
+        word: str = tokens.text[index]
+        if word == "private" or word == "protected" or word == "internal":
+            return "private"
+    return "public"
+
+
+def _function(reader: Reader, first: int, at: int, limit: int, scope: str) -> int:
+    """`at` is the `fun` or `constructor` word; return the position after the declaration."""
+    tokens: Tokens = reader.tokens
+    constructor: bool = tokens.text[at] == "constructor"
+    index: int = at + 1
+    generics: str = ""
+    if tokens.at(index) == "<":
+        close: int = angle_end(tokens, reader.partner, index, limit)
+        if close < 0:
+            return at + 1
+        generics = tokens.between(index, close + 1)
+        index = close + 1
+    begin: int = index
+    open: int = -1
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == "(":
+            # `(A) -> B.name` starts with a function type; the parameter list follows a name.
+            if constructor or (index > begin and (tokens.is_word(index - 1) or tokens.text[index - 1] == ">")):
+                open = index
+                break
+            index = reader.partner[index]
+        elif word == "{" or word == "}" or word == "=":
+            break
+        index += 1
+    if open < 0:
+        return at + 1
+    name_at: int = open - 1
+    if not constructor and tokens.text[name_at] == ">":
+        return at + 1
+    name: str = "constructor" if constructor else tokens.text[name_at]
+    symbol: Symbol = named(reader, name, "method" if scope != "" else "function", scope)
+    if not constructor and name_at - 1 > begin and tokens.text[name_at - 1] == ".":
+        symbol.receiver = tokens.between(begin, name_at - 1)
+    close: int = reader.partner[open]
+    symbol.params = tokens.between(open + 1, close)
+    symbol.generics = generics
+    symbol.visibility = _visibility(tokens, first, at)
+    for position in range(first, at):
+        if tokens.text[position] == "suspend":
+            symbol.is_async = True
+    body: int = _body(reader, close + 1, limit)
+    stop: int = body if body > 0 else -body
+    if tokens.at(close + 1) == ":" and not constructor:
+        symbol.returns = tokens.between(close + 2, stop)
+    last: int = stop - 1
+    if body > 0 and tokens.text[body] == "{":
+        last = reader.partner[body]
+    elif body > 0:
+        last = _expression_end(reader, body + 1, limit)
+    emit(reader, symbol, first, body if body > 0 else -1, last)
+    return max(last + 1, at + 1)
+
+
+def _header(reader: Reader, index: int, limit: int) -> int:
+    """Past the generics and a written `constructor(...)`, which can start on its own line."""
+    tokens: Tokens = reader.tokens
+    if tokens.at(index) == "<":
+        close: int = angle_end(tokens, reader.partner, index, limit)
+        if close >= 0:
+            index = close + 1
+    cursor: int = index
+    while cursor < limit:
+        word: str = tokens.text[cursor]
+        if word == "constructor":
+            return reader.partner[cursor + 1] + 1 if tokens.at(cursor + 1) == "(" else index
+        if word == "@":
+            cursor = max(_annotation(reader, cursor), cursor + 1)
+        elif " " + word + " " in _MODIFIERS:
+            cursor += 1
+        else:
+            break
+    return index
+
+
+def _type(reader: Reader, first: int, at: int, limit: int, scope: str, depth: int) -> int:
+    tokens: Tokens = reader.tokens
+    word: str = tokens.text[at]
+    companion: bool = word == "object" and tokens.at(at - 1) == "companion"
+    named_here: bool = tokens.is_word(at + 1) and not tokens.bol[at + 1]
+    if not named_here and not companion:
+        return at + 1
+    body: int = _body(reader, _header(reader, at + (2 if named_here else 1), limit), limit)
+    brace: int = body if body > 0 and tokens.text[body] == "{" else -1
+    if companion:
+        # Members of a companion are called on the outer class.
+        if brace < 0:
+            return at + 1
+        walk_kotlin(reader, brace + 1, reader.partner[brace], scope, depth + 1)
+        return reader.partner[brace] + 1
+    name: str = tokens.text[at + 1]
+    kind: str = "interface" if word == "interface" else "class"
+    enum: bool = False
+    for position in range(first, at):
+        if tokens.text[position] == "enum":
+            enum = True
+            kind = "enum"
+    symbol: Symbol = named(reader, name, kind, scope)
+    symbol.visibility = _visibility(tokens, first, at)
+    if tokens.at(at + 2) == "<":
+        close: int = angle_end(tokens, reader.partner, at + 2, limit)
+        if close >= 0:
+            symbol.generics = tokens.between(at + 2, close + 1)
+    last: int = reader.partner[brace] if brace >= 0 else (body if body > 0 else -body) - 1
+    emit(reader, symbol, first, brace, last)
+    if brace >= 0:
+        start: int = brace + 1
+        if enum:
+            while start < last and tokens.text[start] != ";":
+                if tokens.text[start] == "(" or tokens.text[start] == "{" or tokens.text[start] == "[":
+                    start = reader.partner[start]
+                start += 1
+        walk_kotlin(reader, start, last, symbol.qualified, depth + 1)
+    return max(last + 1, at + 1)
+
+
+def walk_kotlin(reader: Reader, index: int, limit: int, scope: str, depth: int) -> None:
+    """The declarations between two token positions of the type `scope`."""
+    if depth > 24:
+        reader.found.notes.append("declarations nested over 24 levels are not read")
+        return
+    tokens: Tokens = reader.tokens
+    first: int = -1
+    while index < limit:
+        word: str = tokens.text[index]
+        if word == "@":
+            if first < 0:
+                first = index
+            index = max(_annotation(reader, index), index + 1)
+            continue
+        if " " + word + " " in _MODIFIERS and tokens.at(index + 1) != "=" and tokens.at(index + 1) != "(":
+            if first < 0:
+                first = index
+            index += 1
+            continue
+        start: int = first if first >= 0 else index
+        first = -1
+        before: str = tokens.at(index - 1)
+        if word == "fun" and tokens.at(index + 1) != "interface":
+            index = _function(reader, start, index, limit, scope)
+        elif word == "constructor" and scope != "" and before != "." and tokens.bol[start]:
+            index = _function(reader, start, index, limit, scope)
+        elif (word == "class" or word == "interface" or word == "object") and before != ":" and before != ".":
+            index = _type(reader, start, index, limit, scope, depth)
+        elif word == "{" or word == "(" or word == "[":
+            index = reader.partner[index] + 1
+        else:
+            index += 1

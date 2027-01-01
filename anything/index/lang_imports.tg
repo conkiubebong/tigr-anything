@@ -1,0 +1,85 @@
+"""`IMPORTS` edges of Dart, Java, Kotlin, C#, C and C++ files from the analyzers of
+`anything.analysis`. Secret files are never read."""
+
+import fs
+from scan_host import FsError, read_range
+from anything.scan.classify import is_sensitive
+from anything.index.model import LanguageCoverage, ProjectGraph
+from anything.analysis.clike.lexer import MAX_CLIKE_BYTES
+from anything.analysis.clike.model import ImportEdges
+from anything.analysis.jvm.imports import JvmIndex
+from anything.analysis.csharp.imports import CsharpIndex
+from anything.analysis.dart.imports import DartIndex
+from anything.analysis.cpp.imports import CppIndex
+
+
+def _record(graph: ProjectGraph, edges: ImportEdges, languages: dict[str, str], names: list[str]) -> None:
+    """Add the edges of one index; its unresolved imports count for the first of `names` present."""
+    for number in range(len(edges.sources)):
+        source: str = edges.sources[number]
+        if graph.add_edge("file:" + source, "file:" + edges.targets[number], "IMPORTS", edges.provenance[number]):
+            if source in languages:
+                graph.coverage[languages[source]].imports += 1
+    for name in names:
+        if name in graph.coverage:
+            graph.coverage[name].unresolved += edges.unresolved
+            return
+
+
+def add_clike_imports(graph: ProjectGraph, files: list[str], languages: list[str], pubspecs: list[str], paths: list[str]) -> None:
+    """`files[i]` is written in `languages[i]`, which must have a coverage entry. `pubspecs`
+    are the `pubspec.yaml` paths and `paths` every project file."""
+    jvm: JvmIndex = JvmIndex()
+    cs: CsharpIndex = CsharpIndex()
+    dart: DartIndex = DartIndex(paths)
+    cpp: CppIndex = CppIndex(paths)
+    for manifest in pubspecs:
+        if is_sensitive(manifest):
+            continue
+        try:
+            dart.add_pubspec(manifest, fs.read_text(graph.root + "/" + manifest))
+        except ValueError as error:
+            if "dart" in graph.coverage:
+                graph.coverage["dart"].errors.append(manifest + ": " + str(error))
+        except OSError as error:
+            if "dart" in graph.coverage:
+                graph.coverage["dart"].errors.append(manifest + ": " + str(error))
+    read: dict[str, str] = {}
+    for number in range(len(files)):
+        path: str = files[number]
+        if is_sensitive(path):
+            continue
+        language: str = languages[number]
+        coverage: LanguageCoverage = graph.coverage[language]
+        try:
+            data: list[int] = read_range(graph.root + "/" + path, 0, MAX_CLIKE_BYTES + 1)
+            if language == "java" or language == "kotlin":
+                jvm.add(path, data, language)
+            elif language == "csharp":
+                cs.add(path, data)
+            elif language == "dart":
+                dart.add(path, data)
+            else:
+                cpp.add(path, data, language)
+            coverage.analyzed += 1
+            read[path] = language
+        except ValueError as error:
+            coverage.errors.append(path + ": " + str(error))
+        except FsError as failure:
+            coverage.errors.append(path + ": " + failure.text)
+    jvm_edges: ImportEdges = ImportEdges()
+    jvm.link(jvm_edges)
+    jvm_names: list[str] = ["java", "kotlin"]
+    _record(graph, jvm_edges, read, jvm_names)
+    cs_edges: ImportEdges = ImportEdges()
+    cs.link(cs_edges)
+    cs_names: list[str] = ["csharp"]
+    _record(graph, cs_edges, read, cs_names)
+    dart_edges: ImportEdges = ImportEdges()
+    dart.link(dart_edges)
+    dart_names: list[str] = ["dart"]
+    _record(graph, dart_edges, read, dart_names)
+    cpp_edges: ImportEdges = ImportEdges()
+    cpp.link(cpp_edges)
+    cpp_names: list[str] = ["cpp", "c"]
+    _record(graph, cpp_edges, read, cpp_names)

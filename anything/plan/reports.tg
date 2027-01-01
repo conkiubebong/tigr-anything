@@ -2,6 +2,7 @@
 
 import fs
 from anything.record.comparison import Difference
+from anything.scan.classify import require_readable
 from anything.record.http_response import HttpResponseCapture, compare_http_response, decode_http_response
 from anything.analysis.go.project import GoPortPlan
 from anything.library.recording import read_i64_recording
@@ -153,6 +154,8 @@ def diff_report(failures: list[CaseMismatch]) -> str:
 
 def diff_http_responses(reference: str, candidate: str, head_only: bool) -> list[Difference]:
     """Read two complete saved HTTP responses and compare their semantic fields."""
+    require_readable(reference)
+    require_readable(candidate)
     for path in [reference, candidate]:
         if path == "" or not fs.exists(path) or fs.exists(path + "/"):
             raise ValueError("HTTP response file does not exist: " + path)

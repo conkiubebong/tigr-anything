@@ -3,6 +3,7 @@
 import fs
 from anything import GoCpuFunction, GoCpuReport, GoPortPlan, decode_go_cpu_profile
 from anything.wire.json_wire import json_string
+from anything.scan.classify import require_readable
 from cli.commands.portable_commands import go_cli_plan
 
 
@@ -41,6 +42,7 @@ def _frames_json(report: GoCpuReport, rows: list[GoCpuFunction]) -> str:
 
 def rank_go_profile(root: str, path: str, inventory: list[str]) -> int:
     """Read a local go tool pprof -raw file and print ranked JSON or raise ValueError."""
+    require_readable(path)
     if path == "" or "\0" in path or not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("expected a saved raw Go CPU profile")
     return go_profile_report(root, go_cli_plan(root, inventory), fs.read_text(path))

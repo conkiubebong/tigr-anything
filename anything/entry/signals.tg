@@ -41,6 +41,8 @@ def file_tags(lines: list[str], raw: list[str]) -> set[str]:
             modules.append(found)
         if "ListenAndServe" in line or "TcpListener::bind" in line or ".listen(" in line or "serve_forever(" in line or "app.run(" in line or "createServer(" in line:
             tags.add("server")
+        if "WebApplication.Create" in line or "embeddedServer(" in line or "SpringApplication.run" in line or "runApplication<" in line:
+            tags.add("server")
         if "createRoot(" in line or "createApp(" in line or "ReactDOM.render(" in line:
             tags.add("web")
         if "BrowserWindow(" in line or "UiDebugServer(" in line:
@@ -50,7 +52,7 @@ def file_tags(lines: list[str], raw: list[str]) -> set[str]:
         if "\"\"" in line and ("\"tools/list\"" in original or "\"tools/call\"" in original):
             tags.add("mcp")
     every: str = " ".join(modules)
-    if _names(every, ["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "kivy", "wx", "daomaiui", "eframe", "egui", "tauri", "iced", "gioui.org", "fyne.io", "electron"]):
+    if _names(every, ["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "kivy", "wx", "daomaiui", "eframe", "egui", "tauri", "iced", "gioui.org", "fyne.io", "electron", "package:flutter", "androidx", "android.app", "android.widget", "SwiftUI", "UIKit", "AppKit"]):
         tags.add("gui")
     if _names(every, ["flask", "fastapi", "uvicorn", "django", "aiohttp.web", "socketserver", "http.server", "express", "koa", "axum", "actix_web", "warp", "tigr_http"]):
         tags.add("server")

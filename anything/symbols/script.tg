@@ -193,6 +193,53 @@ def tokenize_script(data: list[int]) -> Tokens:
     return tokens
 
 
+def _starts(data: list[int], position: int, word: str) -> bool:
+    """`word`, in lower case ASCII, is written at `position` in any case."""
+    if position + len(word) > len(data):
+        return False
+    for index in range(len(word)):
+        byte: int = data[position + index]
+        if byte >= 65 and byte <= 90:
+            byte += 32
+        if byte != ord(word[index]):
+            return False
+    return True
+
+
+def script_blocks(data: list[int]) -> list[int]:
+    """The bytes of a `.vue` or `.svelte` file with everything outside its `<script>` blocks
+    turned into spaces. Offsets and line numbers stay those of the file."""
+    size: int = len(data)
+    result: list[int] = []
+    for byte in data:
+        result.append(byte if byte == 10 or byte == 13 else 32)
+    position: int = 0
+    while position < size:
+        if _starts(data, position, "<!--"):
+            position += 4
+            while position < size and not _starts(data, position, "-->"):
+                position += 1
+            continue
+        if not _starts(data, position, "<script") or position + 7 >= size or data[position + 7] not in [9, 10, 13, 32, 47, 62]:
+            position += 1
+            continue
+        position += 7
+        quote: int = 0
+        while position < size and (quote != 0 or data[position] != 62):
+            if data[position] == quote:
+                quote = 0
+            elif quote == 0 and (data[position] == 34 or data[position] == 39):
+                quote = data[position]
+            position += 1
+        if position < size and data[position - 1] == 47:
+            continue
+        position += 1
+        while position < size and not _starts(data, position, "</script"):
+            result[position] = data[position]
+            position += 1
+    return result
+
+
 def loose_brackets(tokens: Tokens) -> list[int]:
     """Partner of every bracket, or -1. A stray closer (JSX text) is ignored, and `}` closes
     through any unclosed `(` or `[`."""
@@ -256,7 +303,9 @@ def _type_end(tokens: Tokens, partner: list[int], index: int, arrow: bool) -> in
             return index
         if word == "{" and not arrow:
             before: str = tokens.at(index - 1)
-            if index != start and before not in [":", "|", "&", "<", ",", ">"]:
+            # `=> {` starts an object type; the `>` that closes `Observable<boolean>` does not.
+            typed: bool = before in [":", "|", "&", "<", ","] or (before == ">" and tokens.at(index - 2) == "=")
+            if index != start and not typed:
                 return index
         if word == "<":
             after: int = _angles(tokens, partner, index)
@@ -339,7 +388,7 @@ def _add(tokens: Tokens, found: FileSymbols, scopes: _Scopes, name: str, kind: s
             symbol.visibility = "public"
         elif tokens.text[index] == "async":
             symbol.is_async = True
-    if scopes.top() == "class" and tokens.text[first] != "private":
+    if scopes.top() == "class" and tokens.text[first] != "private" and not name.startswith("#"):
         symbol.visibility = "public"
     if body >= 0:
         content: list[int] = tokens.data[tokens.start[body]:symbol.end]
@@ -426,6 +475,36 @@ def _arrow(tokens: Tokens, partner: list[int], index: int, name: str, first: int
     symbol.is_async = symbol.is_async or is_async
     scopes.push(last, symbol.qualified, "fn")
     return body
+
+
+def _assigned(tokens: Tokens, partner: list[int], index: int, found: FileSymbols, scopes: _Scopes) -> int:
+    """A function given to `exports.name`, `module.exports.name` or `Type.prototype.name`.
+    Return the index to continue at, or -1 when the statement at `index` is none of these."""
+    word: str = tokens.text[index]
+    owner: str = ""
+    member: int = -1
+    if word == "exports":
+        member = index + 2
+    elif word == "module" and tokens.at(index + 2) == "exports" and tokens.at(index + 3) == ".":
+        member = index + 4
+    elif tokens.at(index + 2) == "prototype" and tokens.at(index + 3) == ".":
+        owner = word
+        member = index + 4
+    if member < 0 or not tokens.is_word(member) or tokens.at(member + 1) != "=":
+        return -1
+    name: str = tokens.at(member)
+    written: str = name if owner == "" else owner + "." + name
+    count: int = len(found.symbols)
+    after: int = _arrow(tokens, partner, member + 2, written, index, found, scopes)
+    if after < 0 or len(found.symbols) == count:
+        return -1
+    symbol: Symbol = found.symbols[count]
+    if owner != "":
+        symbol.name = name
+        symbol.parent = owner
+        symbol.kind = "method"
+    symbol.visibility = "public"
+    return after
 
 
 def _import(tokens: Tokens, partner: list[int], index: int, found: FileSymbols) -> int:
@@ -516,11 +595,23 @@ def read_script(tokens: Tokens) -> FileSymbols:
                     continue
             index += 2
             continue
+        if following == ".":
+            after: int = _assigned(tokens, partner, index, found, scopes)
+            if after >= 0:
+                index = after
+                continue
         inside: str = scopes.top()
-        if inside == "class" or inside == "object":
+        # A statement such as `if (x) {` is never the declaration of a method.
+        if (inside == "class" or inside == "object") and word not in ["if", "for", "while", "switch", "catch"]:
+            # `#name` is two tokens.
+            name: str = word
+            opening: int = index
+            if previous == "#":
+                name = "#" + word
+                opening = index - 1
             if following == "(" or following == "<":
-                if previous in ["{", "}", ";", ",", "async", "public", "private", "protected", "static", "override", "get", "set", "*", ")"] or tokens.bol[index]:
-                    after: int = _function(tokens, partner, index + 1, word, _first(tokens, index), found, scopes)
+                if tokens.at(opening - 1) in ["{", "}", ";", ",", "async", "public", "private", "protected", "static", "override", "get", "set", "*", ")"] or tokens.bol[opening]:
+                    after: int = _function(tokens, partner, index + 1, name, _first(tokens, opening), found, scopes)
                     if after >= 0:
                         index = after
                         continue
@@ -528,7 +619,7 @@ def read_script(tokens: Tokens) -> FileSymbols:
             if tokens.at(cursor) == "?" or tokens.at(cursor) == "!":
                 cursor += 1
             if tokens.at(cursor) == "=" or (inside == "object" and tokens.at(cursor) == ":"):
-                after: int = _arrow(tokens, partner, cursor + 1, word, _first(tokens, index), found, scopes)
+                after: int = _arrow(tokens, partner, cursor + 1, name, _first(tokens, opening), found, scopes)
                 if after >= 0:
                     index = after
                     continue

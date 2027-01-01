@@ -116,7 +116,24 @@ def _pyproject(found: list[EntryPoint], path: str, raw: list[str], files: set[st
         _entry(found, "app" if "gui" in raw[number] else "cli", path, raw, number, "high" if target != "" else "medium", target)
 
 
-def _android(found: list[EntryPoint], path: str, raw: list[str]) -> None:
+def _component(path: str, line: str, files: set[str]) -> str:
+    """The source file of the class `android:name` names, below the manifest's module."""
+    at: int = line.find("android:name=\"")
+    if at < 0:
+        return ""
+    name: str = line[at + 14:]
+    name = name[:name.find("\"")] if "\"" in name else ""
+    short: str = name[name.rfind(".") + 1:]
+    base: str = _folder(path)
+    matches: list[str] = []
+    for file in files:
+        if file.startswith(base) and (file.endswith("/" + short + ".kt") or file.endswith("/" + short + ".java")):
+            matches.append(file)
+    matches.sort()
+    return matches[0] if len(matches) > 0 and short != "" else ""
+
+
+def _android(found: list[EntryPoint], path: str, raw: list[str], files: set[str]) -> None:
     component: int = -1
     for number in range(len(raw)):
         line: str = raw[number]
@@ -126,7 +143,7 @@ def _android(found: list[EntryPoint], path: str, raw: list[str]) -> None:
                 _entry(found, "worker", path, raw, _line_of(raw, "android:name", number), "medium", "")
         if "android.intent.action.MAIN" in line:
             at: int = _line_of(raw, "android:name", component) if component >= 0 else number
-            _entry(found, "app", path, raw, at, "high", "")
+            _entry(found, "app", path, raw, at, "high", _component(path, raw[at], files))
 
 
 def _first(found: list[EntryPoint], path: str, raw: list[str], starts: list[str]) -> None:
@@ -150,7 +167,7 @@ def manifest_entries(path: str, raw: list[str], files: set[str]) -> list[EntryPo
     elif name == "pyproject.toml":
         _pyproject(found, path, raw, files)
     elif name == "androidmanifest.xml":
-        _android(found, path, raw)
+        _android(found, path, raw, files)
     elif name == "dockerfile" or name.startswith("dockerfile."):
         _first(found, path, raw, ["ENTRYPOINT", "CMD", "FROM"])
     elif name in ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]:

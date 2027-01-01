@@ -2,6 +2,7 @@
 
 import fs
 from anything.library.recording import _suite_name
+from anything.scan.classify import require_readable
 from anything.wire.json_wire import framed_object, json_text
 from tigr_json import JsonArray, JsonObject, parse_array
 
@@ -43,6 +44,7 @@ def _array(source: str) -> JsonArray:
 
 def read_library_manifest(path: str) -> list[UnitInvocation]:
     """Validate a nonempty manifest before starting any harness."""
+    require_readable(path)
     if not fs.exists(path) or fs.exists(path + "/"):
         raise ValueError("library manifest file does not exist: " + path)
     object: JsonObject = framed_object(fs.read_text(path))

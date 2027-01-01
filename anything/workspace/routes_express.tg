@@ -1,0 +1,273 @@
+"""Express routes, with the prefixes of `.use("/p", router)` joined across files."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, argument_end, closing, is_ident, is_punct, is_string
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.source import SourceFile
+
+_VERBS: list[str] = ["get", "post", "put", "delete", "patch", "route", "websocket", "all"]
+_SERVERS: list[str] = ["app", "router", "fastify", "server", "srv", "routes", "bp", "blueprint"]
+
+
+class _App:
+    """A router is keyed by file and variable name; `default` is what a file exports."""
+    files: set[str]
+    imports: dict[str, str]
+    exported: dict[str, str]
+    routers: set[str]
+    parents: dict[str, list[str]]
+    mounted: dict[str, list[str]]
+
+    def __init__(self) -> None:
+        self.files = set()
+        self.imports = {}
+        self.exported = {}
+        self.routers = set()
+        self.parents = {}
+        self.mounted = {}
+
+
+def _module(app: _App, importer: str, spec: str) -> str:
+    """The project file that an import specifier names, or ""."""
+    parts: list[str] = []
+    if spec.startswith("."):
+        folders: list[str] = importer.split("/")
+        for number in range(len(folders) - 1):
+            parts.append(folders[number])
+    elif spec.startswith("@/") or spec.startswith("~/"):
+        spec = spec[2:]
+    else:
+        return ""
+    for piece in spec.split("/"):
+        if piece == ".." and len(parts) > 0:
+            parts.pop()
+        elif piece != "." and piece != ".." and piece != "":
+            parts.append(piece)
+    base: str = "/".join(parts)
+    for ending in [".js", ".mjs", ".cjs"]:
+        if base.endswith(ending):
+            base = base[:len(base) - len(ending)]
+    for tail in ["", ".ts", ".js", ".tsx", ".mjs", ".cjs", ".mts", "/index.ts", "/index.js"]:
+        candidate: str = base + tail
+        if candidate in app.files:
+            return candidate
+        if "src/" + candidate in app.files:
+            return "src/" + candidate
+    return ""
+
+
+def _bindings(app: _App, source: SourceFile, start: int, end: int, module: str) -> None:
+    """`X`, `* as X`, `{ a, b as c }` or `{ a: c }` between `start` and `end`."""
+    tokens: list[Token] = source.tokens
+    braces: bool = False
+    number: int = start
+    while number < end:
+        if is_punct(tokens, number, "{"):
+            braces = True
+        elif is_punct(tokens, number, "}"):
+            braces = False
+        elif tokens[number].kind == IDENT and tokens[number].text not in ["as", "type"]:
+            symbol: str = tokens[number].text
+            alias: str = symbol
+            if (is_ident(tokens, number + 1, "as") or is_punct(tokens, number + 1, ":")) and number + 2 < end:
+                alias = tokens[number + 2].text
+                number += 2
+            app.imports[source.path + "\n" + alias] = module + "\n" + (symbol if braces else "default")
+        number += 1
+
+
+def _declarations(app: _App, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if is_ident(tokens, number, "import"):
+            cursor: int = number + 1
+            while cursor < len(tokens) and cursor < number + 60 and not is_ident(tokens, cursor, "from") and not is_punct(tokens, cursor, ";") and not is_punct(tokens, cursor, "("):
+                cursor += 1
+            if is_ident(tokens, cursor, "from") and is_string(tokens, cursor + 1):
+                module: str = _module(app, source.path, tokens[cursor + 1].text)
+                if module != "":
+                    _bindings(app, source, number + 1, cursor, module)
+        elif is_ident(tokens, number, "require") and is_punct(tokens, number + 1, "(") and is_string(tokens, number + 2) and is_punct(tokens, number - 1, "="):
+            module: str = _module(app, source.path, tokens[number + 2].text)
+            start: int = number - 2
+            while start >= 0 and not is_ident(tokens, start, "const") and not is_ident(tokens, start, "let") and not is_ident(tokens, start, "var"):
+                start -= 1
+            if module != "" and start >= 0:
+                _bindings(app, source, start + 1, number - 1, module)
+        elif (is_ident(tokens, number, "default") and is_ident(tokens, number - 1, "export")) or (is_ident(tokens, number, "exports") and is_ident(tokens, number - 2, "module")):
+            value: int = number + 1
+            if is_punct(tokens, value, "="):
+                value += 1
+            if value < len(tokens) and tokens[value].kind == IDENT and not is_punct(tokens, value + 1, "(") and not is_punct(tokens, value + 1, "."):
+                app.exported[source.path] = tokens[value].text
+        elif (is_ident(tokens, number, "Router") or is_ident(tokens, number, "express")) and is_punct(tokens, number + 1, "("):
+            name: str = _assigned(tokens, number)
+            if name != "":
+                app.routers.add(source.path + "\n" + name)
+
+
+def _assigned(tokens: list[Token], head: int) -> str:
+    """The variable that receives the chain starting at `head`, or `default` for an export."""
+    start: int = head
+    if is_punct(tokens, start - 1, "."):
+        start -= 2
+    if is_ident(tokens, start - 1, "new"):
+        start -= 1
+    if is_ident(tokens, start - 1, "default"):
+        return "default"
+    if not is_punct(tokens, start - 1, "="):
+        return ""
+    name: int = start - 2
+    if name >= 2 and is_punct(tokens, name - 1, ":"):
+        name -= 2
+    if name >= 0 and is_ident(tokens, name, "exports"):
+        return "default"
+    return tokens[name].text if name >= 0 and tokens[name].kind == IDENT else ""
+
+
+def _owner(tokens: list[Token], dot: int) -> str:
+    """The name a method chain hangs from, seen from the `.` at `dot`."""
+    if dot < 1:
+        return ""
+    if tokens[dot - 1].kind == IDENT:
+        return tokens[dot - 1].text
+    if not is_punct(tokens, dot - 1, ")"):
+        return ""
+    depth: int = 0
+    cursor: int = dot - 1
+    while cursor >= 0:
+        if is_punct(tokens, cursor, ")"):
+            depth += 1
+        elif is_punct(tokens, cursor, "("):
+            depth -= 1
+            if depth == 0:
+                break
+        cursor -= 1
+    if is_punct(tokens, cursor - 2, ".") and not is_ident(tokens, cursor - 1, "Router"):
+        return _owner(tokens, cursor - 2)
+    if is_ident(tokens, cursor - 1, "Router") or is_ident(tokens, cursor - 1, "express"):
+        return _assigned(tokens, cursor - 1)
+    return ""
+
+
+def _canonical(app: _App, key: str) -> str:
+    """Follow an import to its file, and `default` to the exported variable."""
+    if key in app.imports:
+        key = app.imports[key]
+    cut: int = key.find("\n")
+    file: str = key[:cut]
+    if key[cut + 1:] == "default" and file in app.exported:
+        name: str = file + "\n" + app.exported[file]
+        # the exported name may itself be imported: a re-export
+        return app.imports[name] if name in app.imports else name
+    return key
+
+
+def _mount(app: _App, child: str, parent: str, prefix: str) -> None:
+    if child == parent:
+        return
+    if child not in app.parents:
+        above: list[str] = []
+        mounted: list[str] = []
+        app.parents[child] = above
+        app.mounted[child] = mounted
+    app.parents[child].append(parent)
+    app.mounted[child].append(prefix)
+
+
+def _mounts(app: _App, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if not is_ident(tokens, number, "use") or not is_punct(tokens, number - 1, ".") or not is_punct(tokens, number + 1, "("):
+            continue
+        name: str = _owner(tokens, number - 1)
+        if name == "":
+            continue
+        parent: str = _canonical(app, source.path + "\n" + name)
+        limit: int = closing(tokens, number + 1)
+        cursor: int = number + 2
+        prefix: str = ""
+        if is_string(tokens, cursor) and tokens[cursor].text.startswith("/"):
+            prefix = tokens[cursor].text
+            while prefix.endswith("/"):
+                prefix = prefix[:len(prefix) - 1]
+            cursor = argument_end(tokens, cursor) + 1
+        while cursor < limit:
+            end: int = argument_end(tokens, cursor)
+            if is_ident(tokens, cursor, "require") and is_string(tokens, cursor + 2):
+                module: str = _module(app, source.path, tokens[cursor + 2].text)
+                if module != "":
+                    default: str = module + "\n" + "default"
+                    child: str = _canonical(app, default)
+                    _mount(app, child, parent, prefix)
+            elif tokens[cursor].kind == IDENT and end == cursor + 1:
+                local: str = source.path + "\n" + tokens[cursor].text
+                child: str = _canonical(app, local)
+                _mount(app, child, parent, prefix)
+            elif tokens[cursor].kind == IDENT and end == cursor + 3 and is_punct(tokens, cursor + 1, "."):
+                local: str = source.path + "\n" + tokens[cursor].text
+                if local in app.imports:
+                    target: str = app.imports[local]
+                    member: str = target[:target.find("\n")] + "\n" + tokens[cursor + 2].text
+                    _mount(app, member, parent, prefix)
+            cursor = end + 1
+
+
+def _prefixes(app: _App, key: str, depth: int) -> list[str]:
+    """Every prefix a router is reachable under, at most six."""
+    found: list[str] = []
+    if key in app.parents and depth < 6:
+        for number in range(len(app.parents[key])):
+            parent: str = app.parents[key][number]
+            above: list[str] = _prefixes(app, parent, depth + 1)
+            for prefix in above:
+                full: str = prefix + app.mounted[key][number]
+                if full not in found and len(found) < 6:
+                    found.append(full)
+    if len(found) == 0:
+        found.append("")
+    return found
+
+
+def _routes(space: Workspace, app: _App, project: int, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    for number in range(4, len(tokens)):
+        if not is_string(tokens, number) or not tokens[number].text.startswith("/"):
+            continue
+        if not is_punct(tokens, number - 1, "(") or not is_punct(tokens, number - 3, ".") or not is_punct(tokens, number + 1, ","):
+            # `.route("/x").get(…)` names the path without a handler
+            if not is_ident(tokens, number - 2, "route") or not is_punct(tokens, number - 3, "."):
+                continue
+        verb: str = tokens[number - 2].text
+        if verb not in _VERBS:
+            continue
+        name: str = _owner(tokens, number - 3)
+        local: str = source.path + "\n" + name
+        if name == "" or (name not in _SERVERS and local not in app.routers):
+            continue
+        key: str = _canonical(app, local)
+        prefixes: list[str] = _prefixes(app, key, 0)
+        for prefix in prefixes:
+            full: str = prefix + tokens[number].text
+            while len(full) > 1 and full.endswith("/"):
+                full = full[:len(full) - 1]
+            if len(full) < 2:
+                continue
+            protocol: str = "ws" if verb == "websocket" or full == "/ws" or full.startswith("/ws/") else "http"
+            confidence: str = "static" if prefix == "" else "inferred"
+            space.add(WsEndpoint(project, source.path, tokens[number].line, "listen", protocol, 0, full, confidence, "route"))
+
+
+def express_routes(space: Workspace, project: int, sources: list[SourceFile]) -> None:
+    app: _App = _App()
+    for source in sources:
+        if source.language == "js":
+            app.files.add(source.path)
+    for source in sources:
+        if source.language == "js":
+            _declarations(app, source)
+    for source in sources:
+        if source.language == "js":
+            _mounts(app, source)
+    for source in sources:
+        if source.language == "js" and not source.name.startswith("vite.config."):
+            _routes(space, app, project, source)

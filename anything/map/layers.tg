@@ -7,30 +7,37 @@ LAYERS: list[str] = ["ui", "ui-logic", "core", "platform"]
 LAYER_LABELS: list[str] = ["UI shell", "UI logic", "Core logic", "Platform / IO"]
 
 
-def _any(parts: list[str], names: list[str]) -> bool:
-    for part in parts:
-        if part in names:
-            return True
-    return False
+def _folder_layer(name: str, language: str) -> str:
+    if name in ["core", "domain", "logic", "engine", "model", "models"]:
+        return "core"
+    if name in ["ui", "widgets", "widget", "views", "view", "components", "screens", "pages", "layouts", "theme", "themes", "styles"]:
+        return "ui"
+    if name in ["platform", "windows", "linux", "macos", "android", "ios", "host", "hosts", "adapters", "ffi", "native", "io", "db", "storage", "drivers"]:
+        return "platform"
+    if name in ["features", "controllers", "viewmodel", "viewmodels", "handlers", "commands", "routes", "cli", "mcp"]:
+        return "ui-logic"
+    # State folders are interface logic in a front end and storage in a service.
+    if name in ["state", "store", "stores", "hooks"]:
+        return "ui-logic" if language in ["javascript", "typescript", "jsx", "tsx", "vue", "svelte", "tigr", "dart", "swift", "kotlin"] else "platform"
+    return ""
 
 
 def layer_of(path: str, language: str, tags: set[str]) -> str:
-    """One of `LAYERS`. Folder names decide before file types and imports."""
+    """One of `LAYERS`. The deepest folder that names a layer decides, then the file name,
+    the file type and the imports. A GUI file in a platform folder is still interface."""
     parts: list[str] = segments(path)
     parts.pop()
-    parts.append(stem_of(path))
-    if _any(parts, ["core", "domain", "logic", "engine", "model", "models"]):
-        return "core"
-    if _any(parts, ["platform", "windows", "linux", "macos", "android", "host", "hosts", "adapters", "ffi", "native", "io", "db", "storage", "drivers"]):
-        return "platform"
-    if _any(parts, ["features", "controllers", "viewmodel", "viewmodels", "handlers", "commands", "routes", "cli", "mcp"]):
-        return "ui-logic"
-    # State folders are interface logic in a front end and storage in a service.
-    if _any(parts, ["state", "store", "stores", "hooks"]):
-        return "ui-logic" if language in ["javascript", "typescript", "jsx", "tsx", "vue", "svelte", "tigr"] else "platform"
+    found: str = ""
+    index: int = len(parts) - 1
+    while found == "" and index >= 0:
+        found = _folder_layer(parts[index], language)
+        index -= 1
+    if found != "" and not (found == "platform" and "gui" in tags):
+        return found
+    named: str = _folder_layer(stem_of(path), language)
+    if named != "":
+        return named
     if language in ["html", "css", "scss", "vue", "svelte", "jsx", "tsx"] or "gui" in tags or "web" in tags:
-        return "ui"
-    if _any(parts, ["ui", "widgets", "views", "view", "components", "screens", "pages", "layouts", "theme", "themes", "styles"]):
         return "ui"
     if "io" in tags:
         return "platform"

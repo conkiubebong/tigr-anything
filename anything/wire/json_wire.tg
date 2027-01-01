@@ -45,6 +45,12 @@ def utf8_line(bytes: list[int]) -> str:
 def utf8_bytes(value: str) -> list[int]:
     """Encode Unicode scalar values as UTF-8 bytes."""
     result: list[int] = []
+    append_utf8(result, value)
+    return result
+
+
+def append_utf8(result: list[int], value: str) -> None:
+    """Add the UTF-8 bytes of `value` to `result`."""
     for char in value:
         code: int = ord(char)
         if code < 128:
@@ -56,7 +62,6 @@ def utf8_bytes(value: str) -> list[int]:
         else:
             result.extend([240 | (code >> 18), 128 | ((code >> 12) & 63),
                            128 | ((code >> 6) & 63), 128 | (code & 63)])
-    return result
 
 
 def framed_object(source: str) -> JsonObject:

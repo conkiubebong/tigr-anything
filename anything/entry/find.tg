@@ -7,12 +7,14 @@ from anything.scan.model import ScanFile, ScanInventory, ScanOptions
 from anything.entry.classify import entry_kind
 from anything.entry.compiled import compiled_start
 from anything.entry.deps import Deps, build_deps
+from anything.entry.languages import code_language, unmapped
 from anything.entry.manifests import manifest_entries
 from anything.entry.model import KINDS, EntryPoint, clip, padded
+from anything.entry.routes import next_root, route_kind, route_line
 from anything.entry.roles import ignored, role_of, runs_as_test
 from anything.entry.script_like import Start, script_start
 from anything.entry.source import Source, describe, mask_style, masked, raw_lines
-from anything.entry.web import WebStart, html_scripts, local_target, script_web_start
+from anything.entry.web import html_scripts, local_target, script_web_start
 
 _TEXT_LIMIT: int = 1048576
 
@@ -25,6 +27,7 @@ class Candidate:
     confidence: str
     weight: int
     shown: str
+    fixed: bool
 
     def __init__(self, path: str, line: int, text: str, confidence: str, weight: int, shown: str) -> None:
         self.path = path
@@ -33,6 +36,7 @@ class Candidate:
         self.confidence = confidence
         self.weight = weight
         self.shown = shown
+        self.fixed = False
 
 
 class Project:
@@ -42,6 +46,7 @@ class Project:
     sources: dict[str, Source]
     deps: Deps
     entries: list[EntryPoint]
+    unmapped: dict[str, list[str]]
 
     def __init__(self, root: str) -> None:
         self.root = root
@@ -49,23 +54,23 @@ class Project:
         self.sources = {}
         self.deps = Deps()
         self.entries = []
+        self.unmapped = {}
 
 
-def _start_of(file: ScanFile, raw: list[str], lines: list[str]) -> list[Candidate]:
+def _start_of(file: ScanFile, language: str, raw: list[str], lines: list[str]) -> list[Candidate]:
     found: list[Candidate] = []
-    language: str = file.language
     if language == "tigr" or language == "python":
         start: Start = script_start(lines, raw, file.path)
         if start.line > 0:
-            found.append(Candidate(file.path, start.line, clip(raw[start.line - 1], 100), start.confidence, start.weight, ""))
+            found.append(Candidate(file.path, start.line, clip(raw[start.line - 1], 100), start.confidence, start.weight, start.kind))
     elif language in ["javascript", "typescript", "jsx", "tsx", "vue", "svelte"]:
-        web: WebStart = script_web_start(lines, raw)
+        web: Start = script_web_start(lines, raw)
         if web.line > 0:
             found.append(Candidate(file.path, web.line, clip(raw[web.line - 1], 100), web.confidence, web.weight, web.kind))
     else:
         native: Start = compiled_start(language, lines, file.path)
         if native.line > 0:
-            found.append(Candidate(file.path, native.line, clip(raw[native.line - 1], 100), native.confidence, native.weight, ""))
+            found.append(Candidate(file.path, native.line, clip(raw[native.line - 1], 100), native.confidence, native.weight, native.kind))
     return found
 
 
@@ -77,36 +82,45 @@ def _test_line(lines: list[str]) -> int:
     return 0
 
 
+def _tag_text(line: str, source: str) -> str:
+    """The script tag that names `source`, not the start of a long line."""
+    at: int = line.find(source) if source != "" else -1
+    lower: str = line.lower()
+    start: int = lower[:at].rfind("<script") if at > 0 else lower.find("<script")
+    return clip(line[start:] if start > 0 else line, 100)
+
+
 def _page(project: Project, path: str, raw: list[str], all_files: set[str], links: list[str]) -> None:
+    """One entry per script a page loads from the project; else one for the page itself."""
     tags: list[str] = html_scripts(raw)
     name: str = path[path.rfind("/") + 1:].lower()
-    line: int = 1
-    target: str = ""
+    role: str = role_of(path)
+    kind: str = role if role != "" else "web"
+    confidence: str = "high" if name == "index.html" else "medium"
+    listed: set[str] = set()
     for item in tags:
         cut: int = item.find("\t")
         number: int = int(item[:cut])
-        named: str = local_target(path, item[cut + 1:], all_files)
-        if named != "":
-            links.append(path + "\t" + named)
-            if target == "":
-                target = named
-                line = number
-        elif line == 1 and target == "":
-            line = number
-    confidence: str = "low"
+        source: str = item[cut + 1:]
+        named: str = local_target(path, source, all_files)
+        if named == "" or named in listed:
+            continue
+        listed.add(named)
+        links.append(path + "\t" + named)
+        entry: EntryPoint = EntryPoint(kind, path, number, _tag_text(raw[number - 1], source), confidence)
+        entry.target = named
+        project.entries.append(entry)
+    if len(listed) > 0:
+        return
+    line: int = 1
     if len(tags) > 0:
-        confidence = "high" if name == "index.html" else "medium"
+        line = int(tags[0][:tags[0].find("\t")])
     elif name != "index.html":
         return
-    role: str = role_of(path)
-    text: str = ""
-    if line <= len(raw):
-        at: int = raw[line - 1].lower().find("<script")
-        text = clip(raw[line - 1][at:] if at > 0 else raw[line - 1], 100)
-    entry: EntryPoint = EntryPoint(role if role != "" else "web", path, line, text, confidence)
-    entry.target = target
-    project.entries.append(entry)
-
+    else:
+        confidence = "low"
+    text: str = _tag_text(raw[line - 1], "") if line <= len(raw) else ""
+    project.entries.append(EntryPoint(kind, path, line, text, confidence))
 
 def _near_tags(project: Project, path: str) -> set[str]:
     tags: set[str] = set()
@@ -142,7 +156,9 @@ def _settle(project: Project, candidates: list[Candidate]) -> None:
         if item.weight <= 20 and used:
             continue
         kind: str = role
-        if role == "":
+        if role == "" and item.fixed:
+            kind = item.shown
+        elif role == "":
             own: set[str] = project.sources[item.path].tags
             near: set[str] = _near_tags(project, item.path)
             kind = entry_kind(item.path, own, near, item.shown, item.weight)
@@ -202,26 +218,45 @@ def load_project(root: str) -> Project:
         kept.append(file)
         all_files.add(file.path)
         project.files.append(file.path)
+        named: str = code_language(file.path, file.language)
+        if unmapped(named):
+            if named not in project.unmapped:
+                project.unmapped[named] = []
+            project.unmapped[named].append(file.path)
     candidates: list[Candidate] = []
     declared: list[EntryPoint] = []
     links: list[str] = []
+    roots: list[str] = []
+    for file in kept:
+        base: str = file.path[file.path.rfind("/") + 1:]
+        if base == "package.json" or base.startswith("next.config."):
+            manifest: list[str] = raw_lines(project.root, file.path)
+            if next_root(file.path, manifest):
+                roots.append(file.path[:len(file.path) - len(base)])
     for file in kept:
         if file.note != "" or file.size > _TEXT_LIMIT or file.binary_content or file.kind == "generated":
             continue
-        style: str = mask_style(file.language)
+        language: str = code_language(file.path, file.language)
+        style: str = mask_style(language)
         raw: list[str] = []
         if style != "":
             raw = raw_lines(project.root, file.path)
             if len(raw) == 0:
                 continue
-            lines: list[str] = masked(raw, file.language)
-            project.sources[file.path] = describe(file.path, file.language, raw, lines)
-            found: list[Candidate] = _start_of(file, raw, lines)
+            lines: list[str] = masked(raw, language)
+            project.sources[file.path] = describe(file.path, language, raw, lines)
+            found: list[Candidate] = _start_of(file, language, raw, lines)
             role: str = role_of(file.path)
             if len(found) == 0 and role == "test" and runs_as_test(file.path):
                 at: int = _test_line(lines)
                 if at > 0:
                     found.append(Candidate(file.path, at, clip(raw[at - 1], 100), "medium", 50, ""))
+            route: str = route_kind(file.path, roots)
+            if route != "":
+                at: int = route_line(lines)
+                declared_route: Candidate = Candidate(file.path, at, clip(raw[at - 1], 100), "high", 100, route)
+                declared_route.fixed = True
+                found = [declared_route]
             for item in found:
                 candidates.append(item)
         elif file.language == "html":

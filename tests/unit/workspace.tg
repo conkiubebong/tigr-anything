@@ -153,6 +153,55 @@ def common_ports(work: str) -> None:
     check(len(space.links) == 1, "only one link: " + shown)
 
 
+def route(space: Workspace, path: str) -> bool:
+    for item in space.endpoints:
+        if item.kind == "listen" and item.path == path:
+            return True
+    return False
+
+
+def frameworks(work: str) -> None:
+    api: str = work + "/api"
+    put(api + "/app/main.py", "from app.api.main import api_router\nfrom app.config import settings\napp = FastAPI()\napp.include_router(api_router, prefix=settings.API_PREFIX)\n\n@app.get(\"\")\ndef root():\n    pass\n")
+    put(api + "/app/config.py", "class Settings:\n    API_PREFIX: str = \"/api\"\n")
+    put(api + "/app/api/main.py", "from app.api.routes import auth, items\nfrom .routes.tags import router as tags_router\napi_router = APIRouter()\napi_router.include_router(auth.router, tags=[\"a\"], prefix=\"/users\")\napi_router.include_router(items.router)\napi_router.include_router(tags_router, prefix=\"/tags\")\n")
+    put(api + "/app/api/routes/auth.py", "router = APIRouter()\n\n@router.post(\"/login\", name=\"login\")\ndef login():\n    pass\n")
+    put(api + "/app/api/routes/items.py", "router = APIRouter(prefix=\"/items\")\n\n@router.get(\"\")\ndef all():\n    pass\n\n@router.get(\n    \"/{item_id}\",\n)\ndef one():\n    pass\n")
+    put(api + "/app/api/routes/tags.py", "router = APIRouter()\n\n@router.get(path=\"/\")\ndef tags():\n    pass\n")
+    net: str = work + "/net"
+    put(net + "/Program.cs", "var app = builder.Build();\napp.MapGet(\"/todos\", () => db);\nvar admin = app.MapGroup(\"/admin\").WithTags(\"x\");\nadmin.MapPost(\"/reset\", Reset);\napp.MapGroup(\"/v1\").MapUsers();\napp.Run();\n")
+    put(net + "/Users.cs", "static class Api {\n    public static RouteGroupBuilder MapUsers(this IEndpointRouteBuilder routes) {\n        var group = routes.MapGroup(\"/users\");\n        group.MapGet(\"/{id:int}\", Get);\n        return group;\n    }\n}\n")
+    put(net + "/Properties/launchSettings.json", "{\n  \"profiles\": {\n    \"http\": {\n      \"applicationUrl\": \"https://localhost:7001;http://localhost:5007\"\n    }\n  }\n}\n")
+    roots: list[str] = [api, net]
+    space: Workspace = analyze_workspace(roots)
+    text: str = workspace_json(space)
+    for path in ["/", "/api/users/login", "/api/items", "/api/items/{item_id}", "/api/tags", "/todos", "/admin/reset", "/v1/users/{id:int}"]:
+        check(route(space, path), "route " + path + ": " + text)
+    check(not route(space, "/login"), "unprefixed route")
+    listens: int = 0
+    for item in space.endpoints:
+        if item.file == "Properties/launchSettings.json":
+            check(item.kind == "listen" and item.path == "" and (item.port == 7001 or item.port == 5007), "launch settings: " + text)
+            listens += 1
+    check(listens == 2, "two listen ports: " + text)
+
+
+def express(work: str) -> None:
+    api: str = work + "/express"
+    put(api + "/src/main.ts", "import express from 'express';\nimport routes from './app/routes/routes';\nconst legacy = require('./legacy');\nconst app = express();\napp.use(cors());\napp.use(routes);\napp.use(\"/old/\", auth, legacy);\napp.get('/', home);\n")
+    put(api + "/src/app/routes/routes.ts", "import { Router } from 'express';\nimport tagsController from './tag/tag.controller';\nimport { users as people } from './users';\nconst api = Router()\n  .use(tagsController)\n  .use('/people', people);\nexport default Router().use('/api', api);\n")
+    put(api + "/src/app/routes/tag/tag.controller.ts", "const router = Router();\nrouter.get('/tags', async (req, res) => {});\nexport default router;\n")
+    put(api + "/src/app/routes/users.ts", "export const users: Router = express.Router();\nusers.route('/:id').get(show);\n")
+    put(api + "/src/legacy.js", "const r = require('express').Router();\nconst router = express.Router();\nrouter.post('/login', login);\nmodule.exports = router;\n")
+    roots: list[str] = [api]
+    space: Workspace = analyze_workspace(roots)
+    text: str = workspace_json(space)
+    for path in ["/api/tags", "/api/people/:id", "/old/login"]:
+        check(route(space, path), "route " + path + ": " + text)
+    for path in ["/tags", "/login", "/:id", "/api"]:
+        check(not route(space, path), "unprefixed " + path + ": " + text)
+
+
 def main() -> None:
     if len(sys.argv) > 2 and sys.argv[1] == "--report":
         roots: list[str] = []
@@ -165,6 +214,8 @@ def main() -> None:
     addresses()
     two_projects(work)
     common_ports(work)
+    frameworks(work)
+    express(work)
     empty: list[str] = []
     status: int = workspace_command(empty)
     check(status == 2, "usage status")

@@ -97,6 +97,14 @@ def config_endpoints(space: Workspace, defs: Defs, project: int, source: SourceF
             continue
         key: str = pair[0]
         value: str = pair[1]
+        # .NET: the URLs a server listens on, `;` separated
+        named: str = key.lower()
+        if named == "applicationurl" or named == "aspnetcore_urls" or named == "urls" or (named == "url" and source.name.startswith("appsettings") and source.text.find("Kestrel") >= 0):
+            for part in value.split(";"):
+                listens: Address = parse_address(part)
+                if listens.scheme != "none" and listens.port > 0:
+                    space.add(WsEndpoint(project, source.path, number, "listen", "http", listens.port, "", "static", "config"))
+            continue
         address: Address = parse_address(value)
         if address.scheme != "none" and address.scheme != "":
             lowered: str = key.lower()

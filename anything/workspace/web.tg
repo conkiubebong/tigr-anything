@@ -18,26 +18,22 @@ def _route(space: Workspace, project: int, file: str, line: int, path: str, prot
 
 
 def _script_routes(space: Workspace, project: int, source: SourceFile) -> None:
-    """Express style `app.get("/x", handler)`, Python decorators and path comparisons."""
+    """Python path comparisons such as `self.path == "/x"`."""
     tokens: list[Token] = source.tokens
-    for number in range(len(tokens)):
+    for number in range(2, len(tokens)):
         if not is_string(tokens, number) or not tokens[number].text.startswith("/"):
             continue
         path: str = tokens[number].text
         protocol: str = "ws" if path == "/ws" or path.startswith("/ws/") else "http"
-        if is_punct(tokens, number - 1, "(") and number >= 4 and is_punct(tokens, number - 3, "."):
-            verb: str = tokens[number - 2].text
-            owner: str = tokens[number - 4].text
-            declared: bool = owner in _SERVERS and (verb in _VERBS or verb == "route" or verb == "websocket" or verb == "all" or verb == "use")
-            decorated: bool = number >= 5 and is_punct(tokens, number - 5, "@") and (verb in _VERBS or verb == "route" or verb == "websocket")
-            if decorated or (declared and source.language == "js" and is_punct(tokens, number + 1, ",")):
-                _route(space, project, source.path, tokens[number].line, path, "ws" if verb == "websocket" else protocol, "static")
-        elif source.language == "py" and is_punct(tokens, number - 1, "==") and number >= 2 and tokens[number - 2].text in ["path", "route"]:
+        if is_punct(tokens, number - 1, "==") and tokens[number - 2].text in ["path", "route"]:
             _route(space, project, source.path, tokens[number].line, path, protocol, "inferred")
 
 
 def route_endpoints(space: Workspace, project: int, source: SourceFile) -> None:
-    if source.language == "js" or source.language == "py":
+    # Express and .NET routes need the whole project, so they are read elsewhere
+    if source.language == "cs" or source.language == "js":
+        return
+    if source.language == "py":
         _script_routes(space, project, source)
         return
     result: LinkResult = LinkResult()
@@ -116,6 +112,8 @@ def _client_call(tokens: list[Token], number: int, language: str) -> bool:
         return True
     if lowered in ["request", "api", "req", "join", "websocket", "eventsource", "send", "call", "newrequest", "sendbeacon", "open", "ws"]:
         return owner not in _SERVERS
+    if language == "cs":
+        return lowered.endswith("async")
     # a script wrapper of any name; servers in other languages declare routes with literals
     return language == "js" and owner not in _SERVERS and lowered not in ["route", "push", "navigate", "replace", "split", "use", "redirect", "test", "match", "includes", "startswith"]
 
@@ -155,6 +153,9 @@ def request_endpoints(space: Workspace, defs: Defs, project: int, source: Source
             port: int = address.port
             confidence: str = "inferred"
             at: int = _callee(tokens, number)
+            # `app.Run("http://…")` and `UseUrls` say where a .NET server listens
+            if at >= 0 and source.language == "cs" and (tokens[at].text == "Run" or tokens[at].text == "UseUrls"):
+                continue
             if at >= 0:
                 lowered: str = tokens[at].text.lower()
                 if lowered in _VERBS or lowered == "fetch" or lowered == "websocket":
