@@ -1,0 +1,2 @@
+"""Bounded project, graph, symbol and context answers for agents. The facade does not import
+this package: it needs the `scan_host` and `graph_host` directories and tigr_json."""

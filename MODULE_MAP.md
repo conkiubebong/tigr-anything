@@ -18,6 +18,9 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 - A list literal passed to a function that compares with a chain such as `a <= x <= b`: use `and`.
 - A call result passed straight to `fs.write_bytes`: bind it to a local first.
 - A list built by a call or literal and passed on to code that reads `args[i]` inside a call argument of `mem.write_i64`: iterate the values instead. `cli/main.tg` and `cli/native.tg` also name the argument list before calling `main`.
+- `for x in f():` where `f` returns a new list of objects (`walk`): bind the list first. Lists of strings are freed.
+- A list literal argument whose parameter is read inside a `raise` expression or inside the arguments of a call that can raise (`check(ok, " ".join(args))`): build the string in a local first.
+- Constructors nested two deep passed straight to a function, `f(B(A([1])))`: bind the outer object first.
 
 ## Capabilities
 
@@ -43,6 +46,7 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | HTTP record, replay, flows, normalization and managed services | Native CLI `record-http`, `replay-http` and `-app` variants | `cli/commands/http_*.tg`, `cli/{linux,windows}/http_*.tg` |
 | Compare saved HTTP responses | CLI `diff-http` | `anything/record/http_response.tg`, `anything/plan/reports.tg` |
 | MCP tools over stdio | `tigr-anything-mcp` | `mcp/main.tg`, `mcp/session.tg`, `mcp/tools/` |
+| Bounded project, graph, symbol and context-packet answers | MCP `project_*`, `graph_*`, `symbol_*`, `context_packet` | `anything/context/`, `mcp/tools/context.tg` |
 | Python, Go and Rust unit adapters | `tigr-unit` | `adapters/`, `anything/wire/bridge_codec.tg` |
 | Portable toolkit bundle, built from the modules pinned in `tigr.modules.lock` | `packaging/build_portable.tg --modules DIR` (`bundle.tg`), checked by `tests/e2e/portable_toolkit.py` | `packaging/` |
 
@@ -91,6 +95,7 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | `anything/analysis/{tigr,javascript}/` | Import scanners and loader-like resolution. | See source |
 | `anything/analysis/{web,link}/` | HTML and CSS references, HTTP and WebSocket routes, JNI and embedded assets. | See source |
 | `anything/symbols/` | Lexer and symbol extraction; `engine` needs `scan_host`. | See source |
+| `anything/context/` | Bounded scan, symbol, graph and context-packet answers; needs `scan_host`, `graph_host` and `tigr_json`. | `anything.{scan,index,symbols}`, `anything.wire.json_wire` |
 | `anything/library/call.tg` | Separate unit-call metadata from the byte streams observed by a process runner. | `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/recording.tg` | Versioned reference suites for signed-integer library calls. | built-in `fs`, `anything.library.call`, `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/verify.tg` | Compare observed signed-integer calls at a library API boundary. | `anything.record.comparison`, `anything.record.replay` |
@@ -160,7 +165,8 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | `cli/windows/workflow_host.tg` | Native Windows actions for the port workflow. | `anything.process.windows.benchmark`, `anything.process.windows.cli`, `anything.process.windows.library`, `anything.process.windows.process`, `anything.process.windows.profile` |
 | `mcp/linux/mcp_stdin.tg` | Native glibc standard input for the MCP transport. | None |
 | `mcp/main.tg` | Read newline-delimited MCP requests from standard input. | `mcp_stdin`, `mcp.session`, `anything.wire.json_wire` |
-| `mcp/session.tg` | JSON-RPC lifecycle and read-only MCP tool dispatch. | built-in `fs`, `tigr_json`, `anything`, `anything.plan.reports`, `anything.wire.json_wire`, `anything.wire.toolkit_version`, `mcp.tools.go`, `mcp.tools.plan`, `mcp.tools.python`, `anything.wire.python_profile_json` |
+| `mcp/session.tg` | JSON-RPC lifecycle and MCP tool dispatch. | built-in `fs`, `tigr_json`, `anything`, `anything.plan.reports`, `anything.wire.json_wire`, `anything.wire.toolkit_version`, `mcp.tools.go`, `mcp.tools.plan`, `mcp.tools.python`, `anything.wire.python_profile_json`, `mcp.tools.context` |
+| `mcp/tools/context.tg` | Schemas and argument checks of the project, graph and symbol tools. | `anything.context`, `anything.symbols`, `mcp.tools.plan`, `tigr_json` |
 | `mcp/tools/go.tg` | Encode Go package graphs for MCP. | `anything`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |
 | `mcp/tools/plan.tg` | Shared inventory input for structured MCP port plans. | `tigr_json`, `anything.wire.json_wire` |
 | `mcp/tools/python.tg` | Encode Python-specific facts for MCP. | `anything`, `anything.wire.json_wire`, `anything.wire.port_plan_json` |

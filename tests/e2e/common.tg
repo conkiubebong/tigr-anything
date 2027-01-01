@@ -23,7 +23,9 @@ def run(program: str, arguments: list[str], cwd: str, timeout_ms: int) -> ProcRe
     command.timeout(timeout_ms)
     result: ProcResult = proc_run(command)
     check(result.started, "cannot run " + program + ": " + result.error)
-    check(not result.timed_out, "timed out: " + program + " " + " ".join(arguments))
+    # Built before the call: DaoMai 0.2.71 never frees a caller's list literal joined inside a raising call.
+    late: str = "timed out: " + program + " " + " ".join(arguments)
+    check(not result.timed_out, late)
     return result
 
 

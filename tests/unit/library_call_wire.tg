@@ -4,7 +4,9 @@ from anything import Capture, I64UnitCase, I64UnitOutcome, ProcessResult, encode
 
 
 def _observe(stdout: list[int], stderr: list[int]) -> I64UnitCase:
-    return observe_i64_process("unit", [10], ProcessResult("exit", 0, "", Capture(0, stdout, stderr)))
+    # Bound first: DaoMai 0.2.71 never frees nested constructors passed straight to a function.
+    process: ProcessResult = ProcessResult("exit", 0, "", Capture(0, stdout, stderr))
+    return observe_i64_process("unit", [10], process)
 
 
 def _reject(stdout: list[int]) -> None:

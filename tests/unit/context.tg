@@ -1,0 +1,113 @@
+"""Context packets, bounded project answers and graph queries against a real `tigrgraph`.
+
+daomai build tests/unit/context.tg --path . --path modules --path anything/scan/windows --path cli/windows -o context.exe
+TIGRGRAPH=<tigrgraph> ./context.exe tests/fixtures/context <work-dir>
+Use the `linux` directories on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import exists, remove_all
+from tigr_json import JsonObject, parse_object
+from anything.context.graph import GraphRequest, graph_build, graph_query
+from anything.context.packet import context_packet, is_test_path
+from anything.context.project import project_scan, project_summary, symbol_page
+from anything.context.files import byte_size, read_inside, project_root
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def refused_packet(root: str, state: str, identifier: str, label: str) -> None:
+    refused: bool = False
+    try:
+        context_packet(root, state, identifier, 4096)
+    except ValueError as error:
+        refused = True
+    check(refused, label)
+
+
+def refused_read(root: str, path: str) -> None:
+    refused: bool = False
+    try:
+        read_inside(root, path)
+    except ValueError as error:
+        refused = True
+    check(refused, "refused " + path)
+
+
+def field(document: str, name: str) -> str:
+    value: JsonObject = parse_object(document)
+    return value.raw(name, "")
+
+
+def rounds(root: str, state: str) -> None:
+    built: str = graph_build(root, state)
+    check("\"schema\":\"tigr-anything/graph-build@1\"" in built, "build")
+    check(exists(state + "/graph.db") and not exists(root + "/graph.db"), "only state is written")
+
+    packet: str = context_packet(root, state, "pkg/app.py::run", 16384)
+    check("return util.clamp(value, 10)" in packet, "source")
+    check("from pkg import util" in packet, "imports")
+    check("\"path\":\"pkg/util.py\"" in packet, "dependency")
+    check("pkg/util.py::clamp" in packet and "\"nameMentioned\":true" in packet, "signature")
+    check("function clamp(value: int, top: int) -> int" in packet, "signature text")
+    check("\"path\":\"tests/test_app.py\",\"depth\":1" in packet, "related test")
+    check("\"graphStale\":false" in packet and "\"method\":\"estimate" in packet, "fresh and estimated")
+    again: str = context_packet(root, state, "pkg/app.py::run", 16384)
+    check(packet == again, "deterministic")
+
+    small: str = context_packet(root, state, "pkg/app.py::run", 256)
+    check(field(small, "fingerprint") == field(packet, "fingerprint"), "fingerprint ignores the budget")
+    check(int(field(small, "usedBytes")) <= 256, "budget")
+    check("\"omitted\":0}" in packet and "\"omitted\":3" in small or "\"omitted\":2" in small, "omissions are counted")
+
+    go: str = context_packet(root, state, "cmd/cmd.go::Four", 16384)
+    check("lib/lib.go::Twice" in go, "go package dependency")
+    check("cmd/cmd_test.go" in go, "go package test")
+    leaf: str = context_packet(root, state, "lib/lib.go::Twice", 16384)
+    check("cmd/cmd_test.go" in leaf, "go reverse closure")
+
+    neighbors: GraphRequest = GraphRequest("neighbors")
+    neighbors.keys.append("file:pkg/app.py")
+    neighbors.direction = "out"
+    check("file:pkg/util.py" in graph_query(state, neighbors), "neighbors")
+    find: GraphRequest = GraphRequest("find")
+    find.kind = "file"
+    find.max_bytes = 4096
+    listed: str = graph_query(state, find)
+    check(byte_size(listed) <= 4096 and "\"total\":" in listed, "find is bounded")
+    impact: GraphRequest = GraphRequest("impact")
+    impact.keys.append("file:pkg/util.py")
+    impact.limit = 1
+    check("\"truncated\":true" in graph_query(state, impact), "impact pages")
+
+    check("\"page\":null" in project_scan(root, "", 0, 0, 32768), "summary only scan")
+    check("\"next\":1" in project_scan(root, "", 0, 1, 32768), "scan page")
+    summary: str = project_summary(root)
+    check("\"python\":4" in summary and "util.py" not in summary, "summary has no file names")
+    check("\"next\":2" in symbol_page(root, "", "", 0, 2, 32768), "symbol page")
+
+
+def main(fixture: str, work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    check(is_test_path("a/tests/x.py") and is_test_path("b_test.go") and is_test_path("w.spec.ts"), "test names")
+    check(not is_test_path("tests/fixtures/a.py") and not is_test_path("src/latest.py"), "not tests")
+    root: str = project_root(fixture)
+    try:
+        refused_read(root, "../context.tg")
+        refused_read(root, "pkg/../../context.tg")
+        refused_read(root, "C:/Windows/win.ini")
+        refused_read(root, "/etc/passwd")
+        refused_packet(root, work, "pkg/app.py::run", "no graph yet")
+        for round in range(3):
+            rounds(root, work)
+        refused_packet(root, work, "../x.py::run", "escaping ID")
+        refused_packet(root, work, "pkg/app.py::none", "unknown symbol")
+        print("context tests passed")
+    finally:
+        remove_all(work)
+
+
+count: int = len(sys.argv)
+main(sys.argv[count - 2], sys.argv[count - 1])

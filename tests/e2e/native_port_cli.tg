@@ -10,7 +10,8 @@ from pack_host import absolute, read_file
 
 
 def command(cli: str, code: int, arguments: list[str]) -> str:
-    output: str = expect(run(cli, arguments, ".", 45000), code, " ".join(arguments))
+    line: str = " ".join(arguments)
+    output: str = expect(run(cli, arguments, ".", 45000), code, line)
     print(output.strip())
     return output
 

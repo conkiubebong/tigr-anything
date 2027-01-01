@@ -1,0 +1,166 @@
+"""Schemas and argument checks of the project, graph and symbol tools."""
+
+from tigr_json import JsonObject
+from anything.context.graph import GraphRequest, graph_build, graph_query
+from anything.context.packet import context_packet
+from anything.context.project import project_scan, project_summary, symbol_page
+from anything.symbols.engine import symbol_context
+from anything.symbols.report import context_report
+from anything.context.files import byte_size, project_root
+from anything.wire.json_wire import json_text
+from mcp.tools.plan import path_array
+from scan_host import FsError
+
+
+CONTEXT_TOOLS: list[str] = ["project_scan", "project_summary", "graph_build", "graph_query", "graph_impact", "symbol_list", "symbol_context", "context_packet"]
+
+_TEXT: str = '{"type":"string"}'
+_OFFSET: str = '{"type":"integer","minimum":0,"default":0}'
+_PAGE: str = '{"type":"integer","minimum":1,"maximum":200,"default":50}'
+_BYTES: str = '{"type":"integer","minimum":4096,"maximum":262144,"default":32768}'
+
+
+def _tool_schema(name: str, description: str, properties: str, required: str, read_only: bool) -> str:
+    text: str = '{"name":"' + name + '","description":"' + description + '",'
+    text += '"inputSchema":{"type":"object","properties":{' + properties + '},"required":[' + required + '],"additionalProperties":false},'
+    return text + '"annotations":{"readOnlyHint":' + ("true" if read_only else "false") + '}}'
+
+
+def context_catalog() -> str:
+    """The tool objects of this module, comma separated."""
+    paging: str = ',"offset":' + _OFFSET + ',"limit":' + _PAGE + ',"maxBytes":' + _BYTES
+    root: str = '"root":' + _TEXT
+    state: str = '"state":' + _TEXT
+    tools: list[str] = []
+    tools.append(_tool_schema("project_scan", "Inventory a project: totals and one page of files. Writes a scan index only when state is given.", root + "," + state + paging, '"root"', False))
+    tools.append(_tool_schema("project_summary", "Compact file counts by language, kind and top directory.", root, '"root"', True))
+    tools.append(_tool_schema("graph_build", "Build the import graph of root into state. Needs TIGRGRAPH. Writes only state.", root + "," + state, '"root","state"', False))
+    query: str = state + ',"op":{"type":"string","enum":["neighbors","find","path","stats"]},"key":' + _TEXT + ',"to":' + _TEXT
+    query += ',"direction":{"type":"string","enum":["out","in","both"]},"kind":' + _TEXT + ',"name":' + _TEXT + ',"kinds":' + _TEXT
+    query += ',"maxDepth":{"type":"integer","minimum":0,"maximum":10000}' + paging
+    tools.append(_tool_schema("graph_query", "Query the graph in state. neighbors needs key; path needs key and to; find takes a node kind and a name part; keys look like file:src/a.py.", query, '"state","op"', True))
+    impact: str = state + ',"keys":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64},"maxDepth":{"type":"integer","minimum":0,"maximum":10000}' + paging
+    tools.append(_tool_schema("graph_impact", "What reaches these graph keys (reverse closure), with depth.", impact, '"state","keys"', True))
+    tools.append(_tool_schema("symbol_list", "One page of Tigr, Python, Rust and Go declarations.", root + ',"file":' + _TEXT + ',"name":' + _TEXT + paging, '"root"', True))
+    context: str = root + ',"id":' + _TEXT + ',"maxBytes":{"type":"integer","minimum":1,"maximum":65536,"default":16384}'
+    tools.append(_tool_schema("symbol_context", "Source of one symbol and the imports of its file. maxBytes bounds source plus imports.", context, '"root","id"', True))
+    packet: str = root + "," + state + ',"id":' + _TEXT + ',"budgetBytes":{"type":"integer","minimum":256,"maximum":65536,"default":16384}'
+    tools.append(_tool_schema("context_packet", "Symbol source, imports, signatures of directly imported files and related test files from the graph, cut to a byte budget.", packet, '"root","state","id"', True))
+    return ",".join(tools)
+
+
+def _check(args: JsonObject, allowed: str, required: str) -> None:
+    names: list[str] = allowed.split(" ")
+    for key in args.values:
+        if key not in names:
+            raise ValueError("unknown argument " + key)
+    needed: list[str] = required.split(" ")
+    for key in needed:
+        if not args.has(key):
+            raise ValueError("missing argument " + key)
+
+
+def _string(args: JsonObject, key: str) -> str:
+    if not args.has(key):
+        return ""
+    value: str = json_text(args.raw(key, ""))
+    if value == "" or "\0" in value:
+        raise ValueError("expected non-empty text for " + key)
+    return value
+
+
+def _number(args: JsonObject, key: str, fallback: int, minimum: int, maximum: int) -> int:
+    if not args.has(key):
+        return fallback
+    token: str = args.raw(key, "")
+    valid: bool = token != "" and len(token) <= 10
+    for char in token:
+        if char < "0" or char > "9":
+            valid = False
+    value: int = int(token) if valid else -1
+    if not valid or value < minimum or value > maximum:
+        raise ValueError(key + " must be an integer from " + str(minimum) + " to " + str(maximum))
+    return value
+
+
+def _query(args: JsonObject) -> str:
+    _check(args, "state op key to direction kind name kinds offset limit maxDepth maxBytes", "state op")
+    op: str = _string(args, "op")
+    allowed: str = ""
+    required: str = "state op"
+    if op == "neighbors":
+        allowed = "state op key direction kinds offset limit maxBytes"
+        required = "state op key"
+    elif op == "find":
+        allowed = "state op kind name offset limit maxBytes"
+    elif op == "path":
+        allowed = "state op key to kinds maxDepth maxBytes"
+        required = "state op key to"
+    elif op == "stats":
+        allowed = "state op maxBytes"
+    else:
+        raise ValueError("op must be neighbors, find, path or stats")
+    _check(args, allowed, required)
+    request: GraphRequest = GraphRequest(op)
+    if args.has("key"):
+        request.keys.append(_string(args, "key"))
+    if args.has("to"):
+        request.keys.append(_string(args, "to"))
+    request.direction = _string(args, "direction")
+    if request.direction not in ["", "out", "in", "both"]:
+        raise ValueError("direction must be out, in or both")
+    request.kind = _string(args, "kind")
+    request.name = _string(args, "name")
+    request.kinds = _string(args, "kinds")
+    _paging(args, request)
+    return graph_query(_string(args, "state"), request)
+
+
+def _paging(args: JsonObject, request: GraphRequest) -> None:
+    request.offset = _number(args, "offset", 0, 0, 2147483647)
+    request.limit = _number(args, "limit", 50, 1, 200)
+    request.max_depth = _number(args, "maxDepth", -1, 0, 10000)
+    request.max_bytes = _number(args, "maxBytes", 32768, 4096, 262144)
+
+
+def _symbol_context(args: JsonObject) -> str:
+    _check(args, "root id maxBytes", "root id")
+    root: str = project_root(_string(args, "root"))
+    limit: int = _number(args, "maxBytes", 16384, 1, 65536)
+    try:
+        return context_report(symbol_context(root, _string(args, "id"), limit))
+    except FsError as failure:
+        raise ValueError(failure.text)
+
+
+def context_tool(name: str, args: JsonObject) -> str:
+    """The JSON document of one tool call. Raise ValueError for bad arguments or input."""
+    if name == "project_scan":
+        _check(args, "root state offset limit maxBytes", "root")
+        return project_scan(_string(args, "root"), _string(args, "state"), _number(args, "offset", 0, 0, 2147483647),
+                            _number(args, "limit", 50, 1, 200), _number(args, "maxBytes", 32768, 4096, 262144))
+    if name == "project_summary":
+        _check(args, "root", "root")
+        return project_summary(_string(args, "root"))
+    if name == "graph_build":
+        _check(args, "root state", "root state")
+        return graph_build(_string(args, "root"), _string(args, "state"))
+    if name == "graph_query":
+        return _query(args)
+    if name == "graph_impact":
+        _check(args, "state keys offset limit maxDepth maxBytes", "state keys")
+        request: GraphRequest = GraphRequest("impact")
+        request.keys = path_array(args.raw("keys", ""))
+        if len(request.keys) == 0 or len(request.keys) > 64:
+            raise ValueError("keys takes 1 to 64 graph keys")
+        _paging(args, request)
+        return graph_query(_string(args, "state"), request)
+    if name == "symbol_list":
+        _check(args, "root file name offset limit maxBytes", "root")
+        return symbol_page(_string(args, "root"), _string(args, "file"), _string(args, "name"),
+                           _number(args, "offset", 0, 0, 2147483647), _number(args, "limit", 50, 1, 200),
+                           _number(args, "maxBytes", 32768, 4096, 262144))
+    if name == "symbol_context":
+        return _symbol_context(args)
+    _check(args, "root state id budgetBytes", "root state id")
+    return context_packet(_string(args, "root"), _string(args, "state"), _string(args, "id"), _number(args, "budgetBytes", 16384, 256, 65536))

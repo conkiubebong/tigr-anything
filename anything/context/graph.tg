@@ -1,0 +1,152 @@
+"""Build the project graph in a state directory and ask `tigrgraph` about it.
+
+Needs `scan_host` (`--path anything/scan/<os>`) and `graph_host` (`--path cli/<os>`).
+The tool comes only from the TIGRGRAPH environment variable, so a caller cannot choose
+which program runs."""
+
+from graph_host import environment_value, run_tool
+from scan_host import FsError, create_dir_all, exists, write_atomic
+from tigr_json import JsonObject, parse_object
+from anything.index.build import build_graph
+from anything.index.jsonl import graph_jsonl, graph_summary
+from anything.index.model import ProjectGraph
+from anything.process.core.result import ProcessResult
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.context.files import byte_size, project_root, state_path
+from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+
+_TIMEOUT_MS: int = 600000
+_ANSWER_BYTES: int = 16777216
+
+
+def graph_tool() -> str:
+    """The `tigrgraph` 0.1.x executable named by TIGRGRAPH."""
+    path: str = environment_value("TIGRGRAPH")
+    if path == "" or not exists(path):
+        raise ValueError("tigrgraph not found: set TIGRGRAPH to the executable before starting the server")
+    args: list[str] = ["--version"]
+    text: str = _run(path, args)
+    answer: JsonObject = parse_object(text, _ANSWER_BYTES)
+    version: str = answer.text("version", "")
+    if answer.text("schema", "") != "tigrgraph/version@1" or not version.startswith("0.1."):
+        raise ValueError("unsupported tigrgraph: this server needs 0.1.x")
+    return path
+
+
+def _run(tool: str, args: list[str]) -> str:
+    result: ProcessResult = run_tool(tool, args, _TIMEOUT_MS)
+    if result.kind != "exit":
+        raise ValueError("cannot run tigrgraph: " + result.kind + " " + result.operation + " " + str(result.code))
+    return utf8_line(result.capture.stdout).strip()
+
+
+def graph_answer(tool: str, args: list[str]) -> str:
+    """The answer document of `args[0]`. Raise ValueError for an error answer."""
+    text: str = _run(tool, args)
+    answer: JsonObject = parse_object(text, _ANSWER_BYTES)
+    if answer.has("error"):
+        detail: JsonObject = parse_object(answer.raw("error", "{}"), _ANSWER_BYTES)
+        raise ValueError("tigrgraph: " + detail.text("message", "failed"))
+    if answer.text("schema", "") != "tigrgraph/" + args[0] + "@1":
+        raise ValueError("unsupported tigrgraph answer")
+    return text
+
+
+def graph_database(state: str) -> str:
+    """The database `graph_build` or `graph build` wrote into `state`."""
+    database: str = state_path(state) + "/graph.db"
+    if not exists(database):
+        raise ValueError("no graph in the state directory; run graph_build first")
+    return database
+
+
+def graph_build(root: str, state: str) -> str:
+    """Scan `root`, extract its graph and load it into `state`. Writes only under `state`."""
+    full: str = project_root(root)
+    folder: str = state_path(state)
+    tool: str = graph_tool()
+    options: ScanOptions = ScanOptions()
+    options.state_dir = folder
+    input: str = folder + "/graph.jsonl"
+    database: str = folder + "/graph.db"
+    summary: str = ""
+    try:
+        inventory: ScanInventory = scan_project(full, options)
+        graph: ProjectGraph = build_graph(inventory)
+        create_dir_all(folder)
+        records: str = graph_jsonl(graph)
+        data: list[int] = utf8_bytes(records)
+        write_atomic(input, data)
+        summary = graph_summary(graph)
+    except FsError as failure:
+        raise ValueError(failure.text)
+    args: list[str] = ["build", "--input", input, "--db", database, "--replace"]
+    graph_answer(tool, args)
+    text: str = "{\"schema\":\"tigr-anything/graph-build@1\",\"root\":" + json_string(full)
+    return text + ",\"database\":" + json_string(database) + "," + summary + "}"
+
+
+class GraphRequest:
+    """One read-only graph question. Empty texts and a negative depth are left out."""
+    op: str
+    keys: list[str]
+    direction: str
+    kinds: str
+    kind: str
+    name: str
+    offset: int
+    limit: int
+    max_depth: int
+    max_bytes: int
+
+    def __init__(self, op: str) -> None:
+        self.op = op
+        self.keys = []
+        self.direction = ""
+        self.kinds = ""
+        self.kind = ""
+        self.name = ""
+        self.offset = 0
+        self.limit = 50
+        self.max_depth = -1
+        self.max_bytes = 32768
+
+
+def _arguments(request: GraphRequest, database: str, limit: int) -> list[str]:
+    args: list[str] = [request.op, "--db", database]
+    paged: bool = request.op == "neighbors" or request.op == "find" or request.op == "impact"
+    if paged:
+        args.append("--offset=" + str(request.offset))
+        args.append("--limit=" + str(limit))
+    if request.direction != "":
+        args.append("--direction=" + request.direction)
+    if request.kinds != "":
+        args.append("--kinds=" + request.kinds)
+    if request.kind != "":
+        args.append("--kind=" + request.kind)
+    if request.name != "":
+        args.append("--name=" + request.name)
+    if request.max_depth >= 0:
+        args.append("--max-depth=" + str(request.max_depth))
+    if len(request.keys) > 0:
+        # Keys follow `--`, so a key cannot be read as an option.
+        args.append("--")
+        for key in request.keys:
+            args.append(key)
+    return args
+
+
+def graph_query(state: str, request: GraphRequest) -> str:
+    """The `tigrgraph/<op>@1` document. Pages shrink until it fits `max_bytes`."""
+    database: str = graph_database(state)
+    tool: str = graph_tool()
+    limit: int = request.limit
+    while True:
+        args: list[str] = _arguments(request, database, limit)
+        text: str = graph_answer(tool, args)
+        if byte_size(text) <= request.max_bytes:
+            return text
+        if limit <= 1 or request.op == "path" or request.op == "stats":
+            raise ValueError("the answer does not fit in maxBytes=" + str(request.max_bytes) + "; raise maxBytes or lower limit or maxDepth")
+        limit = limit // 2

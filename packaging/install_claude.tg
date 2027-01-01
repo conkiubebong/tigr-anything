@@ -15,7 +15,7 @@ import time
 
 from tigr_json_value import SjVal, sj_struct, sj_map, sj_arr, sj_str, sj_set, sj_push, sj_get
 from proc_command import ProcCommand, ProcResult
-from tigrfs.types import FsError, FILE_DIR
+from tigrfs.types import FsError, WalkEntry, FILE_DIR
 from bundle import BuildArgs, Bundle, build_bundle, parse_options, under, load_json, json_bytes, run_checked, copy_tree
 from pack_host import TARGET, EXE_SUFFIX, SEPARATOR, default_data_root, exists, is_dir, is_file, write_file, write_text, create_dir_all, walk, remove_file, remove_dir, remove_all, rename_path, copy_file, make_temp_dir, temp_dir, absolute, path_join, path_dir, set_mode, proc_run, proc_getenv, proc_find_program
 
@@ -58,7 +58,8 @@ def write_new(path: str, data: list[int]) -> None:
 
 def clear(folder: str) -> None:
     """Empty an earlier install. Windows cannot delete a running server, but it can rename it."""
-    for entry in walk(folder, -1, False, True):
+    walked: list[WalkEntry] = walk(folder, -1, False, True)
+    for entry in walked:
         if entry.path == folder:
             continue
         try:
@@ -162,7 +163,8 @@ def claude_plugin(claude: str, arguments: list[str], required: bool) -> None:
             raise ValueError("cannot run " + claude + ": " + result.error)
         print(result.out_text() + result.err_text(), end="")
         if result.code != 0:
-            raise ValueError("claude plugin " + " ".join(arguments) + " exited " + str(result.code))
+            message: str = "claude plugin " + " ".join(arguments) + " exited " + str(result.code)
+            raise ValueError(message)
 
 
 def register(claude: str, root: str) -> None:

@@ -1,0 +1,99 @@
+"""Bounded project answers: scan page, compact summary and symbol page."""
+
+from scan_host import FsError
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.scan.report import scan_report
+from anything.symbols.engine import list_symbols
+from anything.symbols.model import SymbolInventory
+from anything.symbols.report import list_report
+from anything.context.files import byte_size, project_root, state_path
+from anything.wire.json_wire import json_string
+
+_LISTED: int = 50
+
+
+def _too_large(max_bytes: int) -> str:
+    return "the answer does not fit in maxBytes=" + str(max_bytes) + "; raise maxBytes or narrow the request"
+
+
+def _scan(root: str, state: str) -> ScanInventory:
+    options: ScanOptions = ScanOptions()
+    if state != "":
+        options.state_dir = state_path(state)
+    try:
+        return scan_project(project_root(root), options)
+    except FsError as failure:
+        raise ValueError(failure.text)
+
+
+def project_scan(root: str, state: str, offset: int, limit: int, max_bytes: int) -> str:
+    """`tigr-anything/scan@1` with one page of files. The page shrinks until the document fits
+    `max_bytes`; `page.next` continues it. Writes the scan index only when `state` is not ""."""
+    inventory: ScanInventory = _scan(root, state)
+    count: int = limit
+    while True:
+        text: str = scan_report(inventory, offset, count)
+        if byte_size(text) <= max_bytes:
+            return text
+        if count == 0:
+            raise ValueError(_too_large(max_bytes))
+        count = count // 2
+
+
+def _object(totals: dict[str, int], names: list[str]) -> str:
+    names.sort()
+    output: list[str] = []
+    for number in range(min(len(names), _LISTED)):
+        output.append(json_string(names[number]) + ":" + str(totals[names[number]]))
+    return "{" + ",".join(output) + "}"
+
+
+def _counts(keys: list[str]) -> str:
+    totals: dict[str, int] = {}
+    names: list[str] = []
+    for key in keys:
+        if key not in totals:
+            totals[key] = 0
+            names.append(key)
+        totals[key] += 1
+    return _object(totals, names)
+
+
+def project_summary(root: str) -> str:
+    """File counts by language, kind and top-level directory. No file names and no writes."""
+    inventory: ScanInventory = _scan(root, "")
+    languages: list[str] = []
+    kinds: list[str] = []
+    folders: list[str] = []
+    total: int = 0
+    for file in inventory.files:
+        languages.append(file.language)
+        kinds.append(file.kind)
+        cut: int = file.path.find("/")
+        folders.append(file.path[:cut] if cut > 0 else ".")
+        total += file.size
+    text: str = "{\"schema\":\"tigr-anything/project-summary@1\",\"root\":" + json_string(inventory.root)
+    text += ",\"files\":" + str(len(inventory.files)) + ",\"bytes\":" + str(total)
+    text += ",\"languages\":" + _counts(languages) + ",\"kinds\":" + _counts(kinds)
+    text += ",\"topDirectories\":" + _counts(folders)
+    text += ",\"listedPerGroup\":" + str(_LISTED)
+    return text + ",\"omittedFiles\":" + str(inventory.omitted_files) + ",\"skipped\":" + str(len(inventory.skipped)) + "}"
+
+
+def symbol_page(root: str, file: str, name: str, offset: int, limit: int, max_bytes: int) -> str:
+    """`tigr-anything/symbols@1` with one page that fits `max_bytes`; `next` continues it."""
+    inventory: SymbolInventory = SymbolInventory("")
+    try:
+        inventory = list_symbols(project_root(root), file, name)
+    except FsError as failure:
+        raise ValueError(failure.text)
+    count: int = limit
+    while True:
+        text: str = list_report(inventory, offset, count)
+        if byte_size(text) <= max_bytes:
+            return text
+        # A page of nothing would never advance.
+        if count <= 1:
+            raise ValueError(_too_large(max_bytes))
+        count = count // 2

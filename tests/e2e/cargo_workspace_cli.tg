@@ -41,7 +41,8 @@ class Tool:
         return result
 
     def run(self, code: int, arguments: list[str]) -> str:
-        return expect(self.spawn(self.cli, arguments, 45000), code, " ".join(arguments))
+        line: str = " ".join(arguments)
+        return expect(self.spawn(self.cli, arguments, 45000), code, line)
 
     def analyze(self, code: int, cargo: str, manifest: str, flags: list[str]) -> str:
         arguments: list[str] = ["analyze-rust-workspace", cargo, manifest, "30000"]

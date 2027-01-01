@@ -83,7 +83,7 @@ def exercise(plugin_root, cli, fixture, scratch, env=None, library_records=False
             assert init["serverInfo"]["version"] == manifest["version"]
         send(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
         tools = request(3, "tools/list")["result"]["tools"]
-        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"]
+        assert [tool["name"] for tool in tools] == ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities", "project_scan", "project_summary", "graph_build", "graph_query", "graph_impact", "symbol_list", "symbol_context", "context_packet"]
         assert tools[1]["inputSchema"]["required"] == ["root", "files"]
         assert tools[1]["annotations"]["readOnlyHint"] is True
         assert tools[2]["inputSchema"]["required"] == ["root", "files"]

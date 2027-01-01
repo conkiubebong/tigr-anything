@@ -6,6 +6,7 @@ usage: c_workspace_cli CLI GCC SCRATCH
 import sys
 
 from tigr_json_value import SjVal, sj_map, sj_arr, sj_str, sj_set, sj_push, sj_dumps
+from tigrfs.types import WalkEntry
 from common import check, run, expect, read_str, write_str, under, parse, text_of, int_of, items, strings, row, ordered
 from pack_host import TARGET, absolute, path_join, path_dir, create_dir, create_dir_all, walk
 
@@ -143,7 +144,8 @@ def main() -> int:
     def analyze(code: int, arguments: list[str]) -> str:
         command: list[str] = ["analyze-c"]
         command.extend(arguments)
-        return expect(run(cli, command, scratch, 30000), code, " ".join(command))
+        line: str = " ".join(command)
+        return expect(run(cli, command, scratch, 30000), code, line)
 
     write_manifest(inventory, units)
     standard: list[str] = [gcc, root, inventory, "5000"]
@@ -190,7 +192,8 @@ def main() -> int:
     first: SjVal = items(parse(analyze(0, standard)), "units")[0]
     check(strings(first, "dependsOn") == ["src/api.c"], "inactive dependsOn")
     check("include/extra.h" not in strings(first, "includes"), "inactive include")
-    for found in walk(scratch):
+    left: list[WalkEntry] = walk(scratch)
+    for found in left:
         name: str = found.path.lower()
         check(not (name.endswith(".o") or name.endswith(".obj") or name.endswith(".d") or name.endswith(".gcm")), "compiler output left: " + found.path)
     write_manifest(inventory, [units[1], Unit("src/base.c", [], units[1].headers, "")])

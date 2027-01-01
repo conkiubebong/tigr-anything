@@ -1,4 +1,4 @@
-"""JSON-RPC lifecycle and read-only MCP tool dispatch."""
+"""JSON-RPC lifecycle and MCP tool dispatch. Only state directories are written."""
 
 import fs
 from tigr_json import JsonObject
@@ -7,13 +7,14 @@ from anything import rank_python_profile, read_python_pstats
 from anything.plan.reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 from anything.wire.json_wire import framed_object, json_string, json_text
 from anything.wire.toolkit_version import TOOLKIT_VERSION
+from mcp.tools.context import CONTEXT_TOOLS, context_catalog, context_tool
 from mcp.tools.go import go_plan_fields
 from mcp.tools.plan import path_array
 from mcp.tools.python import python_plan_fields
 from anything.wire.python_profile_json import python_profile_fields
 
 
-_TOOL_CATALOG: str = '{"tools":[' + (
+_ANALYSIS_TOOLS: str = (
     '{"name":"analyze_rust","description":"Plan a Tigr port of a Rust crate without running its code.",' +
     '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"entry":{"type":"string"}},"required":["root"],"additionalProperties":false},' +
     '"annotations":{"readOnlyHint":true}},' +
@@ -39,7 +40,7 @@ _TOOL_CATALOG: str = '{"tools":[' + (
     '"annotations":{"readOnlyHint":true}},' +
     '{"name":"compiler_capabilities","description":"Report the Daomai compiler MCP and DaomaiUI inspector capability contract.",' +
     '"inputSchema":{"type":"object","properties":{},"additionalProperties":false},' +
-    '"annotations":{"readOnlyHint":true}}]}'
+    '"annotations":{"readOnlyHint":true}}'
 )
 
 
@@ -68,6 +69,9 @@ def _tool_result(text: str, fields: str, failed: bool) -> str:
 
 def _tool(name: str, args: JsonObject) -> str:
     try:
+        if name in CONTEXT_TOOLS:
+            document: str = context_tool(name, args)
+            return '{"content":[{"type":"text","text":' + json_string(document) + '}]}'
         if name == "compiler_capabilities":
             if len(args.values) != 0:
                 raise ValueError("compiler_capabilities takes no arguments")
@@ -209,11 +213,12 @@ class McpSession:
                 return rpc_error(identifier, -32002, "Server not initialized")
             if method == "tools/list":
                 framed_object(envelope.raw("params", "{}"))
-                return _rpc_result(identifier, _TOOL_CATALOG)
+                catalog: str = '{"tools":[' + _ANALYSIS_TOOLS + "," + context_catalog() + "]}"
+                return _rpc_result(identifier, catalog)
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"]:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

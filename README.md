@@ -257,10 +257,10 @@ Exit status is 0 for pass, 1 for a behavior or measured performance regression, 
 MCP uses the [stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and the 2025-06-18 lifecycle. Build from the repository root. The full native CLI and the MCP server use [tigr_json](https://github.com/conkiubebong/tigr_json), vendored in `modules/tigr_json` at the version recorded in `tigr.modules.lock`. The `from anything import ...` API does not use it. The portable CLI uses it for the `scan` report.
 
 ```sh
-daomai build mcp/main.tg --path . --path modules --path mcp/linux --release -o tigr-anything-mcp
+daomai build mcp/main.tg --path . --path modules --path cli/linux --path mcp/linux --path anything/scan/linux --release -o tigr-anything-mcp
 ```
 
-On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.exe`. The [.mcp.json](.mcp.json) points to `tigr-anything-mcp` on the agent process's PATH. The [local Codex plugin manifest](.codex-plugin/plugin.json) points to that configuration and the bundled Skill. A generic stdio client can instead use the executable's absolute path as its command.
+On Windows replace each `linux` directory with `windows` and build `tigr-anything-mcp.exe`. The [.mcp.json](.mcp.json) points to `tigr-anything-mcp` on the agent process's PATH. The [local Codex plugin manifest](.codex-plugin/plugin.json) points to that configuration and the bundled Skill. A generic stdio client can instead use the executable's absolute path as its command.
 
 | MCP tool | Input | Result |
 | --- | --- | --- |
@@ -271,6 +271,16 @@ On Windows replace `mcp/linux` with `mcp/windows` and build `tigr-anything-mcp.e
 | `diff_recordings` | `reference`, `candidate` | Match boolean and the same mismatch report as CLI `diff`. |
 | `diff_library_recordings` | `reference`, `candidate` | Match boolean and the same library-call mismatch report as CLI `diff-library`. |
 | `compiler_capabilities` | none | The compiler MCP contract: stdio transport, `mcp` feature, `ui-debug` implication and DaomaiUI inspector server. |
+| `project_scan` | `root`, optional `state`, `offset`, `limit`, `maxBytes` | `scan@1` totals and one page of files. Writes the scan index only when `state` is given. |
+| `project_summary` | `root` | File counts by language, kind and top directory, without file names. |
+| `graph_build` | `root`, `state` | Builds the project graph into `state` and returns its counts. |
+| `graph_query` | `state`, `op` (`neighbors`, `find`, `path`, `stats`), `key`, `to`, `direction`, `kind`, `name`, `kinds`, `maxDepth`, paging | The `tigrgraph` answer for that question. |
+| `graph_impact` | `state`, `keys`, `maxDepth`, paging | What reaches the keys, with depth. |
+| `symbol_list` | `root`, optional `file`, `name`, paging | One page of `symbols@1`. |
+| `symbol_context` | `root`, `id`, optional `maxBytes` | One symbol's source and the imports of its file. |
+| `context_packet` | `root`, `state`, `id`, optional `budgetBytes` | Source, imports, signatures of directly imported files and related test files, with omitted counts, a fingerprint and a token estimate. |
+
+Paging is `offset`, `limit` (default 50, at most 200) and `maxBytes` (default 32768, 4096 to 262144). A page shrinks until it fits; no tool returns a whole graph or repository by default. The graph tools run `tigrgraph` 0.1.x from the `TIGRGRAPH` environment variable of the server; a tool call cannot name another program. `graph_build`, and `project_scan` with `state`, write only under `state`. `context_packet` needs a graph built for the same root, reports changed files as `graphStale`, recognises tests by file name and does not analyze callers or callees. `budgetBytes` bounds source and list entries, not the surrounding metadata; the token figure is `usedBytes/4`, an estimate.
 
 The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. `compiler_capabilities` identifies the paired compiler through `daomai mcp --json`; the compiler-wide feature `mcp` implies `ui-debug`, including manifest builds. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
 

@@ -1,0 +1,72 @@
+"""Bounded reads under one project root, and the byte limit of a response.
+
+Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`) and tigr_xxhash."""
+
+from scan_host import FsError, FileInfo, FILE_DIR, FILE_REGULAR
+from scan_host import absolute, is_dir, lstat, read_range
+from xxhash import Xxh64, u64_hex
+from anything.symbols.engine import MAX_SOURCE_BYTES
+from anything.wire.json_wire import utf8_bytes
+
+
+def project_root(root: str) -> str:
+    """The absolute form of an existing project directory."""
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    return absolute(root).replace("\\", "/")
+
+
+def state_path(state: str) -> str:
+    """The absolute form of a state directory. It need not exist."""
+    if state == "":
+        raise ValueError("a state directory is required")
+    return absolute(state).replace("\\", "/")
+
+
+def _status(root: str, path: str) -> int:
+    """0 for a regular file reached through plain directories under `root`, else 1. Nothing is
+    raised here: raising past the split list leaks under daomai 0.2.71."""
+    parts: list[str] = path.split("/")
+    full: str = root
+    for number in range(len(parts)):
+        part: str = parts[number]
+        if part == "" or part == "." or part == ".." or "\\" in part or ":" in part:
+            return 1
+        full = full + "/" + part
+        wanted: int = FILE_REGULAR if number == len(parts) - 1 else FILE_DIR
+        try:
+            info: FileInfo = lstat(full)
+            if info.kind != wanted:
+                return 1
+        except FsError as failure:
+            del failure
+            return 1
+    return 0
+
+
+def read_inside(root: str, path: str) -> list[int]:
+    """The bytes of the project file `path`. Parents, absolute names and links are refused."""
+    if _status(root, path) != 0:
+        raise ValueError("not a regular file inside the project: " + path)
+    data: list[int] = []
+    try:
+        data = read_range(root + "/" + path, 0, MAX_SOURCE_BYTES + 1)
+    except FsError as failure:
+        raise ValueError("cannot read " + path + ": " + failure.text)
+    if len(data) > MAX_SOURCE_BYTES:
+        raise ValueError("source file is over " + str(MAX_SOURCE_BYTES) + " bytes: " + path)
+    return data
+
+
+def content_hash(data: list[int]) -> str:
+    """XXH64 in hex, the same value the scan inventory records."""
+    state = Xxh64()
+    state.reset(0)
+    state.update(data, 0, len(data))
+    return u64_hex(state.digest())
+
+
+def byte_size(text: str) -> int:
+    """UTF-8 length of `text`."""
+    data: list[int] = utf8_bytes(text)
+    return len(data)

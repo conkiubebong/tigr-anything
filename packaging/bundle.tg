@@ -7,6 +7,7 @@ from sha2 import Hasher, SHA256
 from sha256 import sha256_hex
 from tigr_json_value import SjVal, SJ_ARR, SJ_OBJ, sj_parse, sj_map, sj_str, sj_set, sj_get, sj_dumps_pretty
 from proc_command import ProcCommand, ProcResult
+from tigrfs.types import WalkEntry
 from zip_writer import ZipWriter, METHOD_STORED
 from zip_reader import ZipEntry, list_entries, verify_stored_crc
 from pack_host import TARGET, PLATFORM_DIR, EXE_SUFFIX, SEPARATOR, exists, is_dir, is_file, read_file, write_file, write_text, create_dir_all, walk, copy_file, path_join, proc_run
@@ -84,7 +85,9 @@ def run_checked(program: str, arguments: list[str], cwd: str, show: bool) -> str
     if show:
         print(output + result.err_text(), end="")
     if result.code != 0:
-        raise ValueError("command failed (" + str(result.code) + "): " + program + " " + " ".join(arguments) + "\n" + output + result.err_text())
+        # Built before the raise: DaoMai 0.2.71 never frees a caller's list literal that a raise expression reads.
+        message: str = "command failed (" + str(result.code) + "): " + program + " " + " ".join(arguments) + "\n" + output + result.err_text()
+        raise ValueError(message)
     return output
 
 
@@ -189,7 +192,9 @@ def locked_modules(source: str) -> dict[str, list[str]]:
 def tree_files(folder: str, skipped: list[str]) -> list[str]:
     """Forward-slash relative paths of the files below folder, without the skipped directories."""
     found: list[str] = []
-    for entry in walk(folder):
+    # Bound first: DaoMai 0.2.71 never frees a list of objects that a for loop takes straight from a call.
+    walked: list[WalkEntry] = walk(folder)
+    for entry in walked:
         if entry.error != "":
             raise ValueError(entry.error)
         if not is_file(entry.path):
@@ -280,7 +285,7 @@ def build_bundle(args: BuildArgs, work: str) -> Bundle:
     cli: str = path_join(work, cli_name)
     mcp: str = path_join(work, mcp_name)
     _build(args, src, "cli/native.tg", ["cli/" + PLATFORM_DIR, "anything/scan/" + PLATFORM_DIR], cli)
-    _build(args, src, "mcp/main.tg", ["mcp/" + PLATFORM_DIR], mcp)
+    _build(args, src, "mcp/main.tg", ["mcp/" + PLATFORM_DIR, "cli/" + PLATFORM_DIR, "anything/scan/" + PLATFORM_DIR], mcp)
 
     manifest: SjVal = load_json(under(args.source, ".codex-plugin/plugin.json"))
     sj_set(manifest, "version", sj_str(args.version))

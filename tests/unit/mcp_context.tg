@@ -1,0 +1,76 @@
+"""The project, graph and context tools through an MCP session.
+
+daomai build tests/unit/mcp_context.tg --path . --path modules --path anything/scan/windows --path cli/windows -o mcp_context.exe
+TIGRGRAPH=<tigrgraph> ./mcp_context.exe tests/fixtures/context <work-dir>
+Use the `linux` directories on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import exists, remove_all
+from anything.context.files import project_root
+from anything.wire.json_wire import json_string
+from mcp.session import McpSession
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def call(session: McpSession, name: str, arguments: str) -> str:
+    request: str = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":" + arguments + "}}"
+    return session.handle(request)
+
+
+def good(session: McpSession, name: str, arguments: str, wanted: str) -> None:
+    reply: str = call(session, name, arguments)
+    check("isError" not in reply and wanted in reply, name + ": " + reply)
+
+
+def bad(session: McpSession, name: str, arguments: str) -> None:
+    reply: str = call(session, name, arguments)
+    check("\"isError\":true" in reply, "refused " + name + " " + arguments + ": " + reply)
+
+
+def main(fixture: str, work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    root: str = "\"root\":" + json_string(project_root(fixture))
+    state: str = "\"state\":" + json_string(work)
+    try:
+        session: McpSession = McpSession()
+        session.handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}")
+        session.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        listed: str = session.handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+        names: list[str] = ["project_scan", "project_summary", "graph_build", "graph_query", "graph_impact", "symbol_list", "symbol_context", "context_packet"]
+        for name in names:
+            check("\"name\":\"" + name + "\"" in listed, "listed " + name)
+        for round in range(3):
+            good(session, "project_scan", "{" + root + ",\"limit\":2}", "tigr-anything/scan@1")
+            good(session, "project_summary", "{" + root + "}", "project-summary@1")
+            good(session, "graph_build", "{" + root + "," + state + "}", "graph-build@1")
+            good(session, "graph_query", "{" + state + ",\"op\":\"stats\"}", "tigrgraph/stats@1")
+            good(session, "graph_query", "{" + state + ",\"op\":\"path\",\"key\":\"file:tests/test_app.py\",\"to\":\"file:pkg/util.py\"}", "tigrgraph/path@1")
+            good(session, "graph_query", "{" + state + ",\"op\":\"find\",\"name\":\"util\"}", "file:pkg/util.py")
+            good(session, "graph_query", "{" + state + ",\"op\":\"neighbors\",\"key\":\"file:pkg/app.py\"}", "file:pkg/util.py")
+            good(session, "graph_impact", "{" + state + ",\"keys\":[\"file:pkg/util.py\"]}", "file:tests/test_app.py")
+            good(session, "symbol_list", "{" + root + ",\"name\":\"clamp\"}", "pkg/util.py::clamp")
+            good(session, "symbol_context", "{" + root + ",\"id\":\"pkg/app.py::run\"}", "from pkg import util")
+            good(session, "context_packet", "{" + root + "," + state + ",\"id\":\"pkg/app.py::run\",\"budgetBytes\":4096}", "context-packet@1")
+            bad(session, "project_summary", "{" + root + ",\"extra\":1}")
+            bad(session, "project_summary", "{\"root\":\"\"}")
+            bad(session, "project_scan", "{" + root + ",\"limit\":100000}")
+            bad(session, "graph_build", "{" + root + "}")
+            bad(session, "graph_build", "{" + root + ",\"state\":" + json_string(project_root(fixture)) + "}")
+            bad(session, "graph_query", "{" + state + ",\"op\":\"export\"}")
+            bad(session, "graph_query", "{" + state + ",\"op\":\"neighbors\"}")
+            bad(session, "graph_query", "{" + state + ",\"op\":\"neighbors\",\"key\":\"--db\"}")
+            bad(session, "graph_query", "{" + state + ",\"op\":\"stats\",\"limit\":1}")
+            bad(session, "graph_impact", "{" + state + ",\"keys\":[]}")
+            bad(session, "symbol_context", "{" + root + ",\"id\":\"../a.py::x\"}")
+            bad(session, "context_packet", "{" + root + "," + state + ",\"id\":\"pkg/app.py::run\",\"budgetBytes\":1}")
+        print("mcp context tests passed")
+    finally:
+        remove_all(work)
+
+
+count: int = len(sys.argv)
+main(sys.argv[count - 2], sys.argv[count - 1])

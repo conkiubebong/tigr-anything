@@ -1,0 +1,275 @@
+"""`tigr-anything/context-packet@1`: one symbol, the imports of its file, the signatures of the
+files that file imports and the test files that reach it, cut to a byte budget.
+
+Dependencies and tests come from the graph in the state directory, source and signatures from
+the current files. Nothing is written and callers are not analyzed."""
+
+from scan_host import FsError
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+from anything.symbols.engine import symbol_context
+from anything.symbols.extract import extract_symbols, symbol_language
+from anything.symbols.model import FileSymbols, Symbol, SymbolContext
+from anything.context.files import byte_size, content_hash, project_root, read_inside
+from anything.context.graph import graph_answer, graph_database, graph_tool
+from anything.wire.json_wire import json_string, json_text, utf8_line
+
+_DEPENDENCIES: int = 64
+_TESTS: int = 10000
+_BYTES: int = 16777216
+
+
+class _Graph:
+    """The tool and database of one packet."""
+    tool: str
+    database: str
+    more: bool
+
+    def __init__(self, tool: str, database: str) -> None:
+        self.tool = tool
+        self.database = database
+        self.more = False
+
+
+def _items(text: str, name: str) -> list[str]:
+    """The raw members of one array of an answer."""
+    answer: JsonObject = parse_object(text, _BYTES)
+    parsed: JsonArray = parse_array(answer.raw(name, "[]"), _BYTES)
+    output: list[str] = []
+    for item in parsed.values:
+        output.append(item)
+    return output
+
+
+def _member(item: str, name: str) -> str:
+    value: JsonObject = parse_object(item, _BYTES)
+    return value.text(name, "")
+
+
+def _node_hash(graph: _Graph, key: str) -> str:
+    args: list[str] = ["node", "--db", graph.database, "--", key]
+    text: str = graph_answer(graph.tool, args)
+    answer: JsonObject = parse_object(text, _BYTES)
+    return _member(answer.raw("node", "{}"), "hash")
+
+
+def _neighbors(graph: _Graph, key: str, direction: str, kind: str, side: str) -> list[str]:
+    args: list[str] = ["neighbors", "--db", graph.database, "--direction=" + direction, "--kinds=" + kind, "--limit=10000", "--", key]
+    text: str = graph_answer(graph.tool, args)
+    output: list[str] = []
+    edges: list[str] = _items(text, "edges")
+    for edge in edges:
+        output.append(_member(edge, side))
+    return output
+
+
+def _dependencies(graph: _Graph, path: str) -> list[str]:
+    """Project files that `path` imports directly. A Go package stands for the files in it."""
+    found: list[str] = []
+    seen: set[str] = set()
+    targets: list[str] = _neighbors(graph, "file:" + path, "out", "IMPORTS", "target")
+    for target in targets:
+        keys: list[str] = [target]
+        if target.startswith("package:"):
+            keys = _neighbors(graph, target, "out", "CONTAINS", "target")
+        for key in keys:
+            if not key.startswith("file:"):
+                continue
+            file: str = key[5:]
+            if file == path or file in seen:
+                continue
+            seen.add(file)
+            if len(found) < _DEPENDENCIES:
+                found.append(file)
+            else:
+                graph.more = True
+    found.sort()
+    return found
+
+
+def is_test_path(path: str) -> bool:
+    """Recognise a test file by its name alone. Fixtures are test data, not tests."""
+    parts: list[str] = path.split("/")
+    name: str = parts[len(parts) - 1]
+    inside: bool = False
+    for number in range(len(parts) - 1):
+        if parts[number] == "fixtures" or parts[number] == "testdata":
+            return False
+        if parts[number] == "tests" or parts[number] == "test":
+            inside = True
+    return inside or name.startswith("test_") or "_test." in name or ".test." in name or ".spec." in name
+
+
+def _tests(graph: _Graph, path: str) -> list[str]:
+    """JSON entries for test files in the reverse closure, nearest first. `depth` counts graph hops."""
+    # CONTAINS is followed too: Go imports name the package, not the file.
+    args: list[str] = ["impact", "--db", graph.database, "--kinds=IMPORTS,CONTAINS", "--limit=" + str(_TESTS), "--", "file:" + path]
+    text: str = graph_answer(graph.tool, args)
+    output: list[str] = []
+    reached: list[str] = _items(text, "impacted")
+    for item in reached:
+        value: JsonObject = parse_object(item, _BYTES)
+        key: str = value.text("key", "")
+        if key.startswith("file:") and key[5:] != path and is_test_path(key[5:]):
+            output.append("{\"path\":" + json_string(key[5:]) + ",\"depth\":" + str(value.integer("depth", 0)) + "}")
+    return output
+
+
+def _words(text: str) -> set[str]:
+    found: set[str] = set()
+    letters: list[str] = []
+    for char in text:
+        if char == "_" or char.isalnum():
+            letters.append(char)
+        elif len(letters) > 0:
+            found.add("".join(letters))
+            letters = []
+    if len(letters) > 0:
+        found.add("".join(letters))
+    return found
+
+
+def _signature(symbol: Symbol) -> str:
+    text: str = symbol.kind + " "
+    if symbol.receiver != "":
+        text += symbol.receiver + " "
+    text += symbol.qualified + symbol.generics
+    if symbol.kind == "function" or symbol.kind == "method":
+        params: str = symbol.params
+        text += params if params.startswith("(") else "(" + params + ")"
+        if symbol.returns != "":
+            text += " -> " + symbol.returns
+    return text
+
+
+class _Packet:
+    """Accepted entries and the bytes they use."""
+    budget: int
+    used: int
+
+    def __init__(self, budget: int) -> None:
+        self.budget = budget
+        self.used = 0
+
+    def take(self, entries: list[str], ceiling: int) -> str:
+        """Keep entries in order while the total stays within `ceiling`; count the rest."""
+        kept: list[str] = []
+        for entry in entries:
+            size: int = byte_size(entry)
+            if self.used + size <= ceiling:
+                self.used += size
+                kept.append(entry)
+        return "[" + ",".join(kept) + "],\"omitted\":" + str(len(entries) - len(kept)) + "}"
+
+
+def context_packet(root: str, state: str, identifier: str, budget_bytes: int) -> str:
+    """Raise ValueError for a bad root, state or ID, or when the file is not in the graph.
+    `budget_bytes` bounds the source bytes plus the JSON entries of imports, dependencies,
+    signatures and tests; the surrounding metadata is extra."""
+    full: str = project_root(root)
+    database: str = graph_database(state)
+    context: SymbolContext = SymbolContext("", Symbol("", "", ""))
+    try:
+        context = symbol_context(full, identifier, budget_bytes)
+    except FsError as failure:
+        raise ValueError(failure.text)
+    path: str = context.symbol.path
+    tool: str = graph_tool()
+    graph: _Graph = _Graph(tool, database)
+    data: list[int] = read_inside(full, path)
+    file_hash: str = content_hash(data)
+    recorded: str = ""
+    try:
+        recorded = _node_hash(graph, "file:" + path)
+    except ValueError as error:
+        raise ValueError("the graph has no node for " + path + "; run graph_build (" + str(error) + ")")
+    stale: list[str] = []
+    if recorded != "" and recorded != file_hash:
+        stale.append(json_string(path))
+    span: list[int] = data[context.symbol.start:context.symbol.end]
+    source_hash: str = content_hash(span)
+    words: set[str] = _words(utf8_line(span))
+
+    mentioned: list[str] = []
+    public: list[str] = []
+    private: list[str] = []
+    entries: list[str] = []
+    problems: list[str] = []
+    seed: str = identifier + "\n" + source_hash + "\n" + file_hash
+    files: list[str] = _dependencies(graph, path)
+    for file in files:
+        try:
+            content: list[int] = read_inside(full, file)
+            digest: str = content_hash(content)
+            seed += "\n" + file + "\t" + digest
+            entries.append("{\"path\":" + json_string(file) + ",\"hash\":" + json_string(digest) + "}")
+            # The scan records no hash for vendor files.
+            known: str = _node_hash(graph, "file:" + file)
+            if known != "" and known != digest:
+                stale.append(json_string(file))
+            slash: int = file.rfind(".")
+            suffix: str = file[slash + 1:] if slash >= 0 else ""
+            language: str = ""
+            if suffix == "tg":
+                language = "tigr"
+            elif suffix == "py":
+                language = "python"
+            elif suffix == "rs":
+                language = "rust"
+            elif suffix == "go":
+                language = "go"
+            if not symbol_language(language):
+                continue
+            declared: FileSymbols = extract_symbols(file, language, content)
+            for symbol in declared.symbols:
+                named: bool = symbol.name in words
+                entry: str = "{\"id\":" + json_string(symbol.id) + ",\"line\":" + str(symbol.line)
+                entry += ",\"signature\":" + json_string(_signature(symbol))
+                entry += ",\"nameMentioned\":" + ("true" if named else "false") + "}"
+                if named:
+                    mentioned.append(entry)
+                elif symbol.name.startswith("_"):
+                    private.append(entry)
+                else:
+                    public.append(entry)
+        except ValueError as error:
+            seed += "\n" + file + "\tunreadable"
+            problems.append(json_string(file + ": " + str(error)))
+    for entry in public:
+        mentioned.append(entry)
+    for entry in private:
+        mentioned.append(entry)
+
+    packet: _Packet = _Packet(budget_bytes)
+    source_kept: int = byte_size(context.source)
+    packet.used = source_kept
+    imports: list[str] = []
+    for item in context.imports:
+        imports.append("{\"line\":" + str(item.line) + ",\"text\":" + json_string(item.text) + "}")
+
+    text: str = "{\"schema\":\"tigr-anything/context-packet@1\",\"root\":" + json_string(full)
+    text += ",\"symbol\":{\"id\":" + json_string(context.symbol.id) + ",\"kind\":" + json_string(context.symbol.kind)
+    text += ",\"path\":" + json_string(path) + ",\"line\":" + str(context.symbol.line) + ",\"endLine\":" + str(context.symbol.end_line) + "}"
+    text += ",\"source\":{\"text\":" + json_string(context.source) + ",\"bytes\":" + str(context.source_bytes)
+    text += ",\"omittedBytes\":" + str(context.source_bytes - source_kept) + "}"
+    text += ",\"imports\":{\"items\":" + packet.take(imports, budget_bytes)
+    if context.omitted_imports > 0:
+        text += ",\"importsOverBudgetBeforePacking\":" + str(context.omitted_imports)
+    text += ",\"dependencies\":{\"items\":" + packet.take(entries, budget_bytes)
+    # Tests are packed first, so a long signature list cannot push them all out.
+    tests: list[str] = _tests(graph, path)
+    ceiling: int = packet.used + max(0, budget_bytes - packet.used) // 2
+    related: str = packet.take(tests, ceiling)
+    text += ",\"signatures\":{\"items\":" + packet.take(mentioned, budget_bytes)
+    text += ",\"tests\":{\"items\":" + related
+    text += ",\"dependencyLimitReached\":" + ("true" if graph.more else "false")
+    text += ",\"problems\":[" + ",".join(problems) + "]"
+    text += ",\"graphStale\":" + ("true" if len(stale) > 0 else "false") + ",\"staleFiles\":[" + ",".join(stale) + "]"
+    text += ",\"sourceHash\":" + json_string(source_hash)
+    seeded: list[int] = []
+    for char in seed:
+        seeded.append(ord(char) & 255)
+        seeded.append(ord(char) >> 8)
+    text += ",\"fingerprint\":" + json_string(content_hash(seeded))
+    text += ",\"budgetBytes\":" + str(budget_bytes) + ",\"usedBytes\":" + str(packet.used)
+    text += ",\"tokens\":{\"estimate\":" + str((packet.used + 3) // 4) + ",\"method\":\"estimate: usedBytes/4, no tokenizer\"}"
+    return text + ",\"notes\":\"tests are test-named files in the reverse IMPORTS/CONTAINS closure, not proven coverage; callers and callees are not analyzed\"}"

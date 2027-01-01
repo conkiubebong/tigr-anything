@@ -9,6 +9,7 @@ import time
 
 from tigr_json_value import SjVal, sj_dumps
 from proc_command import ProcCommand, ProcResult
+from tigrfs.types import WalkEntry
 from common import check, run, expect, parse, str_bytes, contains_bytes, items, text_of, under
 from pack_host import absolute, path_join, create_dir_all, walk, copy_file, is_file, is_dir, exists, read_file, write_file, file_size, proc_run, SEPARATOR
 
@@ -57,7 +58,8 @@ def main() -> int:
     fixture: str = under(absolute("."), "tests/fixtures/go_profile")
     check(not exists(profiler.root), "the scratch folder already holds a project")
     create_dir_all(profiler.root)
-    for entry in walk(fixture):
+    walked: list[WalkEntry] = walk(fixture)
+    for entry in walked:
         destination: str = profiler.root + entry.path[len(fixture):]
         if is_dir(entry.path):
             create_dir_all(destination)

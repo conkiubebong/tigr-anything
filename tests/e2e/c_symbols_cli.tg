@@ -131,7 +131,8 @@ def main() -> int:
     def analyze(code: int, options: list[str]) -> str:
         command: list[str] = ["analyze-c", gcc, project, inventory, "5000"]
         command.extend(options)
-        return expect(run(cli, command, scratch, 45000), code, " ".join(command))
+        line: str = " ".join(command)
+        return expect(run(cli, command, scratch, 45000), code, line)
 
     write_manifest(inventory, units)
     check("requires --nm" in analyze(2, []), "requires --nm")
