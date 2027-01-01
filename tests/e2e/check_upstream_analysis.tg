@@ -1,0 +1,125 @@
+"""Check observable planning parity with Rust Anything on the owned fixture.
+
+usage: check_upstream_analysis UPSTREAM.json WINDOWS.txt LINUX.txt
+"""
+
+import sys
+
+from tigr_json_value import SjVal
+from common import check, read_str, parse, text_of, int_of, items, strings, ordered
+
+
+class Plan:
+    names: list[str]
+    plan: dict[str, str]
+    wave: dict[str, int]
+    status: dict[str, str]
+    members: dict[str, list[str]]
+    edges: dict[str, list[str]]
+    has_starters: bool
+    starters: list[str]
+
+    def __init__(self) -> None:
+        self.names = []
+        self.plan = {}
+        self.wave = {}
+        self.status = {}
+        self.members = {}
+        self.edges = {}
+        self.has_starters = False
+        self.starters = []
+
+
+def record(table: dict[str, list[str]], key: str, values: list[str]) -> None:
+    sorted_values: list[str] = ordered(values)
+    if key in table:
+        check(table[key] == sorted_values, "conflicting line for " + key)
+    else:
+        table[key] = sorted_values
+
+
+def read_tigr(path: str) -> Plan:
+    out: Plan = Plan()
+    for line in read_str(path).split("\n"):
+        words: list[str] = []
+        for word in line.replace("\t", " ").split(" "):
+            if word != "":
+                words.append(word)
+        if len(words) == 0:
+            continue
+        if words[0] == "plan":
+            key: str = words[1]
+            value: str = str(int(words[2])) + " " + words[3] + " " + str(int(words[4]))
+            if key in out.plan:
+                check(out.plan[key] == value, "conflicting plan for " + key)
+            else:
+                out.names.append(key)
+                out.plan[key] = value
+                out.wave[key] = int(words[2])
+                out.status[key] = words[3]
+        elif words[0] == "members":
+            record(out.members, words[1], words[2:])
+        elif words[0] == "edges":
+            record(out.edges, words[1], words[2:])
+        elif words[0] == "starters":
+            check(not out.has_starters or out.starters == words[1:], "conflicting starters")
+            out.has_starters = True
+            out.starters = words[1:]
+    return out
+
+
+def same_tables(left: dict[str, list[str]], right: dict[str, list[str]]) -> bool:
+    if len(left) != len(right):
+        return False
+    for key in left:
+        if key not in right or left[key] != right[key]:
+            return False
+    return True
+
+
+def same_plans(left: Plan, right: Plan) -> bool:
+    if len(left.plan) != len(right.plan):
+        return False
+    for key in left.plan:
+        if key not in right.plan or left.plan[key] != right.plan[key]:
+            return False
+    return same_tables(left.members, right.members) and same_tables(left.edges, right.edges) and left.has_starters == right.has_starters and left.starters == right.starters
+
+
+def main() -> int:
+    check(len(sys.argv) == 4, "usage: check_upstream_analysis UPSTREAM WINDOWS LINUX")
+    upstream: SjVal = parse(read_str(sys.argv[1]))
+    windows: Plan = read_tigr(sys.argv[2])
+    linux: Plan = read_tigr(sys.argv[3])
+    check(same_plans(windows, linux), "Windows and WSL plans differ")
+    expected: dict[str, SjVal] = {}
+    names: list[str] = []
+    for unit in items(upstream, "units"):
+        name: str = text_of(unit, "id")
+        if name not in expected:
+            names.append(name)
+        expected[name] = unit
+    for table in [windows.members, windows.edges]:
+        check(len(table) == len(expected), "unit sets differ")
+        for name in names:
+            check(name in table, "unit sets differ at " + name)
+    check(len(windows.plan) == len(expected), "unit sets differ")
+    edge_count: int = 0
+    for name in names:
+        check(name in windows.plan, "unit sets differ at " + name)
+        check(windows.members[name] == ordered(strings(expected[name], "files")), name)
+        check(windows.edges[name] == ordered(strings(expected[name], "internal_deps")), name)
+        check(windows.wave[name] == int_of(expected[name], "wave"), name)
+    for name in windows.edges:
+        edge_count += len(windows.edges[name])
+    check(windows.has_starters and windows.starters == ["core.py"] and strings(upstream, "start_here") == ["core.py"], "starters")
+    check(windows.status["hazard.py"] == "blocked" and text_of(expected["hazard.py"], "status") == "blocked", "hazard.py is not blocked")
+    print("PASS " + str(len(windows.plan)) + " groups, " + str(edge_count) + " edges and dependency waves agree")
+    print("PASS both recommend core.py first and block dynamic code in hazard.py")
+    for name in names:
+        if windows.status[name] != text_of(expected[name], "status"):
+            print("classification difference: " + name + " Tigr=" + windows.status[name] + " upstream=" + text_of(expected[name], "status"))
+    return 0
+
+
+sys.exit(main())

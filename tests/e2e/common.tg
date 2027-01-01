@@ -1,0 +1,122 @@
+"""Shared helpers of the Tigr end-to-end drivers.
+
+Run a driver from the repository root with --path packaging/windows (or packaging/linux),
+which supplies the host file system and process calls.
+"""
+
+from tigr_json_value import SjVal, SJ_ARR, SJ_OBJ, sj_parse, sj_get, sj_has, sj_find
+from proc_command import ProcCommand, ProcResult
+from pack_host import SEPARATOR, absolute, path_join, read_file, write_file, create_dir_all, proc_run
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def run(program: str, arguments: list[str], cwd: str, timeout_ms: int) -> ProcResult:
+    """Run to completion; a failed start or a timeout fails the driver."""
+    command: ProcCommand = ProcCommand(program)
+    command.add_args(arguments)
+    command.current_dir(cwd)
+    command.limit_output(16777216)
+    command.timeout(timeout_ms)
+    result: ProcResult = proc_run(command)
+    check(result.started, "cannot run " + program + ": " + result.error)
+    check(not result.timed_out, "timed out: " + program + " " + " ".join(arguments))
+    return result
+
+
+def expect(result: ProcResult, code: int, what: str) -> str:
+    check(result.code == code, what + " -> exit " + str(result.code) + "\n" + result.out_text() + result.err_text())
+    return result.out_text().replace("\r\n", "\n")
+
+
+def str_bytes(text: str) -> list[int]:
+    encoded: list[u8] = text.encode_utf8z()
+    out: list[int] = []
+    for index in range(len(encoded) - 1):
+        out.append(int(encoded[index]))
+    return out
+
+
+def read_str(path: str) -> str:
+    """UTF-8 text with universal newlines and without a byte order mark."""
+    data: list[int] = read_file(path)
+    if len(data) >= 3 and data[0] == 239 and data[1] == 187 and data[2] == 191:
+        data = data[3:]
+    raw: list[u8] = []
+    for value in data:
+        raw.append(u8(value))
+    return raw.decode_utf8().replace("\r\n", "\n")
+
+
+def write_str(path: str, text: str) -> None:
+    write_file(path, str_bytes(text))
+
+
+def under(root: str, relative: str) -> str:
+    return path_join(root, relative.replace("/", SEPARATOR))
+
+
+def contains_bytes(data: list[int], part: list[int]) -> bool:
+    count: int = len(part)
+    for start in range(len(data) - count + 1):
+        index: int = 0
+        while index < count and data[start + index] == part[index]:
+            index += 1
+        if index == count:
+            return True
+    return False
+
+
+def parse(text: str) -> SjVal:
+    parsed = sj_parse(text)
+    check(parsed.ok, "invalid JSON: " + text[:400])
+    return parsed.val
+
+
+def field(value: SjVal, key: str) -> SjVal:
+    check(sj_has(value, key), "missing JSON field " + key)
+    return sj_get(value, key)
+
+
+def text_of(value: SjVal, key: str) -> str:
+    return field(value, key).s
+
+
+def int_of(value: SjVal, key: str) -> int:
+    return int(field(value, key).num)
+
+
+def bool_of(value: SjVal, key: str) -> bool:
+    return field(value, key).b
+
+
+def items(value: SjVal, key: str) -> list[SjVal]:
+    return field(value, key).items
+
+
+def strings(value: SjVal, key: str) -> list[str]:
+    out: list[str] = []
+    for item in field(value, key).items:
+        out.append(item.s)
+    return out
+
+
+def row(rows: list[SjVal], key: str, wanted: str) -> SjVal:
+    """The last row whose string member `key` is `wanted`."""
+    for index in range(len(rows) - 1, -1, -1):
+        if text_of(rows[index], key) == wanted:
+            return rows[index]
+    raise AssertionError("no row with " + key + " = " + wanted)
+
+
+def ordered(values: list[str]) -> list[str]:
+    out: list[str] = values[:]
+    out.sort()
+    return out
+
+
+def same_strings(left: list[str], right: list[str]) -> bool:
+    return len(left) == len(right) and ordered(left) == ordered(right)

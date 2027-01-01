@@ -1,0 +1,214 @@
+"""Validate object symbol edges against GNU nm and a real relocatable link.
+
+usage: c_symbols_cli CLI GCC NM SCRATCH
+"""
+
+import sys
+
+from sha256 import sha256_hex
+from tigr_json_value import SjVal, sj_map, sj_arr, sj_str, sj_set, sj_push, sj_dumps
+from common import check, run, expect, write_str, under, parse, text_of, int_of, bool_of, items, strings, row, ordered, same_strings
+from pack_host import absolute, path_join, create_dir, create_dir_all, read_file
+
+CASES: list[list[str]] = [
+    ["helper.c", "int helper(void) { return 7; }\n"],
+    ["consumer.c", "#include \"consumer.h\"\nextern int helper(void);\nextern int outside_runtime(void);\nint entry(void) { return helper() + outside_runtime(); }\n"],
+    ["first.c", "int duplicate(void) { return 1; }\n"],
+    ["second.c", "int duplicate(void) { return 2; }\n"],
+    ["ambiguous.c", "extern int duplicate(void);\nint invoke_duplicate(void) { return duplicate(); }\n"],
+    ["downstream.c", "extern int invoke_duplicate(void);\nint downstream(void) { return invoke_duplicate(); }\n"],
+    ["provider.cpp", "int transform(int x) { return x * 4; }\n"],
+    ["client.cpp", "int transform(int x);\nint client() { return transform(3); }\n"],
+    ["tentative.c", "int common_item;\n"],
+    ["common_consumer.c", "extern int common_item;\nint get_common(void) { return common_item; }\n"],
+    ["weak_consumer.c", "extern int optional_hook(void) __attribute__((weak));\nint check_weak(void) { return optional_hook ? optional_hook() : 0; }\n"],
+]
+
+
+def scan(nm: str, obj: str, mode: str, cwd: str) -> list[str]:
+    """Unique "name kind" pairs of one nm listing, sorted."""
+    listing: str = expect(run(nm, ["-g", "-P", "--no-demangle", mode, obj], cwd, 30000), 0, "nm " + obj)
+    seen: dict[str, bool] = {}
+    out: list[str] = []
+    for line in listing.split("\n"):
+        words: list[str] = []
+        for word in line.strip().split(" "):
+            if word != "":
+                words.append(word)
+        if len(words) >= 2:
+            pair: str = words[0] + " " + words[1]
+            if pair not in seen:
+                seen[pair] = True
+                out.append(pair)
+    out.sort()
+    return out
+
+
+def pairs(entries: list[SjVal]) -> list[str]:
+    seen: dict[str, bool] = {}
+    out: list[str] = []
+    for entry in entries:
+        pair: str = text_of(entry, "name") + " " + text_of(entry, "kind")
+        if pair not in seen:
+            seen[pair] = True
+            out.append(pair)
+    out.sort()
+    return out
+
+
+def names(listing: list[str]) -> list[str]:
+    out: list[str] = []
+    for pair in listing:
+        out.append(pair[:pair.find(" ")])
+    return out
+
+
+class Entry:
+    path: str
+    object: str
+    headers: list[str]
+
+    def __init__(self, path: str, object: str, headers: list[str]) -> None:
+        self.path = path
+        self.object = object
+        self.headers = headers
+
+
+def strarr(values: list[str]) -> SjVal:
+    out: SjVal = sj_arr()
+    for value in values:
+        sj_push(out, sj_str(value))
+    return out
+
+
+def write_manifest(inventory: str, rows: list[Entry]) -> None:
+    units: SjVal = sj_arr()
+    for unit in rows:
+        entry: SjVal = sj_map()
+        sj_set(entry, "path", sj_str(unit.path))
+        sj_set(entry, "object", sj_str(unit.object))
+        if len(unit.headers) > 0:
+            sj_set(entry, "headers", strarr(unit.headers))
+        sj_push(units, entry)
+    document: SjVal = sj_map()
+    sj_set(document, "includeDirs", strarr(["include"]))
+    sj_set(document, "units", units)
+    write_str(inventory, sj_dumps(document))
+
+
+def main() -> int:
+    check(len(sys.argv) == 5, "usage: c_symbols_cli CLI GCC NM SCRATCH")
+    cli: str = absolute(sys.argv[1])
+    gcc: str = absolute(sys.argv[2])
+    nm: str = absolute(sys.argv[3])
+    scratch: str = absolute(sys.argv[4])
+    create_dir(scratch)
+    project: str = path_join(scratch, "symbol project")
+    for directory in ["src", "obj", "include"]:
+        create_dir_all(path_join(project, directory))
+    write_str(under(project, "include/consumer.h"), "int entry(void);\n")
+    inventory: str = path_join(scratch, "inventory.json")
+    units: list[Entry] = []
+    objects: dict[str, str] = {}
+    order: list[str] = []
+    for source in CASES:
+        name: str = source[0]
+        path: str = under(project, "src/" + name)
+        write_str(path, source[1])
+        stem: str = name[:name.rfind(".")]
+        obj: str = under(project, "obj/" + stem + ".o")
+        expect(run(gcc, ["-O0", "-fcommon", "-I", path_join(project, "include"), "-c", path, "-o", obj], scratch, 60000), 0, "compile " + name)
+        headers: list[str] = []
+        if name == "consumer.c":
+            headers.append("include/consumer.h")
+        units.append(Entry("src/" + name, "obj/" + stem + ".o", headers))
+        objects["src/" + name] = obj
+        order.append("src/" + name)
+    hashes: dict[str, str] = {}
+    for path in order:
+        hashes[path] = sha256_hex(read_file(objects[path]))
+
+    def analyze(code: int, options: list[str]) -> str:
+        command: list[str] = ["analyze-c", gcc, project, inventory, "5000"]
+        command.extend(options)
+        return expect(run(cli, command, scratch, 45000), code, " ".join(command))
+
+    write_manifest(inventory, units)
+    check("requires --nm" in analyze(2, []), "requires --nm")
+    report: SjVal = parse(analyze(0, ["--nm", nm]))
+    check(bool_of(report, "symbolAnalysis"), "symbolAnalysis")
+    rows: dict[str, SjVal] = {}
+    for entry in items(report, "units"):
+        rows[text_of(entry, "path")] = entry
+    groups: dict[str, SjVal] = {}
+    for group in items(report, "groups"):
+        groups[text_of(group, "id")] = group
+    definitions: dict[str, list[str]] = {}
+    for path in order:
+        entry: SjVal = rows[path]
+        definitions[path] = scan(nm, objects[path], "--defined-only", scratch)
+        references: list[str] = scan(nm, objects[path], "--undefined-only", scratch)
+        check(pairs(items(entry, "definitions")) == definitions[path], "definitions of " + path)
+        check(pairs(items(entry, "symbolReferences")) == references, "references of " + path)
+
+    def links(path: str) -> list[SjVal]:
+        return items(rows[path], "symbolReferences")
+
+    def linked(path: str, name: str, key: str, value: str) -> bool:
+        for link in links(path):
+            if text_of(link, "name") == name and text_of(link, key) == value:
+                return True
+        return False
+
+    check(strings(rows["src/consumer.c"], "dependsOn") == ["src/helper.c"], "consumer dependsOn")
+    check(linked("src/consumer.c", "helper", "provider", "src/helper.c"), "helper provider")
+    check(linked("src/consumer.c", "outside_runtime", "state", "external"), "external")
+    check(int_of(groups["src/consumer.c"], "wave") == 1, "consumer wave")
+    check(text_of(groups["src/ambiguous.c"], "status") == "blocked", "ambiguous blocked")
+    ambiguous: bool = False
+    for link in links("src/ambiguous.c"):
+        if text_of(link, "state") == "ambiguous" and same_strings(strings(link, "candidates"), ["src/first.c", "src/second.c"]):
+            ambiguous = True
+    check(ambiguous, "ambiguous candidates")
+    check(bool_of(groups["src/downstream.c"], "blockedDependency"), "downstream blocked")
+    targets: list[str] = names(definitions["src/provider.cpp"])
+    mangled: bool = False
+    for link in links("src/client.cpp"):
+        if text_of(link, "name") in targets and text_of(link, "provider") == "src/provider.cpp":
+            mangled = True
+    check(mangled, "mangled C++ symbol")
+    check(int_of(groups["src/client.cpp"], "wave") == 1, "client wave")
+    common: SjVal = row(links("src/common_consumer.c"), "name", "common_item")
+    check(text_of(common, "state") == "non-strong-provider" and strings(common, "candidates") == ["src/tentative.c"], "common symbol")
+    check(int_of(groups["src/common_consumer.c"], "wave") == 0, "common wave")
+    check(strings(report, "startHere") == ["src/helper.c", "src/provider.cpp"], "startHere")
+    refs: int = 0
+    for link in links("src/weak_consumer.c"):
+        if text_of(link, "name") == "optional_hook":
+            refs += 1
+            check(text_of(link, "state") == "weak-reference" and text_of(link, "provider") == "", "weak reference")
+    check(refs > 0, "weak reference missing")
+    check(strings(rows["src/weak_consumer.c"], "dependsOn") == [], "weak dependsOn")
+    for path in order:
+        check(hashes[path] == sha256_hex(read_file(objects[path])), "object changed: " + path)
+    write_str(path_join(scratch, "symbols.json"), sj_dumps(report))
+    combined: str = path_join(scratch, "combined.o")
+    expect(run(gcc, ["-nostdlib", "-r", "-o", combined, objects["src/consumer.c"], objects["src/helper.c"]], scratch, 60000), 0, "relocatable link")
+    undefined: list[str] = names(scan(nm, combined, "--undefined-only", scratch))
+    check("helper" not in undefined and "outside_runtime" in undefined, "linked symbols")
+    print("PASS exact GNU nm inventory, real link-supplied C symbol, mangled C++ symbols, ranked starters, weak, common and ambiguous references")
+
+    write_manifest(inventory, [Entry("src/helper.c", "obj/absent.o", [])])
+    check("missing C object" in analyze(2, ["--nm", nm]), "missing object")
+    write_manifest(inventory, [units[0], Entry(units[1].path, units[0].object, units[1].headers)])
+    check("duplicate or missing C object" in analyze(2, ["--nm", nm]), "duplicate object")
+    write_manifest(inventory, units)
+    check("nm definitions" in analyze(2, ["--nm", path_join(scratch, "missing-nm")]), "nm launch")
+    write_str(under(project, "obj/bad.o"), "not an object\n")
+    write_manifest(inventory, [Entry("src/helper.c", "obj/bad.o", [])])
+    check("nm definitions" in analyze(2, ["--nm", nm]), "invalid object")
+    print("PASS object preflight, launch failure, invalid object and byte preservation")
+    return 0
+
+
+sys.exit(main())

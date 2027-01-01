@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".Substring(1) } else { (Get-Content .codex-plugin/plugin.json -Raw | ConvertFrom-Json).version }
-          python packaging/build_portable.py --version $version --daomai $env:DAOMAI --modules modules --output "$env:RUNNER_TEMP/toolkit"
+          & $env:DAOMAI run --path packaging/windows packaging/build_portable.tg -- --version $version --daomai $env:DAOMAI --modules modules --output "$env:RUNNER_TEMP/toolkit"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish and verify the release
         if: github.ref_type == 'tag'

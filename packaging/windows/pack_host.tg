@@ -1,0 +1,14 @@
+"""Windows x64 file system and process calls for the packaging tools."""
+
+from tigrfs_windows import exists, is_file, is_dir, read_file, write_file, write_text, create_dir, create_dir_all, walk, remove_all, remove_file, remove_dir, rename_path, copy_file, file_size, make_temp_dir, temp_dir, absolute, path_join, path_dir, set_mode
+from proc_windows import proc_run, proc_getenv, proc_find_program
+
+TARGET: str = "windows-x64"
+PLATFORM_DIR: str = "windows"
+EXE_SUFFIX: str = ".exe"
+SEPARATOR: str = "\\"
+
+
+def default_data_root(name: str) -> str:
+    """The per-user folder that holds the local plugin marketplace."""
+    return path_join(path_join(proc_getenv("LOCALAPPDATA"), "Programs"), name)

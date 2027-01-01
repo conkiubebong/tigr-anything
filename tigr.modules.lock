@@ -23,3 +23,45 @@ name = "tigr_xxhash"
 version = "v0.2.0"
 url = "https://github.com/conkiubebong/tigr_xxhash/releases/download/v0.2.0/tigr_xxhash-v0.2.0.zip"
 sha256 = "ff20bddcd778cc01afea5945a5eb966d842bbe13e0a21622b7c20dccde48d9f0"
+
+[[package]]
+name = "tigr_process"
+version = "v0.4.1"
+url = "https://api.github.com/repos/conkiubebong/tigr_process/releases/assets/929259688"
+sha256 = "940f343d3d866a0056eaa41d81dbca4880e9c1fe6e399ef4c30752007adef0d6"
+
+[[package]]
+name = "tigr_posix"
+version = "v0.1.0"
+url = "https://api.github.com/repos/conkiubebong/tigr_posix/releases/assets/883929620"
+sha256 = "8c75afa9024d2a3d08a80ae14d1760992f78c96032fc58134b7cd97dd8efa34a"
+
+[[package]]
+name = "tigr_zip"
+version = "v0.3.2"
+url = "https://api.github.com/repos/conkiubebong/tigr_zip/releases/assets/926021512"
+sha256 = "bb8003b4e3933676566dd0d79475120d6807bfb86702c080e11be6d317b70a2d"
+
+[[package]]
+name = "tigr_bytesutil"
+version = "v0.2.0"
+url = "https://api.github.com/repos/conkiubebong/tigr_bytesutil/releases/assets/883188722"
+sha256 = "de43239204c4fa8dff639b25b78a98fca6185c09a8208ba5644b70a29d8db5c8"
+
+[[package]]
+name = "tigr_checksums"
+version = "v0.3.0"
+url = "https://api.github.com/repos/conkiubebong/tigr_checksums/releases/assets/883196268"
+sha256 = "334fbec1e7478f2d4dff0fd3d144cc32c2a2236cba43f8c5d4809bfd98f87ec0"
+
+[[package]]
+name = "tigr_deflate"
+version = "v0.3.0"
+url = "https://api.github.com/repos/conkiubebong/tigr_deflate/releases/assets/883271540"
+sha256 = "4c928175c1f4137ce10226e367fc45be8c327bb737398d87aef68c19273576a6"
+
+[[package]]
+name = "tigr_sha256"
+version = "v0.4.1"
+url = "https://api.github.com/repos/conkiubebong/tigr_sha256/releases/assets/913288824"
+sha256 = "93a80b3bc15254ff9cadd8f53c58bb8b948fecc3a19735f4ea48651426646ccd"

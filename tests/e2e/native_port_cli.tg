@@ -1,0 +1,62 @@
+"""Exercise the native CLI from record through saved-baseline acceptance.
+
+usage: native_port_cli CLI ORIGINAL CANDIDATE REGRESSED CAPTURE   (run inside an empty folder)
+"""
+
+import sys
+
+from common import check, run, expect, read_str, write_str, str_bytes, contains_bytes
+from pack_host import absolute, read_file
+
+
+def command(cli: str, code: int, arguments: list[str]) -> str:
+    output: str = expect(run(cli, arguments, ".", 45000), code, " ".join(arguments))
+    print(output.strip())
+    return output
+
+
+def main() -> int:
+    check(len(sys.argv) == 6, "usage: native_port_cli CLI ORIGINAL CANDIDATE REGRESSED CAPTURE")
+    cli: str = absolute(sys.argv[1])
+    original: str = absolute(sys.argv[2])
+    candidate: str = absolute(sys.argv[3])
+    regressed: str = absolute(sys.argv[4])
+    capture: str = absolute(sys.argv[5])
+    manifest: str = "cases.json"
+    write_str(manifest, "{\"cases\": [{\"id\": \"small\", \"argv\": [\"1\"]}, {\"id\": \"timed\", \"argv\": [\"6000000\"]}, {\"id\": \"invalid\", \"argv\": [\"x\"]}, {\"id\": \"out-of-domain\", \"argv\": [\"10000001\"]}]}")
+    command(cli, 0, ["record", original, manifest, "reference.tac", "5000"])
+    baseline: list[int] = read_file("reference.tac")
+    command(cli, 0, ["replay", candidate, "reference.tac", "5000"])
+    check("stdout" in command(cli, 1, ["replay", regressed, "reference.tac", "5000"]), "regression not reported")
+    check("launch" in command(cli, 2, ["replay", original + ".missing", "reference.tac", "5000"]), "no launch error")
+
+    accepted: str = command(cli, 0, ["gate", "reference.tac", "timed", original, candidate, "3", "5000", "100000", "100000"])
+    check("elapsed-ms pass" in accepted and "cpu_us pass" in accepted, accepted)
+    check("peak_rss_bytes pass" in command(cli, 0, ["gate", "reference.tac", "timed", original, original, "3", "5000", "100000", "0", "100000"]), "peak rss")
+    check("elapsed-ms regression" in command(cli, 1, ["gate", "reference.tac", "timed", original, candidate, "3", "5000", "1"]), "elapsed")
+    check("candidate-ms" not in command(cli, 1, ["gate", "reference.tac", "timed", original, regressed, "3", "5000", "100000"]), "candidate timed")
+    check("original" in command(cli, 1, ["gate", "reference.tac", "timed", regressed, regressed, "3", "5000", "100000"]), "original")
+    command(cli, 2, ["gate", "reference.tac", "missing", original, candidate, "3", "5000", "100000"])
+
+    write_str(manifest, "{\"cases\": [{\"id\": \"bytes\", \"argv\": [\"\", \"a \\\"quote\\\"\", \"trailing\\\\\", \"🐯\"], \"stdin\": [0, 255, 7]}]}")
+    check("passed 1 cases" in command(cli, 0, ["record", capture, manifest, "bytes.tac", "5000"]), "capture record")
+    check("passed 1 cases" in command(cli, 0, ["replay", capture, "bytes.tac", "5000"]), "capture replay")
+    binary: list[int] = read_file("bytes.tac")
+    expected: list[int] = [0]
+    expected.extend(str_bytes("a \"quote\""))
+    expected.append(0)
+    expected.extend(str_bytes("trailing\\"))
+    expected.append(0)
+    expected.extend(str_bytes("🐯"))
+    expected.append(0)
+    expected.extend([0, 255, 7])
+    check(contains_bytes(binary, expected), "argv and stdin bytes are not in the recording")
+
+    write_str(manifest, "{\"cases\": [{\"id\": \"bytes\", \"argv\": [\"\"], \"stdin\": [256]}]}")
+    command(cli, 2, ["record", original, manifest, "reference.tac", "5000"])
+    check(read_file("reference.tac") == baseline, "the baseline changed")
+    print("PASS native CLI record/replay/gate, exact binary stdin and argv, and fail-closed publication")
+    return 0
+
+
+sys.exit(main())

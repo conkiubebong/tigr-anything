@@ -1,0 +1,347 @@
+"""Assemble the native Tigr Anything bundle; shared by build_portable.tg and install_claude.tg.
+
+Build these tools with --path packaging/windows or --path packaging/linux.
+"""
+
+from sha2 import Hasher, SHA256
+from sha256 import sha256_hex
+from tigr_json_value import SjVal, SJ_ARR, SJ_OBJ, sj_parse, sj_map, sj_str, sj_set, sj_get, sj_dumps_pretty
+from proc_command import ProcCommand, ProcResult
+from zip_writer import ZipWriter, METHOD_STORED
+from zip_reader import ZipEntry, list_entries, verify_stored_crc
+from pack_host import TARGET, PLATFORM_DIR, EXE_SUFFIX, SEPARATOR, exists, is_dir, is_file, read_file, write_file, write_text, create_dir_all, walk, copy_file, path_join, proc_run
+
+# Every Tigr module the native CLI and MCP server are built from.
+MODULES: list[str] = ["tigr_json", "tigr_fs", "tigr_win32", "tigr_xxhash"]
+
+
+class Bundle:
+    """Archive members by name."""
+
+    names: list[str]
+    members: dict[str, list[int]]
+
+    def __init__(self) -> None:
+        self.names = []
+        self.members = {}
+
+    def put(self, name: str, content: list[int]) -> None:
+        if name not in self.members:
+            self.names.append(name)
+        self.members[name] = content
+
+
+class BuildArgs:
+    source: str
+    version: str
+    daomai: str
+    modules: str
+    runtime: str
+
+    def __init__(self, source: str, version: str, daomai: str, modules: str, runtime: str) -> None:
+        self.source = source
+        self.version = version
+        self.daomai = daomai
+        self.modules = modules
+        self.runtime = runtime
+
+
+def under(root: str, relative: str) -> str:
+    """Join a forward-slash relative path to a host path."""
+    return path_join(root, relative.replace("/", SEPARATOR))
+
+
+def read_str(path: str) -> str:
+    data: list[int] = read_file(path)
+    raw: list[u8] = []
+    for value in data:
+        raw.append(u8(value))
+    return raw.decode_utf8()
+
+
+def str_bytes(text: str) -> list[int]:
+    encoded: list[u8] = text.encode_utf8z()
+    out: list[int] = []
+    for index in range(len(encoded) - 1):
+        out.append(int(encoded[index]))
+    return out
+
+
+def normalized(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
+def run_checked(program: str, arguments: list[str], cwd: str, show: bool) -> str:
+    """Run to completion and return stdout; a failed start or a non-zero exit raises ValueError."""
+    command: ProcCommand = ProcCommand(program)
+    command.add_args(arguments)
+    command.current_dir(cwd)
+    command.limit_output(16777216)
+    result: ProcResult = proc_run(command)
+    if not result.started:
+        raise ValueError("cannot run " + program + ": " + result.error)
+    output: str = result.out_text()
+    if show:
+        print(output + result.err_text(), end="")
+    if result.code != 0:
+        raise ValueError("command failed (" + str(result.code) + "): " + program + " " + " ".join(arguments) + "\n" + output + result.err_text())
+    return output
+
+
+def _hex_digits(value: int) -> str:
+    digits: str = "0123456789abcdef"
+    return digits[(value >> 12) & 15] + digits[(value >> 8) & 15] + digits[(value >> 4) & 15] + digits[value & 15]
+
+
+def ascii_json(text: str) -> str:
+    """Escape what Python's json.dumps escapes by default and serde writes raw."""
+    parts: list[str] = []
+    for char in text:
+        code: int = ord(char)
+        if code < 127:
+            parts.append(char)
+        elif code < 65536:
+            parts.append("\\u" + _hex_digits(code))
+        else:
+            rest: int = code - 65536
+            parts.append("\\u" + _hex_digits(55296 + (rest >> 10)) + "\\u" + _hex_digits(56320 + (rest & 1023)))
+    return "".join(parts)
+
+
+def json_bytes(value: SjVal) -> list[int]:
+    return str_bytes(ascii_json(sj_dumps_pretty(value)) + "\n")
+
+
+def load_json(path: str) -> SjVal:
+    parsed = sj_parse(read_str(path))
+    if not parsed.ok:
+        raise ValueError("invalid JSON: " + path)
+    return parsed.val
+
+
+def native_format(binary: list[int], target: str) -> None:
+    """Reject a binary that does not match the bundle's documented architecture."""
+    size: int = len(binary)
+    if target == "windows-x64":
+        if size >= 64 and binary[0] == 77 and binary[1] == 90:
+            offset: int = binary[60] | (binary[61] << 8) | (binary[62] << 16) | (binary[63] << 24)
+            if offset + 26 <= size and binary[offset] == 80 and binary[offset + 1] == 69 and binary[offset + 2] == 0 and binary[offset + 3] == 0:
+                machine: int = binary[offset + 4] | (binary[offset + 5] << 8)
+                optional_header: int = binary[offset + 24] | (binary[offset + 25] << 8)
+                if machine == 34404 and optional_header == 523:
+                    return
+    elif size >= 20 and binary[0] == 127 and binary[1] == 69 and binary[2] == 76 and binary[3] == 70 and binary[4] == 2 and binary[5] == 1:
+        if (binary[18] | (binary[19] << 8)) == 62:
+            return
+    raise ValueError("executable format does not match " + target)
+
+
+def write_zip(path: str, bundle: Bundle) -> None:
+    """Write a stored archive with deterministic metadata and Unix file modes."""
+    writer: ZipWriter = ZipWriter(False, 6)
+    data: list[int] = []
+    names: list[str] = bundle.names[:]
+    names.sort()
+    for name in names:
+        # 0o100755 for bin/, 0o100644 otherwise; mtime 0 is 1980-01-01 with no extra field.
+        mode: int = 33261 if name.startswith("bin/") else 33188
+        data.extend(writer.add(name, bundle.members[name], METHOD_STORED, 0, mode))
+    data.extend(writer.finish(""))
+    write_file(path, data)
+
+
+def check_zip(data: list[int], count: int) -> None:
+    entries: list[ZipEntry] = list_entries(data)
+    if len(entries) != count:
+        raise ValueError("archive checksum validation failed")
+    for entry in entries:
+        if not verify_stored_crc(data, entries, entry.name):
+            raise ValueError("archive checksum validation failed: " + entry.name)
+
+
+def _quoted_field(block: str, key: str) -> str:
+    prefix: str = key + " = \""
+    for line in block.split("\n"):
+        if line.startswith(prefix):
+            end: int = line.find("\"", len(prefix))
+            if end >= 0:
+                return line[len(prefix):end]
+    return ""
+
+
+def locked_modules(source: str) -> dict[str, list[str]]:
+    """[version, archive SHA-256] of each module in tigr.modules.lock."""
+    text: str = normalized(read_str(path_join(source, "tigr.modules.lock")))
+    locked: dict[str, list[str]] = {}
+    blocks: list[str] = text.split("[[package]]")
+    for index in range(1, len(blocks)):
+        pin: list[str] = [_quoted_field(blocks[index], "version"), _quoted_field(blocks[index], "sha256")]
+        locked[_quoted_field(blocks[index], "name")] = pin
+    missing: list[str] = []
+    for name in MODULES:
+        if name not in locked:
+            missing.append(name)
+    if len(missing) > 0:
+        raise ValueError("tigr.modules.lock does not pin " + ", ".join(missing))
+    return locked
+
+
+def tree_files(folder: str, skipped: list[str]) -> list[str]:
+    """Forward-slash relative paths of the files below folder, without the skipped directories."""
+    found: list[str] = []
+    for entry in walk(folder):
+        if entry.error != "":
+            raise ValueError(entry.error)
+        if not is_file(entry.path):
+            continue
+        relative: str = entry.path[len(folder):].replace("\\", "/").lstrip("/")
+        keep: bool = True
+        for part in relative.split("/"):
+            if part in skipped:
+                keep = False
+        if keep:
+            found.append(relative)
+    return found
+
+
+def copy_tree(source: str, target: str, skipped: list[str]) -> None:
+    create_dir_all(target)
+    for relative in tree_files(source, skipped):
+        destination: str = under(target, relative)
+        create_dir_all(destination[:destination.rfind(SEPARATOR)])
+        copy_file(under(source, relative), destination)
+
+
+def module_payload(folder: str, license_prefix: str, bundle: Bundle) -> str:
+    """Add one installed module's license files to the bundle and return its source digest."""
+    if not is_dir(folder):
+        raise ValueError("missing module " + folder + "; run daomai install")
+    # Deeper files sort last here, so the license next to the sources wins over the root copy.
+    keys: list[str] = []
+    for relative in tree_files(folder, ["__tgcache__"]):
+        depth: str = str(1000 + len(relative.split("/")))
+        keys.append(depth + "/" + relative)
+    keys.sort()
+    digest: Hasher = Hasher(SHA256)
+    licenses: int = 0
+    for key in keys:
+        relative: str = key[5:]
+        content: list[int] = read_file(under(folder, relative))
+        record: list[int] = str_bytes(relative)
+        record.append(0)
+        single: Hasher = Hasher(SHA256)
+        single.update(content)
+        record.extend(single.digest())
+        digest.update(record)
+        file_name: str = relative[relative.rfind("/") + 1:]
+        if file_name.startswith("LICENSE"):
+            bundle.put(license_prefix + file_name, content)
+            licenses += 1
+    if licenses == 0:
+        raise ValueError("missing license in " + folder)
+    return digest.hexdigest()
+
+
+def _build(args: BuildArgs, work_source: str, entry: str, adapters: list[str], executable: str) -> None:
+    arguments: list[str] = ["build", entry, "--path", "."]
+    for adapter in adapters:
+        arguments.extend(["--path", adapter])
+    arguments.extend(["--release", "-o", executable])
+    if args.runtime != "":
+        arguments.extend(["--path", args.runtime])
+    run_checked(args.daomai, arguments, work_source, True)
+
+
+def build_bundle(args: BuildArgs, work: str) -> Bundle:
+    src: str = path_join(work, "build")
+    create_dir_all(src)
+    for component in ["anything", "cli", "mcp"]:
+        copy_tree(path_join(args.source, component), path_join(src, component), ["__tgcache__", "__pycache__"])
+    # The lock file makes daomai search src/modules.
+    copy_file(path_join(args.source, "tigr.modules.lock"), path_join(src, "tigr.modules.lock"))
+    locked: dict[str, list[str]] = locked_modules(args.source)
+    bundle: Bundle = Bundle()
+    modules: SjVal = sj_map()
+    for name in MODULES:
+        folder: str = path_join(args.modules, name)
+        source_digest: str = module_payload(folder, "licenses/" + name.replace("_", "-") + "/", bundle)
+        copy_tree(folder, under(src, "modules/" + name), ["__tgcache__"])
+        pin: SjVal = sj_map()
+        sj_set(pin, "version", sj_str(locked[name][0]))
+        sj_set(pin, "archive_sha256", sj_str(locked[name][1]))
+        sj_set(pin, "source_sha256", sj_str(source_digest))
+        sj_set(modules, name, pin)
+    write_text(under(src, "anything/wire/toolkit_version.tg"), "TOOLKIT_VERSION: str = \"" + args.version + "\"\n")
+
+    compiler_version: str = normalized(run_checked(args.daomai, ["--version"], work, False)).strip()
+    source_commit: str = run_checked("git", ["rev-parse", "HEAD"], args.source, False).strip()
+    cli_name: str = "tigr-anything" + EXE_SUFFIX
+    mcp_name: str = "tigr-anything-mcp" + EXE_SUFFIX
+    cli: str = path_join(work, cli_name)
+    mcp: str = path_join(work, mcp_name)
+    _build(args, src, "cli/native.tg", ["cli/" + PLATFORM_DIR, "anything/scan/" + PLATFORM_DIR], cli)
+    _build(args, src, "mcp/main.tg", ["mcp/" + PLATFORM_DIR], mcp)
+
+    manifest: SjVal = load_json(under(args.source, ".codex-plugin/plugin.json"))
+    sj_set(manifest, "version", sj_str(args.version))
+    mcp_config: SjVal = load_json(path_join(args.source, ".mcp.json"))
+    server: SjVal = sj_get(sj_get(mcp_config, "mcpServers"), "tigr-anything")
+    sj_set(server, "command", sj_str("${PLUGIN_ROOT}/bin/" + mcp_name))
+    bundle.put(".codex-plugin/plugin.json", json_bytes(manifest))
+    bundle.put(".mcp.json", json_bytes(mcp_config))
+    bundle.put("bin/" + cli_name, read_file(cli))
+    bundle.put("bin/" + mcp_name, read_file(mcp))
+    for name in ["LICENSE-APACHE", "LICENSE-MIT", "skills/tigr-anything/SKILL.md"]:
+        bundle.put(name, read_file(under(args.source, name)))
+    bundle.put("README.md", read_file(under(args.source, "packaging/PORTABLE.md")))
+    references: str = under(args.source, "skills/tigr-anything/references")
+    if is_dir(references):
+        for relative in tree_files(references, []):
+            if "/" not in relative and relative.endswith(".md"):
+                bundle.put("skills/tigr-anything/references/" + relative, read_file(under(references, relative)))
+    native_format(bundle.members["bin/" + cli_name], TARGET)
+    native_format(bundle.members["bin/" + mcp_name], TARGET)
+    actual_version: str = run_checked(cli, ["--version"], work, False).strip()
+    if actual_version != "tigr-anything " + args.version:
+        raise ValueError("unexpected CLI identity: " + actual_version)
+    files: SjVal = sj_map()
+    for name in bundle.names:
+        sj_set(files, name, sj_str(sha256_hex(bundle.members[name])))
+    metadata: SjVal = sj_map()
+    sj_set(metadata, "name", sj_str("tigr-anything"))
+    sj_set(metadata, "version", sj_str(args.version))
+    sj_set(metadata, "target", sj_str(TARGET))
+    sj_set(metadata, "source_commit", sj_str(source_commit))
+    sj_set(metadata, "compiler", sj_str(compiler_version))
+    sj_set(metadata, "modules", modules)
+    sj_set(metadata, "files", files)
+    bundle.put("bundle.json", json_bytes(metadata))
+    return bundle
+
+
+def parse_options(arguments: list[str], names: list[str]) -> dict[str, str]:
+    """Read --name VALUE and --name=VALUE; argv[0] and a leading -- are skipped."""
+    options: dict[str, str] = {}
+    index: int = 1
+    while index < len(arguments):
+        item: str = arguments[index]
+        index += 1
+        if item == "--":
+            continue
+        if not item.startswith("--"):
+            raise ValueError("unrecognized argument: " + item)
+        name: str = item[2:]
+        value: str = ""
+        equals: int = name.find("=")
+        if equals >= 0:
+            value = name[equals + 1:]
+            name = name[:equals]
+        elif index < len(arguments):
+            value = arguments[index]
+            index += 1
+        else:
+            raise ValueError("argument --" + name + ": expected one argument")
+        if name not in names:
+            raise ValueError("unrecognized argument: " + item)
+        options[name] = value
+    return options

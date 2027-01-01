@@ -1,0 +1,95 @@
+"""Build a native Tigr Anything CLI and MCP bundle for the current host.
+
+Run from the repository root after `daomai install` filled modules/ from tigr.modules.lock:
+
+    daomai run --path packaging/windows packaging/build_portable.tg --
+        --version X.Y.Z --daomai DAOMAI --modules modules --output DIR
+
+Use packaging/linux on Linux. --source DIR names the checkout when it is not the current directory.
+"""
+
+import sys
+
+from sha256 import sha256_hex
+from bundle import BuildArgs, Bundle, build_bundle, write_zip, check_zip, parse_options
+from pack_host import TARGET, exists, absolute, path_join, create_dir_all, make_temp_dir, remove_all, read_file, rename_path
+
+
+def valid_version(version: str) -> bool:
+    """[0-9]+.[0-9]+.[0-9]+ with an optional -prerelease of dot-separated [0-9A-Za-z-]+ parts."""
+    core: str = version
+    dash: int = version.find("-")
+    if dash >= 0:
+        core = version[:dash]
+        for part in version[dash + 1:].split("."):
+            if part == "":
+                return False
+            for char in part:
+                if char not in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-":
+                    return False
+    numbers: list[str] = core.split(".")
+    if len(numbers) != 3:
+        return False
+    for number in numbers:
+        if number == "":
+            return False
+        for char in number:
+            if char not in "0123456789":
+                return False
+    return True
+
+
+def existing(path: str) -> str:
+    full: str = absolute(path)
+    if not exists(full):
+        raise ValueError("no such file or directory: " + full)
+    return full
+
+
+def main() -> int:
+    options: dict[str, str] = {}
+    try:
+        options = parse_options(sys.argv, ["version", "daomai", "modules", "runtime", "output", "source"])
+        for required in ["version", "daomai", "modules", "output"]:
+            if required not in options:
+                raise ValueError("the following argument is required: --" + required)
+        if not valid_version(options["version"]):
+            raise ValueError("--version must be a numeric version with an optional prerelease suffix")
+    except ValueError as error:
+        print(str(error))
+        return 2
+    try:
+        version: str = options["version"]
+        runtime: str = ""
+        if "runtime" in options:
+            runtime = existing(options["runtime"])
+        source: str = existing(options.get("source", "."))
+        args: BuildArgs = BuildArgs(source, version, existing(options["daomai"]), existing(options["modules"]), runtime)
+        output: str = absolute(options["output"])
+        create_dir_all(output)
+        name: str = "tigr-anything-v" + version + "-" + TARGET + ".zip"
+        destination: str = path_join(output, name)
+        if exists(destination):
+            raise ValueError("file already exists: " + destination)
+        work: str = make_temp_dir(output, "pack-")
+        digest: str = ""
+        try:
+            bundle: Bundle = build_bundle(args, work)
+            stage: str = path_join(work, name)
+            write_zip(stage, bundle)
+            data: list[int] = read_file(stage)
+            check_zip(data, len(bundle.names))
+            if exists(destination):
+                raise ValueError("file already exists: " + destination)
+            rename_path(stage, destination)
+            digest = sha256_hex(data)
+        finally:
+            remove_all(work)
+        print(digest + "  " + name)
+    except Exception as error:
+        print(str(error))
+        return 1
+    return 0
+
+
+sys.exit(main())

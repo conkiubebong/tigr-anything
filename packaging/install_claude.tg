@@ -1,0 +1,215 @@
+"""Install Tigr Anything for Claude Code from this checkout.
+
+Builds the CLI and MCP server, assembles a plugin with the Skill, the Python adapter and a
+private copy of DaoMai, and registers it for the current user. Run it again to update.
+
+    daomai run --path packaging/windows packaging/install_claude.tg --
+        --daomai DAOMAI --json-module DIR --modules modules [--claude CMD] [--python EXE] [--root DIR]
+
+Use packaging/linux on Linux. The tigr-unit launcher pins the Python given by --python
+(default: the one found on PATH).
+"""
+
+import sys
+import time
+
+from tigr_json_value import SjVal, sj_struct, sj_map, sj_arr, sj_str, sj_set, sj_push, sj_get
+from proc_command import ProcCommand, ProcResult
+from tigrfs.types import FsError, FILE_DIR
+from bundle import BuildArgs, Bundle, build_bundle, parse_options, under, load_json, json_bytes, run_checked, copy_tree
+from pack_host import TARGET, EXE_SUFFIX, SEPARATOR, default_data_root, exists, is_dir, is_file, write_file, write_text, create_dir_all, walk, remove_file, remove_dir, remove_all, rename_path, copy_file, make_temp_dir, temp_dir, absolute, path_join, path_dir, set_mode, proc_run, proc_getenv, proc_find_program
+
+NAME: str = "tigr-anything"
+MARKET: str = "tigr-local"
+DESCRIPTION: str = "Plan migrations to standalone Tigr and check a port against recorded original behavior."
+
+
+def existing(path: str) -> str:
+    full: str = absolute(path)
+    if not exists(full):
+        raise ValueError("no such file or directory: " + full)
+    return full
+
+
+def find_command(name: str) -> str:
+    look = proc_find_program(name, proc_getenv("PATH"), False)
+    if look.status != 0:
+        return ""
+    return absolute(look.path)
+
+
+def check_compiler(daomai: str) -> None:
+    """Library runtime faults must raise, which needs DaoMai 0.2.4 or later."""
+    text: str = run_checked(daomai, ["--version"], ".", False).replace("\r\n", "\n").strip()
+    words: list[str] = text.split("\n")[0].split(" ")
+    # `DaoMai X.Y.Z` is the first line; older releases print that line only.
+    numbers: list[str] = words[len(words) - 1].split(".")
+    version: int = 0
+    for index in range(3):
+        version = version * 100000 + (int(numbers[index]) if index < len(numbers) else 0)
+    if version < 200004 or not is_dir(path_join(path_dir(daomai), "rt")):
+        raise ValueError("need DaoMai 0.2.4 or later with its rt folder, found " + text)
+
+
+def write_new(path: str, data: list[int]) -> None:
+    create_dir_all(path_dir(path))
+    write_file(path, data)
+
+
+def clear(folder: str) -> None:
+    """Empty an earlier install. Windows cannot delete a running server, but it can rename it."""
+    for entry in walk(folder, -1, False, True):
+        if entry.path == folder:
+            continue
+        try:
+            if entry.kind == FILE_DIR:
+                remove_dir(entry.path)
+            else:
+                remove_file(entry.path)
+        except FsError as error:
+            if entry.kind != FILE_DIR:
+                rename_path(entry.path, entry.path + ".old-" + str(int(time.monotonic() * 1000.0)))
+
+
+def assemble(options: dict[str, str], root: str, python: str) -> None:
+    """Write the plugin and its marketplace under root, replacing an earlier install."""
+    source: str = options["source"]
+    daomai: str = options["daomai"]
+    plugin: str = path_join(root, "plugin")
+    if is_dir(plugin) and len(walk(plugin, 1)) > 1 and not is_file(under(root, ".claude-plugin/marketplace.json")):
+        raise ValueError(plugin + " exists and is not an earlier install")
+    version: str = sj_get(load_json(under(source, ".codex-plugin/plugin.json")), "version").s
+    work: str = make_temp_dir(temp_dir(), "tigr-install-")
+    bundle: Bundle = Bundle()
+    try:
+        bundle = build_bundle(BuildArgs(source, version, daomai, options["modules"], path_dir(daomai)), work)
+    finally:
+        remove_all(work)
+    if is_dir(plugin):
+        clear(plugin)
+    for name in bundle.names:
+        if name.startswith(".codex-plugin/") or name == ".mcp.json" or name == "bundle.json":
+            continue
+        path: str = under(plugin, name)
+        write_new(path, bundle.members[name])
+        if name.startswith("bin/"):
+            set_mode(path, 493)
+
+    for relative in ["adapters/host_common.py", "adapters/python/tigr_unit.py", "adapters/python/tigr_runtime.py",
+                     "adapters/go/go_backend.py", "adapters/go/codec.go", "adapters/go/shim.go",
+                     "adapters/rust/rust_backend.py", "adapters/rust/codec.rs", "adapters/rust/shim.rs",
+                     "anything/wire/bridge_codec.tg"]:
+        target: str = under(plugin, relative)
+        create_dir_all(path_dir(target))
+        copy_file(under(source, relative), target)
+    json_folder: str = under(plugin, "modules/tigr-json")
+    create_dir_all(json_folder)
+    for name in ["tigr_json.tg", "LICENSE"]:
+        copy_file(path_join(options["json-module"], name), path_join(json_folder, name))
+    compiler: str = path_join(plugin, "daomai")
+    create_dir_all(compiler)
+    copy_file(daomai, path_join(compiler, "daomai" + EXE_SUFFIX))
+    if EXE_SUFFIX == "":
+        set_mode(path_join(compiler, "daomai"), 493)
+    for name in ["rt", "LICENSES"]:
+        if is_dir(path_join(path_dir(daomai), name)):
+            copy_tree(path_join(path_dir(daomai), name), path_join(compiler, name), [])
+
+    # The launcher pins one Python.
+    if TARGET == "windows-x64":
+        write_text(under(plugin, "bin/tigr-unit.cmd"),
+                   "@\"" + python + "\" -B \"%~dp0..\\adapters\\python\\tigr_unit.py\" %*\r\n")
+    else:
+        launcher: str = under(plugin, "bin/tigr-unit")
+        write_text(launcher, "#!/bin/sh\nexec \"" + python + "\" -B \"$(dirname \"$0\")/../adapters/python/tigr_unit.py\" \"$@\"\n")
+        set_mode(launcher, 493)
+
+    manifest: SjVal = sj_struct()
+    sj_set(manifest, "name", sj_str(NAME))
+    sj_set(manifest, "version", sj_str(version))
+    sj_set(manifest, "description", sj_str(DESCRIPTION))
+    write_new(under(plugin, ".claude-plugin/plugin.json"), json_bytes(manifest))
+    server: SjVal = sj_struct()
+    sj_set(server, "command", sj_str("${CLAUDE_PLUGIN_ROOT}/bin/tigr-anything-mcp" + EXE_SUFFIX))
+    sj_set(server, "args", sj_arr())
+    servers: SjVal = sj_struct()
+    sj_set(servers, NAME, server)
+    config: SjVal = sj_struct()
+    sj_set(config, "mcpServers", servers)
+    write_new(under(plugin, ".mcp.json"), json_bytes(config))
+    owner: SjVal = sj_struct()
+    sj_set(owner, "name", sj_str("tigr"))
+    listed: SjVal = sj_struct()
+    sj_set(listed, "name", sj_str(NAME))
+    sj_set(listed, "source", sj_str("./plugin"))
+    sj_set(listed, "description", sj_str(DESCRIPTION))
+    plugins: SjVal = sj_arr()
+    sj_push(plugins, listed)
+    market: SjVal = sj_struct()
+    sj_set(market, "name", sj_str(MARKET))
+    sj_set(market, "owner", owner)
+    sj_set(market, "plugins", plugins)
+    write_new(under(root, ".claude-plugin/marketplace.json"), json_bytes(market))
+
+
+def claude_plugin(claude: str, arguments: list[str], required: bool) -> None:
+    command: ProcCommand = ProcCommand(claude)
+    command.arg("plugin")
+    command.add_args(arguments)
+    result: ProcResult = proc_run(command)
+    if required:
+        if not result.started:
+            raise ValueError("cannot run " + claude + ": " + result.error)
+        print(result.out_text() + result.err_text(), end="")
+        if result.code != 0:
+            raise ValueError("claude plugin " + " ".join(arguments) + " exited " + str(result.code))
+
+
+def register(claude: str, root: str) -> None:
+    """Replace any earlier registration, so Claude Code copies the new files."""
+    claude_plugin(claude, ["validate", path_join(root, "plugin")], True)
+    claude_plugin(claude, ["uninstall", NAME + "@" + MARKET], False)
+    claude_plugin(claude, ["marketplace", "remove", MARKET], False)
+    claude_plugin(claude, ["marketplace", "add", root], True)
+    claude_plugin(claude, ["install", NAME + "@" + MARKET, "--scope", "user"], True)
+
+
+def main() -> int:
+    options: dict[str, str] = {}
+    claude: str = ""
+    try:
+        options = parse_options(sys.argv, ["daomai", "json-module", "modules", "claude", "python", "root", "source"])
+        for required in ["daomai", "json-module", "modules"]:
+            if required not in options:
+                raise ValueError("the following argument is required: --" + required)
+        claude = options["claude"] if "claude" in options else find_command("claude")
+        if claude == "":
+            raise ValueError("pass --claude: the claude command is not on PATH")
+    except ValueError as error:
+        print(str(error))
+        return 2
+    root: str = ""
+    try:
+        for name in ["daomai", "json-module", "modules"]:
+            options[name] = existing(options[name])
+        options["source"] = existing(options.get("source", "."))
+        root = absolute(options["root"] if "root" in options else default_data_root(NAME))
+        check_compiler(options["daomai"])
+        python: str = options["python"] if "python" in options else ""
+        if python == "":
+            python = find_command("python" if TARGET == "windows-x64" else "python3")
+            if python == "":
+                raise ValueError("pass --python: no Python is on PATH for the tigr-unit launcher")
+            # Ask the interpreter for its own path, which skips PATH shims.
+            python = run_checked(python, ["-c", "import sys; print(sys.executable)"], ".", False).strip()
+        assemble(options, root, python)
+        register(claude, root)
+    except Exception as error:
+        print(str(error))
+        return 1
+    print("installed in " + root + "; start a new Claude Code session to use it")
+    print("remove with: claude plugin uninstall " + NAME + "@" + MARKET)
+    return 0
+
+
+sys.exit(main())

@@ -1,0 +1,209 @@
+"""Compare a mixed C/C++ port plan with the same GCC's preprocessing output.
+
+usage: c_workspace_cli CLI GCC SCRATCH
+"""
+
+import sys
+
+from tigr_json_value import SjVal, sj_map, sj_arr, sj_str, sj_set, sj_push, sj_dumps
+from common import check, run, expect, read_str, write_str, under, parse, text_of, int_of, items, strings, row, ordered
+from pack_host import TARGET, absolute, path_join, path_dir, create_dir, create_dir_all, walk
+
+SOURCES: list[list[str]] = [
+    ["src/main.c", "#include \"public api.h\"\n#include \"detail # money$.h\"\n#include <stdio.h>\n#if ENABLE_EXTRA\n#include \"extra.h\"\n#endif\nint main(void) { return api(); }\n"],
+    ["src/api.c", "#include \"public api.h\"\n#include \"base.h\"\nint api(void) { return base(); }\n"],
+    ["src/base.c", "#include \"base.h\"\nint base(void) { return 3; }\n"],
+    ["src/extra.c", "#include \"extra.h\"\nint extra(void) { return 2; }\n"],
+    ["src/cycle_a.c", "#include \"a.h\"\n#include \"b.h\"\nint a(void) { return 1; }\n"],
+    ["src/cycle_b.c", "#include \"b.h\"\n#include \"a.h\"\nint b(void) { return 0; }\n"],
+    ["src/standalone.cpp", "#include \"cpp.hpp\"\n#ifndef __cplusplus\n#error expected C++\n#endif\nint value() { return 8; }\n"],
+    ["src/outside.c", "#include \"../../outside header.h\"\nint outside(void) { return OUTSIDE; }\n"],
+    ["src/bad.c", "#include \"missing-fixture.h\"\n"],
+    ["include/public api.h", "int api(void);\n"],
+    ["include/base.h", "int base(void);\n"],
+    ["include/extra.h", "int extra(void);\n"],
+    ["include/a.h", "int a(void);\n"],
+    ["include/b.h", "int b(void);\n"],
+    ["include/cpp.hpp", "int value();\n"],
+    ["include/detail # money$.h", "#define PRIVATE 12\n"],
+]
+
+
+class Unit:
+    path: str
+    defines: list[str]
+    headers: list[str]
+    standard: str
+
+    def __init__(self, path: str, defines: list[str], headers: list[str], standard: str) -> None:
+        self.path = path
+        self.defines = defines
+        self.headers = headers
+        self.standard = standard
+
+
+def strarr(values: list[str]) -> SjVal:
+    out: SjVal = sj_arr()
+    for value in values:
+        sj_push(out, sj_str(value))
+    return out
+
+
+def write_manifest(inventory: str, selected: list[Unit]) -> None:
+    units: SjVal = sj_arr()
+    for unit in selected:
+        entry: SjVal = sj_map()
+        sj_set(entry, "path", sj_str(unit.path))
+        if len(unit.defines) > 0:
+            sj_set(entry, "defines", strarr(unit.defines))
+        if len(unit.headers) > 0:
+            sj_set(entry, "headers", strarr(unit.headers))
+        if unit.standard != "":
+            sj_set(entry, "standard", sj_str(unit.standard))
+        sj_push(units, entry)
+    document: SjVal = sj_map()
+    sj_set(document, "includeDirs", strarr(["include"]))
+    sj_set(document, "units", units)
+    write_str(inventory, sj_dumps(document))
+
+
+def normal(path: str) -> str:
+    return absolute(path).lower() if TARGET == "windows-x64" else absolute(path)
+
+
+def native_paths(text: str, source: str) -> list[str]:
+    """Convert GNU depfile continuations and quoted filenames independently."""
+    body: str = text.replace("\r\n", "\n")
+    if body.startswith("oracle:"):
+        body = body[7:]
+    body = body.replace("\\\n", " ")
+    entries: list[str] = []
+    current: str = ""
+    index: int = 0
+    while index < len(body):
+        char: str = body[index]
+        following: str = body[index + 1] if index + 1 < len(body) else ""
+        if char == "\\" and following != "" and following in " \t#:":
+            current += following
+            index += 2
+        elif char == "$" and following == "$":
+            current += "$"
+            index += 2
+        elif char == " " or char == "\t" or char == "\r" or char == "\n":
+            if current != "":
+                entries.append(current)
+            current = ""
+            index += 1
+        else:
+            current += char
+            index += 1
+    if current != "":
+        entries.append(current)
+    check(len(entries) > 0 and normal(entries[0]) == normal(source), "oracle does not start with the source " + source)
+    return unique(entries[1:])
+
+
+def unique(paths: list[str]) -> list[str]:
+    seen: dict[str, bool] = {}
+    out: list[str] = []
+    for path in paths:
+        key: str = normal(path)
+        if key not in seen:
+            seen[key] = True
+            out.append(key)
+    out.sort()
+    return out
+
+
+def main() -> int:
+    check(len(sys.argv) == 4, "usage: c_workspace_cli CLI GCC SCRATCH")
+    cli: str = absolute(sys.argv[1])
+    gcc: str = absolute(sys.argv[2])
+    scratch: str = absolute(sys.argv[3])
+    create_dir(scratch)
+    root: str = path_join(scratch, "C and C++ project")
+    for source in SOURCES:
+        path: str = under(root, source[0])
+        create_dir_all(path_dir(path))
+        write_str(path, source[1])
+    write_str(path_join(scratch, "outside header.h"), "#define OUTSIDE 17\n")
+    inventory: str = path_join(scratch, "inventory.json")
+    none: list[str] = []
+    units: list[Unit] = [
+        Unit("src/main.c", ["ENABLE_EXTRA=1"], [], "c11"),
+        Unit("src/api.c", [], ["include/public api.h"], ""),
+        Unit("src/base.c", [], ["include/base.h"], ""),
+        Unit("src/extra.c", [], ["include/extra.h"], ""),
+        Unit("src/cycle_a.c", [], ["include/a.h"], ""),
+        Unit("src/cycle_b.c", [], ["include/b.h"], ""),
+        Unit("src/standalone.cpp", [], ["include/cpp.hpp"], "c++17"),
+        Unit("src/outside.c", [], [], ""),
+    ]
+
+    def analyze(code: int, arguments: list[str]) -> str:
+        command: list[str] = ["analyze-c"]
+        command.extend(arguments)
+        return expect(run(cli, command, scratch, 30000), code, " ".join(command))
+
+    write_manifest(inventory, units)
+    standard: list[str] = [gcc, root, inventory, "5000"]
+    report: SjVal = parse(analyze(0, standard))
+    check(text_of(report, "schema") == "tigr-anything/c-workspace@1", "schema")
+    rows: list[SjVal] = items(report, "units")
+    actual: dict[str, SjVal] = {}
+    for entry in rows:
+        actual[text_of(entry, "path")] = entry
+    check(len(actual) == len(units), "unit count")
+    for unit in units:
+        entry: SjVal = actual[unit.path]
+        command: list[str] = ["-MM", "-MF", "-", "-MQ", "oracle", "-x", text_of(entry, "language")]
+        if text_of(entry, "standard") != "":
+            command.append("-std=" + text_of(entry, "standard"))
+        command.extend(["-I", path_join(root, "include")])
+        for define in strings(entry, "defines"):
+            command.append("-D" + define)
+        command.append(under(root, unit.path))
+        original: str = expect(run(gcc, command, scratch, 30000), 0, "gcc -MM " + unit.path)
+        planned: list[str] = []
+        for relative in strings(entry, "includes"):
+            planned.append(under(root, relative))
+        planned.extend(strings(entry, "externalIncludes"))
+        check(unique(planned) == native_paths(original, under(root, unit.path)), "includes of " + unit.path)
+    groups: dict[str, SjVal] = {}
+    for group in items(report, "groups"):
+        groups[text_of(group, "id")] = group
+    check(int_of(groups["src/main.c"], "wave") == 2, "main wave")
+    check(int_of(groups["src/api.c"], "wave") == 1, "api wave")
+    check(strings(actual["src/main.c"], "dependsOn") == ["src/api.c", "src/extra.c"], "main dependsOn")
+    check(strings(actual["src/main.c"], "unownedIncludes") == ["include/detail # money$.h"], "unowned")
+    check(text_of(actual["src/cycle_a.c"], "group") == "src/cycle_a.c" and text_of(actual["src/cycle_b.c"], "group") == "src/cycle_a.c", "cycle group")
+    check(strings(groups["src/cycle_a.c"], "files") == ["include/a.h", "include/b.h", "src/cycle_a.c", "src/cycle_b.c"], "cycle files")
+    check(strings(report, "startHere") == ["src/cycle_a.c", "src/base.c", "src/extra.c", "src/standalone.cpp"], "startHere")
+    check(strings(groups["src/outside.c"], "risks") == ["outside-project-include"], "outside risk")
+    check(text_of(actual["src/standalone.cpp"], "language") == "c++", "C++ mode")
+    write_str(path_join(scratch, "report.json"), sj_dumps(report))
+    print("PASS GCC user include parity, Make quoting, C++ mode, cyclic units and dependency-first ranking")
+
+    changed: list[Unit] = units[:]
+    changed[0] = Unit("src/main.c", ["ENABLE_EXTRA=0"], [], "c11")
+    write_manifest(inventory, changed)
+    first: SjVal = items(parse(analyze(0, standard)), "units")[0]
+    check(strings(first, "dependsOn") == ["src/api.c"], "inactive dependsOn")
+    check("include/extra.h" not in strings(first, "includes"), "inactive include")
+    for found in walk(scratch):
+        name: str = found.path.lower()
+        check(not (name.endswith(".o") or name.endswith(".obj") or name.endswith(".d") or name.endswith(".gcm")), "compiler output left: " + found.path)
+    write_manifest(inventory, [units[1], Unit("src/base.c", [], units[1].headers, "")])
+    check("duplicate owner" in analyze(2, standard), "duplicate owner")
+    write_manifest(inventory, [Unit("src/main.c", ["-include=bogus"], [], "c11")])
+    check("invalid C macro name" in analyze(2, standard), "macro name")
+    write_manifest(inventory, [Unit("../outside.c", ["ENABLE_EXTRA=1"], [], "c11")])
+    check("project-relative" in analyze(2, standard), "project-relative")
+    write_manifest(inventory, [Unit("src/bad.c", [], [], "")])
+    check("missing-fixture.h" in analyze(2, standard), "missing header")
+    check("launch" in analyze(2, [path_join(scratch, "missing-gcc"), root, inventory, "5000"]), "launch")
+    print("PASS macro-controlled includes, missing header, launch failure and manifest validation")
+    return 0
+
+
+sys.exit(main())

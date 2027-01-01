@@ -1,0 +1,281 @@
+"""Compare workspace reports with Cargo's metadata resolver on owned projects.
+
+usage: cargo_workspace_cli CLI CARGO SCRATCH
+"""
+
+import sys
+
+from tigr_json_value import SjVal, sj_dumps, sj_dumps_pretty
+from proc_command import ProcCommand, ProcResult
+from common import check, expect, write_str, under, parse, text_of, int_of, bool_of, items, strings, field, row, ordered, same_strings
+from pack_host import absolute, path_join, path_dir, create_dir, create_dir_all, read_file, exists, proc_run
+
+
+def write_package(root: str, name: str, source: str, manifest_extra: str = "", source_path: str = "src/lib.rs") -> None:
+    create_dir_all(root)
+    write_str(path_join(root, "Cargo.toml"), "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\nedition = \"2021\"\n" + manifest_extra)
+    path: str = under(root, source_path)
+    create_dir_all(path_dir(path))
+    write_str(path, source)
+
+
+class Tool:
+    cli: str
+    cargo: str
+    scratch: str
+
+    def __init__(self, cli: str, cargo: str, scratch: str) -> None:
+        self.cli = cli
+        self.cargo = cargo
+        self.scratch = scratch
+
+    def spawn(self, program: str, arguments: list[str], timeout_ms: int) -> ProcResult:
+        command: ProcCommand = ProcCommand(program)
+        command.add_args(arguments)
+        command.current_dir(self.scratch)
+        command.limit_output(16777216)
+        command.timeout(timeout_ms)
+        command.env_set("CARGO_TARGET_DIR", path_join(self.scratch, "cargo-target"))
+        result: ProcResult = proc_run(command)
+        check(result.started and not result.timed_out, "did not finish: " + program + " " + result.error)
+        return result
+
+    def run(self, code: int, arguments: list[str]) -> str:
+        return expect(self.spawn(self.cli, arguments, 45000), code, " ".join(arguments))
+
+    def analyze(self, code: int, cargo: str, manifest: str, flags: list[str]) -> str:
+        arguments: list[str] = ["analyze-rust-workspace", cargo, manifest, "30000"]
+        arguments.extend(flags)
+        return self.run(code, arguments)
+
+    def metadata(self, manifest: str, flags: list[str]) -> SjVal:
+        arguments: list[str] = ["metadata", "--format-version", "1", "--offline", "--manifest-path", manifest]
+        arguments.extend(flags)
+        return parse(expect(self.spawn(self.cargo, arguments, 120000), 0, "cargo metadata"))
+
+
+def index_by(rows: list[SjVal], key: str) -> dict[str, SjVal]:
+    out: dict[str, SjVal] = {}
+    for entry in rows:
+        out[text_of(entry, key)] = entry
+    return out
+
+
+def set_of(values: list[str]) -> list[str]:
+    seen: dict[str, bool] = {}
+    out: list[str] = []
+    for value in values:
+        if value not in seen:
+            seen[value] = True
+            out.append(value)
+    out.sort()
+    return out
+
+
+def nullable(value: SjVal, key: str, fallback: str) -> str:
+    member: SjVal = field(value, key)
+    return fallback if member.s == "" else member.s
+
+
+def null_field(value: SjVal, key: str) -> bool:
+    return field(value, key).kind == 0
+
+
+def main() -> int:
+    check(len(sys.argv) == 4, "usage: cargo_workspace_cli CLI CARGO SCRATCH")
+    scratch: str = absolute(sys.argv[3])
+    tool: Tool = Tool(absolute(sys.argv[1]), absolute(sys.argv[2]), scratch)
+    cargo: str = tool.cargo
+    create_dir(scratch)
+    root: str = path_join(scratch, "dự án Rust")
+    create_dir(root)
+    manifest: str = path_join(root, "Cargo.toml")
+    write_str(manifest, "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/runner\"]\n[workspace.dependencies]\nlogic = { path = \"crates/logic\", package = \"logic-core\" }\n")
+    members: str = path_join(root, "crates")
+    write_package(path_join(members, "logic"), "logic-core", "mod arithmetic;\npub fn first() -> i32 { 7 }\n")
+    write_str(under(members, "logic/src/arithmetic.rs"), "pub fn second() -> i32 { 9 }\n")
+    write_package(path_join(members, "helper"), "helper", "pub fn helper() -> i32 { 5 }\n", "[features]\nfast = []\n")
+    write_package(path_join(members, "native"), "native", "pub unsafe fn native() -> i32 { 1 }\n", "links = \"native_fixture\"\n")
+    write_str(under(members, "native/build.rs"), "fn main() { panic!(\"fixture must not build\"); }\n")
+    write_package(path_join(members, "glue"), "glue", "pub fn glue() -> i32 { 1 }\n", "[dependencies]\nnative = { path = \"../native\" }\n")
+    for name in ["extras", "build-helpers", "test-helpers", "platform-bridge"]:
+        write_package(path_join(members, name), name, "pub fn empty() {}\n")
+    write_package(
+        path_join(members, "runner"), "runner", "mod command;\nfn main() { command::entry(); }\n",
+        "[[bin]]\nname = \"runner\"\npath = \"entry/main.rs\"\n" +
+        "[[bin]]\nname = \"extra-tool\"\npath = \"entry/extra.rs\"\nrequired-features = [\"tools\", \"helper/fast\"]\n" +
+        "[features]\ndefault = [\"base\"]\nbase = []\ntools = [\"dep:extras\", \"helper/fast\"]\n" +
+        "[dependencies]\nlogic.workspace = true\nhelper = { path = \"../helper\" }\n" +
+        "glue = { path = \"../glue\" }\nextras = { path = \"../extras\", optional = true }\n" +
+        "[build-dependencies]\nbuild-helpers = { path = \"../build-helpers\" }\n" +
+        "[dev-dependencies]\ntest-helpers = { path = \"../test-helpers\" }\n" +
+        "[target.'cfg(windows)'.dependencies]\nplatform-bridge = { path = '../platform-bridge' }\n",
+        "entry/main.rs",
+    )
+    write_str(under(members, "runner/entry/command.rs"), "pub fn entry() {}\n")
+    write_str(under(members, "runner/entry/extra.rs"), "fn main() {}\n")
+    write_str(under(members, "runner/build.rs"), "fn main() { panic!(\"fixture must not build\"); }\n")
+    debug: str = under(scratch, "cargo-target/debug")
+
+    report: SjVal = parse(tool.analyze(0, cargo, manifest, []))
+    write_str(path_join(scratch, "report.json"), sj_dumps_pretty(report))
+    check(text_of(report, "schema") == "tigr-anything/cargo-workspace@1", "schema")
+    check(absolute(text_of(report, "workspaceRoot")).lower() == root.lower(), "workspaceRoot")
+    packages: dict[str, SjVal] = index_by(items(report, "packages"), "name")
+    groups: dict[str, SjVal] = index_by(items(report, "groups"), "id")
+
+    lock: str = path_join(root, "Cargo.lock")
+    check(not exists(lock), "analysis created Cargo.lock")
+    raw: SjVal = tool.metadata(manifest, ["--no-deps"])
+    full: SjVal = tool.metadata(manifest, [])
+    write_str(path_join(scratch, "cargo-resolved.json"), sj_dumps_pretty(full))
+    cargo_packages: dict[str, SjVal] = index_by(items(raw, "packages"), "id")
+    oracle_names: list[str] = []
+    for key in cargo_packages:
+        oracle_names.append(text_of(cargo_packages[key], "name"))
+    planned_names: list[str] = []
+    defaults: list[str] = []
+    reachable: list[str] = []
+    for name in packages:
+        planned_names.append(name)
+        if bool_of(packages[name], "defaultMember"):
+            defaults.append(name)
+        if bool_of(packages[name], "reachable"):
+            reachable.append(name)
+    check(set_of(planned_names) == set_of(oracle_names), "package set")
+    check(defaults == ["runner"], "default members")
+    check(same_strings(reachable, ["runner", "logic-core", "helper", "native", "glue"]), "reachable")
+    runner: SjVal = packages["runner"]
+    target: SjVal = row(items(runner, "targets"), "name", "runner")
+    check(text_of(target, "source") == "crates/runner/entry/main.rs", "runner source")
+    check(strings(target, "files") == ["crates/runner/entry/command.rs", "crates/runner/entry/main.rs"], "runner files")
+    check(strings(row(items(runner, "targets"), "name", "extra-tool"), "requiredFeatures") == ["tools", "helper/fast"], "required features")
+    risks: list[str] = strings(runner, "risks")
+    check("build-script" in risks and "feature-gated-target" in risks, "runner risks")
+    declarations: dict[str, SjVal] = index_by(items(runner, "dependencies"), "name")
+    check(text_of(declarations["logic-core"], "alias") == "logic", "alias")
+    check(text_of(declarations["logic-core"], "member") == "crates/logic/Cargo.toml", "member")
+    check(bool_of(declarations["extras"], "optional") and not bool_of(declarations["extras"], "requiredRuntime"), "optional")
+    check(text_of(declarations["platform-bridge"], "target") == "cfg(windows)", "target")
+    check(text_of(declarations["build-helpers"], "kind") == "build", "build kind")
+    check(text_of(declarations["test-helpers"], "kind") == "dev", "dev kind")
+
+    for node in items(field(full, "resolve"), "nodes"):
+        ident: str = text_of(node, "id")
+        if ident not in cargo_packages:
+            continue
+        package: SjVal = packages[text_of(cargo_packages[ident], "name")]
+        required: list[str] = []
+        for dep in items(node, "deps"):
+            if text_of(dep, "pkg") not in cargo_packages:
+                continue
+            normal: bool = False
+            for kind in items(dep, "dep_kinds"):
+                if null_field(kind, "kind") and null_field(kind, "target"):
+                    normal = True
+            if normal:
+                required.append(text_of(packages[text_of(cargo_packages[text_of(dep, "pkg")], "name")], "manifest"))
+        check(set_of(strings(groups[text_of(package, "group")], "dependsOn")) == set_of(required), "group dependencies of " + text_of(package, "name"))
+    check(int_of(groups[text_of(runner, "group")], "wave") == 2, "runner wave")
+    check(int_of(groups[text_of(packages["glue"], "group")], "wave") == 1, "glue wave")
+    check(text_of(packages["native"], "nativeLinks") == "native_fixture", "nativeLinks")
+    check("native-link-declaration" in strings(packages["native"], "risks"), "native risk")
+    check(text_of(groups[text_of(packages["native"], "group")], "status") == "blocked", "native blocked")
+    check(bool_of(groups[text_of(runner, "group")], "blockedDependency") and bool_of(groups[text_of(packages["glue"], "group")], "blockedDependency"), "blocked dependency")
+    check(strings(report, "startHere") == ["crates/logic/Cargo.toml", "crates/helper/Cargo.toml"], "startHere")
+    check(not exists(debug), "cargo built something")
+    print("PASS Cargo member glob, default reachability, inherited alias, conditional edges, custom targets, waves and ranked starters")
+
+    check(text_of(report, "dependencyGraph") == "declared", "declared graph")
+    original_lock: list[int] = read_file(lock)
+    windows_target: str = "x86_64-pc-windows-gnu"
+    linux_target: str = "x86_64-unknown-linux-gnu"
+    tools_flags: list[str] = ["--features", "runner/tools", "--no-default-features"]
+    # triple, flags, extra feature on, default base feature on
+    for variant in range(4):
+        triple: str = windows_target if variant == 0 or variant == 2 else linux_target
+        flags: list[str] = []
+        if variant == 1:
+            flags = tools_flags
+        elif variant == 2:
+            flags = ["--all-features"]
+        extra: bool = variant == 1 or variant == 2
+        base: bool = variant != 1
+        options: list[str] = ["--target", triple]
+        options.extend(flags)
+        selected: SjVal = parse(tool.analyze(0, cargo, manifest, options))
+        cargo_flags: list[str] = ["--locked", "--filter-platform", triple]
+        cargo_flags.extend(flags)
+        oracle: SjVal = tool.metadata(manifest, cargo_flags)
+        check(text_of(selected, "dependencyGraph") == "resolved" and text_of(selected, "platform") == triple, "resolved graph")
+        check(bool_of(selected, "defaultFeatures") == ("--no-default-features" not in flags), "defaultFeatures")
+        check(bool_of(selected, "allFeatures") == ("--all-features" in flags), "allFeatures")
+        selected_packages: dict[str, SjVal] = index_by(items(selected, "packages"), "id")
+        selected_groups: dict[str, SjVal] = index_by(items(selected, "groups"), "id")
+        for node in items(field(oracle, "resolve"), "nodes"):
+            ident = text_of(node, "id")
+            if ident not in selected_packages:
+                continue
+            package = selected_packages[ident]
+            check(strings(package, "enabledFeatures") == ordered(strings(node, "features")), "features of " + ident)
+            expected_edges: list[str] = []
+            expected_members: list[str] = []
+            for dep in items(node, "deps"):
+                for kind in items(dep, "dep_kinds"):
+                    kind_name: str = nullable(kind, "kind", "normal")
+                    expected_edges.append(text_of(dep, "pkg") + "|" + text_of(dep, "name") + "|" + kind_name + "|" + nullable(kind, "target", ""))
+                    if kind_name == "normal" and text_of(dep, "pkg") in selected_packages:
+                        expected_members.append(text_of(selected_packages[text_of(dep, "pkg")], "manifest"))
+            observed_edges: list[str] = []
+            for dep in items(package, "resolvedDependencies"):
+                observed_edges.append(text_of(dep, "id") + "|" + text_of(dep, "alias") + "|" + text_of(dep, "kind") + "|" + text_of(dep, "target"))
+            check(set_of(observed_edges) == set_of(expected_edges), "resolved edges of " + ident)
+            check(set_of(strings(selected_groups[text_of(package, "group")], "dependsOn")) == set_of(expected_members), "resolved group of " + ident)
+        by_name: dict[str, SjVal] = index_by(items(selected, "packages"), "name")
+        resolved_runner: SjVal = by_name["runner"]
+        check(("tools" in strings(resolved_runner, "enabledFeatures")) == extra, "tools feature")
+        check(("base" in strings(resolved_runner, "enabledFeatures")) == base, "base feature")
+        check(("fast" in strings(by_name["helper"], "enabledFeatures")) == extra, "fast feature")
+        extra_target: SjVal = row(items(resolved_runner, "targets"), "name", "extra-tool")
+        check(bool_of(extra_target, "featureEligible") == extra, "featureEligible")
+        check((len(strings(extra_target, "files")) > 0) == extra, "extra-tool files")
+        check(bool_of(by_name["extras"], "reachable") == extra, "extras reachable")
+        check(bool_of(by_name["platform-bridge"], "reachable") == (triple == windows_target), "platform reachable")
+        check(not bool_of(by_name["test-helpers"], "reachable"), "test helpers")
+        check(not bool_of(by_name["build-helpers"], "reachable"), "build helpers")
+        check(int_of(selected_groups[text_of(resolved_runner, "group")], "wave") == 2, "selected wave")
+        check(text_of(by_name["native"], "group") not in strings(selected, "startHere"), "native starter")
+        check(read_file(lock) == original_lock, "Cargo.lock changed")
+        tag: str = "all" if "--all-features" in flags else ("tools" if extra else "default")
+        write_str(path_join(scratch, triple + "-" + tag + "-report.json"), sj_dumps_pretty(selected))
+    check(not exists(debug), "cargo built something")
+    check("requires --target" in tool.analyze(2, cargo, manifest, ["--features", "tools"]), "requires --target")
+    check("without other Cargo feature flags" in tool.analyze(2, cargo, manifest, ["--target", linux_target, "--features", "tools", "--all-features"]), "feature flags")
+    check(read_file(lock) == original_lock, "Cargo.lock changed")
+    print("PASS locked Windows and Linux target graphs, selected features, active target files and unchanged Cargo.lock")
+
+    write_package(path_join(scratch, "outside-path"), "outside-path", "pub fn identity() {}\n")
+    single: str = path_join(scratch, "singleton")
+    write_package(single, "singleton", "pub fn entry() {}\n", "[dependencies]\noutside-path = { path = \"../outside-path\" }\n")
+    single_manifest: str = path_join(single, "Cargo.toml")
+    external: SjVal = parse(tool.analyze(0, cargo, single_manifest, []))
+    check(text_of(items(items(external, "packages")[0], "dependencies")[0], "member") == "", "outside member")
+    check(strings(items(external, "groups")[0], "risks") == ["outside-workspace-path-dependency"], "outside risk")
+    check(len(strings(external, "startHere")) == 0, "outside starter")
+    check("cargo metadata exited" in tool.analyze(2, cargo, single_manifest, ["--target", linux_target]), "unlocked resolve")
+    check(not exists(path_join(single, "Cargo.lock")), "Cargo.lock created")
+    tool.metadata(single_manifest, [])
+    locked: SjVal = parse(tool.analyze(0, cargo, single_manifest, ["--target", linux_target]))
+    check(text_of(items(items(locked, "packages")[0], "resolvedDependencies")[0], "member") == "", "resolved outside member")
+    check(strings(items(locked, "groups")[0], "risks") == ["outside-workspace-path-dependency"], "locked risk")
+    check(len(strings(locked, "startHere")) == 0, "locked starter")
+    missing: str = tool.run(2, ["analyze-rust-workspace", path_join(scratch, "missing-cargo"), manifest, "1000"])
+    check("cargo metadata launch" in missing, "launch")
+    invalid: str = path_join(scratch, "invalid.toml")
+    write_str(invalid, "[invalid")
+    check("cargo metadata exited" in tool.analyze(2, cargo, invalid, []), "invalid manifest")
+    print("PASS outside-workspace paths and Cargo launch or manifest failures")
+    return 0
+
+
+sys.exit(main())

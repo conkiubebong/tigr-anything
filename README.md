@@ -23,7 +23,7 @@ CLI verification accepts reference executables written in Rust, Python, C, Go, J
 | `adapters/`, `examples/`, `catalog/`, `packaging/` | Go, Rust and Python unit adapters, an example, the module catalog tools and the portable bundle builders. |
 | `skills/` | Agent skills. |
 | `tests/unit/` | Tigr tests run with `daomai run --path .`. |
-| `tests/e2e/` | Drivers that run built executables, with Python or Go oracles. |
+| `tests/e2e/` | Tigr or Python drivers that run built executables, with Python or Go oracles. |
 | `tests/hosts/` | Platform host files for the unit tests, chosen with `--path`. |
 | `tests/fixtures/` | Owned fixtures. |
 
@@ -43,10 +43,11 @@ Deep imports moved from `anything.<file>` to this tree, for example `anything.pr
 
 A toolkit ZIP contains the full native CLI, native MCP server, Skill and local Codex plugin manifest. Extract it and run `bin/tigr-anything --version` or `bin/tigr-anything --help`. On Windows use `.exe`. Run either executable by absolute path from your project directory. The plugin's packaged configuration resolves its server relative to the plugin root. The Windows and glibc Linux packages are built separately.
 
-To build a local bundle, run the packager on the target x64 host with Python 3.10+, the native DaoMai executable and a `modules` directory holding `tigr_json`, `tigr_fs`, `tigr_win32` and `tigr_xxhash` at the versions in `tigr.modules.lock` (`daomai install tigr_json-0.4.5` and so on, on either host). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
+To build a local bundle, run the packager on the target x64 host with the native DaoMai executable and a `modules` directory holding `tigr_json`, `tigr_fs`, `tigr_win32` and `tigr_xxhash` at the versions in `tigr.modules.lock` (`daomai install tigr_json-0.4.5` and so on, on either host). The generated CLI and MCP executable run without Python or DaoMai. Use `--runtime` when the DaoMai installation needs an explicit native runtime search directory.
 
 ```sh
-python packaging/build_portable.py --version 0.2.0 --daomai /path/to/daomai \
+# On Windows use --path packaging/windows.
+daomai run --path packaging/linux packaging/build_portable.tg -- --version 0.3.0 --daomai /path/to/daomai \
   --modules modules --output /path/to/scratch/artifacts
 ```
 
@@ -717,10 +718,10 @@ Import each symbol with `from anything import <name>`.
 Use a scratch working directory. In these commands, `SOURCE` is a path to the module checkout. The fixture harness uses Python 3.
 
 ```sh
-python3 SOURCE/tests/e2e/capture_fixture.py original .
+daomai run --path SOURCE/packaging/linux --path SOURCE/tests/e2e SOURCE/tests/e2e/capture_fixture.tg -- python3 original .
 daomai run --path SOURCE SOURCE/tests/unit/comparison.tg
 daomai run --path SOURCE SOURCE/tests/unit/workflow.tg -- record
-python3 SOURCE/tests/e2e/capture_fixture.py replay .
+daomai run --path SOURCE/packaging/linux --path SOURCE/tests/e2e SOURCE/tests/e2e/capture_fixture.tg -- python3 replay .
 daomai run --path SOURCE SOURCE/tests/unit/workflow.tg
 daomai build SOURCE/tests/unit/workflow.tg --path SOURCE --release -o workflow
 ./workflow

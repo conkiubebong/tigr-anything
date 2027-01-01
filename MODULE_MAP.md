@@ -44,14 +44,14 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Compare saved HTTP responses | CLI `diff-http` | `anything/record/http_response.tg`, `anything/plan/reports.tg` |
 | MCP tools over stdio | `tigr-anything-mcp` | `mcp/main.tg`, `mcp/session.tg`, `mcp/tools/` |
 | Python, Go and Rust unit adapters | `tigr-unit` | `adapters/`, `anything/wire/bridge_codec.tg` |
-| Portable toolkit bundle, built from the modules pinned in `tigr.modules.lock` | `packaging/build_portable.py --modules DIR`, checked by `tests/e2e/portable_toolkit.py` | `packaging/` |
+| Portable toolkit bundle, built from the modules pinned in `tigr.modules.lock` | `packaging/build_portable.tg --modules DIR` (`bundle.tg`), checked by `tests/e2e/portable_toolkit.py` | `packaging/` |
 
 ## Tests
 
 | Path | Contents |
 | --- | --- |
 | `tests/unit/` | Tigr tests, run with `daomai run --path .`; `scan.tg` and `graph_index.tg` also need `--path anything/scan/windows` or `linux`; `graph_commands.tg` is native only, needs a `--path cli/...` directory too and a `tigrgraph` executable |
-| `tests/e2e/` | Drivers for built executables, with Python or Go oracles |
+| `tests/e2e/` | Tigr or Python drivers for built executables, with Python or Go oracles |
 | `tests/hosts/{benchmark,process,profile}/{linux,windows}/` | Host files for unit tests, selected with `--path` |
 | `tests/fixtures/` | Owned fixtures |
 

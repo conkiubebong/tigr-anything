@@ -1,0 +1,78 @@
+"""Generate exact byte captures from the owned CLI fixture in a scratch directory.
+
+usage: capture_fixture PYTHON original|replay SCRATCH   (run from the repository root)
+PYTHON runs tests/fixtures/echo_cli.py, the original program under test.
+"""
+
+import sys
+
+from proc_command import ProcCommand, ProcResult
+from common import check, read_str, str_bytes, under
+from pack_host import absolute, path_join, read_file, write_file, proc_run
+
+
+class Case:
+    name: str
+    args: list[str]
+    data: list[int]
+
+    def __init__(self, name: str, args: list[str], data: list[int]) -> None:
+        self.name = name
+        self.args = args
+        self.data = data
+
+
+def utf8(data: list[int]) -> str:
+    raw: list[u8] = []
+    for value in data:
+        raw.append(u8(value))
+    return raw.decode_utf8()
+
+
+def read_invocation(scratch: str, name: str) -> Case:
+    prefix: str = path_join(scratch, "input-" + name)
+    count: int = int(read_str(prefix + ".count").strip())
+    args: list[str] = []
+    for index in range(count):
+        args.append(utf8(read_file(prefix + ".arg-" + str(index))))
+    return Case(name, args, read_file(prefix + ".stdin"))
+
+
+def main() -> int:
+    check(len(sys.argv) == 4, "usage: capture_fixture PYTHON original|replay SCRATCH")
+    python: str = sys.argv[1]
+    phase: str = sys.argv[2]
+    scratch: str = sys.argv[3]
+    fixture: str = under(absolute("."), "tests/fixtures/echo_cli.py")
+    cases: list[Case] = [
+        Case("echo", ["echo", "two \"words\" 🐯", ""], [65, 0, 255]),
+        Case("warn", ["warn"], []),
+        Case("invalid", ["invalid"], []),
+    ]
+    modes: list[str] = []
+    if phase == "original":
+        modes = ["original"]
+    elif phase == "replay":
+        modes = ["matching", "regressed"]
+        cases = [read_invocation(scratch, "echo"), read_invocation(scratch, "warn"), read_invocation(scratch, "invalid")]
+    else:
+        print("Expected original or replay")
+        return 1
+    for mode in modes:
+        for case in cases:
+            command: ProcCommand = ProcCommand(python)
+            command.add_args([fixture, mode])
+            command.add_args(case.args)
+            command.input(case.data)
+            command.timeout(10000)
+            result: ProcResult = proc_run(command)
+            check(result.started and not result.timed_out, "fixture did not run: " + result.error)
+            prefix: str = path_join(scratch, mode + "-" + case.name)
+            write_file(prefix + ".stdout", result.stdout)
+            write_file(prefix + ".stderr", result.stderr)
+            write_file(prefix + ".exit", str_bytes(str(result.code)))
+    print("Captured " + str(len(modes) * len(cases)) + " fixture invocations for " + phase)
+    return 0
+
+
+sys.exit(main())

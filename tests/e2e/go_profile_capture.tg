@@ -1,0 +1,126 @@
+"""Run the native Go profiler and verify its outputs and process lifecycle.
+
+usage: go_profile_capture CLI GO SCRATCH GOOS CHECKER
+CHECKER is the built check_go_profile.tg. Run from the repository root.
+"""
+
+import sys
+import time
+
+from tigr_json_value import SjVal, sj_dumps
+from proc_command import ProcCommand, ProcResult
+from common import check, run, expect, parse, str_bytes, contains_bytes, items, text_of, under
+from pack_host import absolute, path_join, create_dir_all, walk, copy_file, is_file, is_dir, exists, read_file, write_file, file_size, proc_run, SEPARATOR
+
+
+class Profiler:
+    cli: str
+    go: str
+    root: str
+    scratch: str
+    goos: str
+    inventory: list[str]
+
+    def __init__(self, cli: str, go: str, scratch: str, goos: str) -> None:
+        self.cli = cli
+        self.go = go
+        self.scratch = scratch
+        self.goos = goos
+        self.root = path_join(scratch, "Go source project")
+        self.inventory = ["--target", goos, "amd64", "hot/hot.go", "hot/hot_test.go", "hot/capture_test.go"]
+
+    def capture(self, profile: str, test_args: list[str], timeout_ms: int = 90000, executable: str = "", marker: str = "") -> ProcResult:
+        command: ProcCommand = ProcCommand(self.cli)
+        command.add_args(["profile-go", executable if executable != "" else self.go, self.root, profile, str(timeout_ms)])
+        command.add_args(self.inventory)
+        command.arg("--")
+        command.add_args(test_args)
+        command.current_dir(self.scratch)
+        command.limit_output(16777216)
+        command.timeout(100000)
+        if marker != "":
+            command.env_set("TIGR_GO_PROFILE_TEST_MARKER", marker)
+        result: ProcResult = proc_run(command)
+        check(result.started and not result.timed_out, "profile-go did not finish: " + result.error)
+        return result
+
+
+def failed(result: ProcResult, note: str) -> None:
+    check(result.code == 2 and note in result.out_text(), "expected exit 2 with " + note + ", got " + str(result.code) + "\n" + result.out_text())
+
+
+def main() -> int:
+    check(len(sys.argv) == 6, "usage: go_profile_capture CLI GO SCRATCH GOOS CHECKER")
+    profiler: Profiler = Profiler(absolute(sys.argv[1]), absolute(sys.argv[2]), absolute(sys.argv[3]), sys.argv[4])
+    checker: str = absolute(sys.argv[5])
+    scratch: str = profiler.scratch
+    fixture: str = under(absolute("."), "tests/fixtures/go_profile")
+    check(not exists(profiler.root), "the scratch folder already holds a project")
+    create_dir_all(profiler.root)
+    for entry in walk(fixture):
+        destination: str = profiler.root + entry.path[len(fixture):]
+        if is_dir(entry.path):
+            create_dir_all(destination)
+        else:
+            copy_file(entry.path, destination)
+    workload: list[str] = ["./hot", "-run=^$", "-bench=^BenchmarkWork$", "-benchtime=500ms"]
+    suffix: str = ".test.exe" if profiler.goos == "windows" else ".test"
+
+    stats: str = path_join(scratch, "collected.pprof")
+    observed: ProcResult = profiler.capture(stats, workload)
+    expect(observed, 0, "profile-go")
+    measured: SjVal = parse(observed.out_text())
+    check(text_of(items(measured, "candidates")[0], "symbol") == "example.org/profile/hot.Mix", "top candidate")
+    binary: str = stats + suffix
+    check(file_size(stats) > 0 and file_size(binary) > 0, "empty profile or test binary")
+
+    raw: str = path_join(scratch, "collected.raw")
+    listing: ProcResult = run(profiler.go, ["tool", "pprof", "-raw", stats], scratch, 30000)
+    expect(listing, 0, "go tool pprof -raw")
+    write_file(raw, listing.stdout)
+    arguments: list[str] = ["rank-go-profile", profiler.root, raw]
+    arguments.extend(profiler.inventory)
+    saved: str = expect(run(profiler.cli, arguments, scratch, 10000), 0, "rank-go-profile")
+    check(sj_dumps(parse(saved)) == sj_dumps(measured), "saved profile ranking differs")
+    report_file: str = path_join(scratch, "collected.json")
+    write_file(report_file, observed.stdout)
+    for kind in ["top", "tree"]:
+        report: ProcResult = run(profiler.go, ["tool", "pprof", "-" + kind, "-unit=nanoseconds", "-nodecount=0", "-nodefraction=0", "-edgefraction=0", stats], scratch, 30000)
+        expect(report, 0, "go tool pprof -" + kind)
+        write_file(path_join(scratch, kind + ".txt"), report.stdout)
+    checked: str = expect(run(checker, [report_file, path_join(scratch, "top.txt"), path_join(scratch, "tree.txt")], scratch, 60000), 0, "check_go_profile")
+    print(checked, end="")
+
+    original: list[int] = read_file(stats)
+    original_binary: list[int] = read_file(binary)
+    failed(profiler.capture(stats, workload), "new profile and test binary")
+    check(read_file(stats) == original and read_file(binary) == original_binary, "saved files changed")
+    occupied: str = path_join(scratch, "occupied.pprof")
+    write_file(occupied + suffix, str_bytes("preserve pre-existing binary"))
+    conflict: ProcResult = profiler.capture(occupied, workload)
+    check(conflict.code == 2 and not exists(occupied), "occupied binary was not refused")
+    check(read_file(occupied + suffix) == str_bytes("preserve pre-existing binary"), "existing binary changed")
+
+    failed(profiler.capture(path_join(scratch, "launch.pprof"), workload, 90000, path_join(scratch, "missing-go")), "go test launch")
+    failed(profiler.capture(path_join(scratch, "failure.pprof"), ["./missing-package"]), "go test exited")
+    for flag in ["-cpuprofile=override", "--test.outputdir=override", "-args", "--"]:
+        invalid: str = path_join(scratch, "invalid.pprof")
+        arguments_with_flag: list[str] = workload[:]
+        arguments_with_flag.append(flag)
+        failed(profiler.capture(invalid, arguments_with_flag), "controls the output")
+        check(not exists(invalid) and not exists(invalid + suffix), "output written for " + flag)
+    no_sample: ProcResult = profiler.capture(path_join(scratch, "no-samples.pprof"), ["./hot", "-run=^$"])
+    check(no_sample.code == 2, "a run without samples: " + no_sample.out_text())
+    print("PASS profile collection, exact saved-profile parity, path preservation and failure handling")
+
+    marker: str = path_join(scratch, "timeout-marker")
+    timed: ProcResult = profiler.capture(path_join(scratch, "timeout.pprof"), ["./hot", "-run=^TestProfileDelay$"], 2800, "", marker)
+    failed(timed, "go test timeout")
+    check(exists(marker + ".started"), "the delayed test did not start")
+    time.sleep(5.1)
+    check(not exists(marker + ".finished"), "the delayed test outlived the timeout")
+    print("PASS timeout terminates the Go test binary before it can finish")
+    return 0
+
+
+sys.exit(main())
