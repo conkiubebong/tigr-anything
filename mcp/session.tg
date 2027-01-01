@@ -7,6 +7,7 @@ from anything import rank_python_profile, read_python_pstats
 from anything.plan.reports import diff_library_recordings, diff_recordings, diff_report, go_report, library_diff_report, python_report, python_tool_plan, rust_report
 from anything.wire.json_wire import framed_object, json_string, json_text
 from anything.wire.toolkit_version import TOOLKIT_VERSION
+from mcp.activity import record, session_id
 from mcp.tools.context import CONTEXT_TOOLS, context_catalog, context_tool
 from mcp.tools.card import CARD_TOOLS, card_catalog, card_tool
 from mcp.tools.go import go_plan_fields
@@ -197,11 +198,15 @@ class McpSession:
     """Track initialization for one stdio JSON-RPC connection."""
     initialized: bool
     ready: bool
+    agent: str
+    session: str
 
     def __init__(self) -> None:
         """Start before the client handshake."""
         self.initialized = False
         self.ready = False
+        self.agent = ""
+        self.session = session_id()
 
     def handle(self, source: str) -> str:
         """Handle one request or notification. An empty return means no reply."""
@@ -237,7 +242,9 @@ class McpSession:
                 if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS and name not in CARD_TOOLS and name not in MAP_TOOLS and name not in PORTPLAN_TOOLS and name not in WORKSPACE_TOOLS:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
-                return _rpc_result(identifier, _tool(name, args))
+                outcome: str = _tool(name, args)
+                record(self.agent, self.session, name, args, outcome)
+                return _rpc_result(identifier, outcome)
             return rpc_error(identifier, -32601, "Method not found")
         except ValueError as error:
             return rpc_error(identifier, -32602, str(error))
@@ -252,5 +259,6 @@ class McpSession:
         if client.text("name", "") == "" or client.text("version", "") == "":
             return rpc_error(identifier, -32602, "Missing client name or version")
         self.initialized = True
+        self.agent = client.text("name", "")
         server: str = '{"name":"tigr-anything","version":' + json_string(TOOLKIT_VERSION) + '}'
         return _rpc_result(identifier, '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":' + server + '}')

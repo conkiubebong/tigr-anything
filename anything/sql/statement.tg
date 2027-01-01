@@ -1,0 +1,197 @@
+"""Which tables an SQL text declares, reads and writes."""
+
+from anything.sql.model import SqlReport, Access
+from anything.sql.ddl import read_ddl
+from anything.sql.sql_lex import SqlToken, WORD, UNKNOWN, sql_tokens, symbol, word, is_name, group_end
+from anything.sql.values import Value
+
+_NOT_TABLES: list[str] = ["select", "where", "set", "values", "on", "order", "group", "limit", "join", "left", "right", "inner", "outer", "cross", "natural", "union", "and", "or", "the", "using", "as"]
+_CLAUSES: list[str] = ["where", "on", "order", "group", "limit", "join", "left", "right", "inner", "outer", "cross", "natural", "union", "having", "using", "set", "except", "intersect", "window", "offset", "indexed", "not", "for", "returning", "and", "select", "values"]
+
+
+def _verb_shape(tokens: list[SqlToken], start: int) -> bool:
+    """True when the words at `start` open a statement, not English text."""
+    first: str = tokens[start].low
+    if first == "select":
+        if start + 1 >= len(tokens):
+            return False
+        for number in range(start + 1, len(tokens)):
+            if word(tokens, number, "from") or tokens[number].kind == UNKNOWN:
+                return True
+        return symbol(tokens, start + 2, "(") or symbol(tokens, start + 1, "*")
+    if first == "insert" or first == "replace":
+        cursor: int = start + 1
+        if word(tokens, cursor, "or"):
+            cursor += 2
+        return word(tokens, cursor, "into")
+    if first == "update":
+        cursor: int = start + 1
+        if word(tokens, cursor, "or"):
+            cursor += 2
+        return word(tokens, cursor + 1, "set") or (cursor < len(tokens) and tokens[cursor].kind == UNKNOWN) or word(tokens, cursor + 3, "set")
+    if first == "delete":
+        if not word(tokens, start + 1, "from"):
+            return False
+        after: int = start + 3
+        return after >= len(tokens) or word(tokens, after, "where") or symbol(tokens, after, ";") or symbol(tokens, after, ".") or tokens[after].kind == UNKNOWN
+    if first == "create":
+        for number in range(start + 1, min(start + 4, len(tokens))):
+            if tokens[number].low in ["table", "index", "view", "trigger"]:
+                return True
+        return False
+    if first == "alter":
+        return word(tokens, start + 1, "table")
+    if first == "drop":
+        return word(tokens, start + 1, "table") or word(tokens, start + 1, "index")
+    if first == "with":
+        for number in range(start + 1, len(tokens)):
+            if word(tokens, number, "as") and symbol(tokens, number + 1, "("):
+                return True
+    return False
+
+
+def starts_statement(tokens: list[SqlToken], trusted: bool) -> bool:
+    """`trusted`: the text is known to be SQL (a .sql file or an argument of an SQL call),
+    so a lower case verb counts."""
+    if len(tokens) == 0 or tokens[0].kind != WORD:
+        return False
+    if not trusted and tokens[0].text != tokens[0].text.upper():
+        return False
+    return _verb_shape(tokens, 0)
+
+
+def _table(tokens: list[SqlToken], number: int, op: str, ctes: set[str], path: str, report: SqlReport, via: str) -> int:
+    """The table name at `number` for `op`. Returns the index after it."""
+    line: int = tokens[min(number, len(tokens) - 1)].line
+    if number >= len(tokens) or tokens[number].kind == UNKNOWN:
+        report.add_unresolved(path, line, "table name of " + op + " is dynamic")
+        return number + 1
+    cursor: int = number
+    while symbol(tokens, cursor + 1, ".") and cursor + 2 < len(tokens):
+        cursor += 2
+    if tokens[cursor].kind == UNKNOWN:
+        report.add_unresolved(path, line, "table name of " + op + " is dynamic")
+        return cursor + 1
+    if not is_name(tokens, cursor):
+        return cursor
+    name: str = tokens[cursor].text
+    low: str = name.lower()
+    if low in _NOT_TABLES or low in ctes or low.startswith("sqlite_") or low.startswith("pragma_"):
+        return cursor + 1
+    # `json_each(...)` in a FROM list is a function
+    if symbol(tokens, cursor + 1, "(") and op == "select":
+        return cursor + 1
+    report.add_access(name, op, path, tokens[cursor].line, via)
+    return cursor + 1
+
+
+def read_access(tokens: list[SqlToken], path: str, report: SqlReport, via: str) -> None:
+    """Every table read or written by the statements in `tokens`."""
+    ctes: set[str] = set()
+    for number in range(len(tokens)):
+        if is_name(tokens, number) and word(tokens, number + 1, "as") and symbol(tokens, number + 2, "("):
+            ctes.add(tokens[number].text.lower())
+    number: int = 0
+    while number < len(tokens):
+        if tokens[number].kind != WORD:
+            number += 1
+            continue
+        low: str = tokens[number].low
+        if low == "insert" or low == "replace":
+            cursor: int = number + 1
+            if word(tokens, cursor, "or"):
+                cursor += 2
+            if word(tokens, cursor, "into"):
+                number = _table(tokens, cursor + 1, "insert", ctes, path, report, via)
+                continue
+        elif low == "update":
+            cursor: int = number + 1
+            if word(tokens, cursor, "or"):
+                cursor += 2
+            if cursor < len(tokens) and not word(tokens, cursor, "set") and not word(tokens, cursor - 1, "on"):
+                after: int = cursor + 1
+                while symbol(tokens, after, "."):
+                    after += 2
+                if word(tokens, after, "set") or tokens[cursor].kind == UNKNOWN or word(tokens, after + 2, "set"):
+                    number = _table(tokens, cursor, "update", ctes, path, report, via)
+                    continue
+        elif low == "delete" and word(tokens, number + 1, "from"):
+            number = _table(tokens, number + 2, "delete", ctes, path, report, via)
+            continue
+        elif (low == "from" or low == "join") and not word(tokens, number - 1, "distinct"):
+            cursor: int = number + 1
+            while True:
+                if symbol(tokens, cursor, "("):
+                    break
+                cursor = _table(tokens, cursor, "select", ctes, path, report, via)
+                if word(tokens, cursor, "as"):
+                    cursor += 2
+                elif is_name(tokens, cursor) and tokens[cursor].text.lower() not in _CLAUSES:
+                    cursor += 1
+                if low == "from" and symbol(tokens, cursor, ",") and cursor + 1 < len(tokens):
+                    cursor += 1
+                    continue
+                break
+            number += 1
+            continue
+        number += 1
+
+
+def _one_statement(tokens: list[SqlToken], path: str, report: SqlReport, via: str) -> None:
+    if len(tokens) == 0:
+        return
+    first: str = tokens[0].low
+    if first == "create" or first == "alter":
+        read_ddl(tokens, path, report)
+        # CREATE VIEW ... AS SELECT, CREATE TABLE ... AS SELECT
+        for number in range(1, len(tokens)):
+            if word(tokens, number, "as") and (word(tokens, number + 1, "select") or word(tokens, number + 1, "with")):
+                rest: list[SqlToken] = tokens[number + 1:]
+                read_access(rest, path, report, via)
+                break
+        return
+    if first == "drop":
+        for number in range(2, len(tokens)):
+            if tokens[number].kind == UNKNOWN:
+                report.add_unresolved(path, tokens[number].line, "dropped name is dynamic")
+        return
+    read_access(tokens, path, report, via)
+    if first == "select" or first == "delete":
+        has_from: bool = False
+        dynamic: bool = False
+        for token in tokens:
+            has_from = has_from or token.low == "from"
+            dynamic = dynamic or token.kind == UNKNOWN
+        if not has_from and dynamic:
+            report.add_unresolved(path, tokens[0].line, "no table in the literal part of " + first)
+
+
+def read_statements(tokens: list[SqlToken], path: str, report: SqlReport, via: str) -> None:
+    """Split on `;` outside parentheses and read each statement."""
+    start: int = 0
+    depth: int = 0
+    for number in range(len(tokens) + 1):
+        if number < len(tokens):
+            if symbol(tokens, number, "("):
+                depth += 1
+            elif symbol(tokens, number, ")"):
+                depth -= 1
+            if not (symbol(tokens, number, ";") and depth <= 0):
+                continue
+        if number > start:
+            statement: list[SqlToken] = tokens[start:number]
+            _one_statement(statement, path, report, via)
+        start = number + 1
+        depth = 0
+
+
+def read_fragment(value: Value, path: str, report: SqlReport) -> None:
+    """A piece of a query (`... IN (SELECT x FROM t)`, `LEFT JOIN t ON`). Only upper case
+    FROM/JOIN count, and only tables that turn out to be declared are kept."""
+    text: str = value.text()
+    if text.find("FROM") < 0 and text.find("JOIN") < 0:
+        return
+    tokens: list[SqlToken] = sql_tokens(value)
+    for number in range(len(tokens)):
+        if tokens[number].kind == WORD and (tokens[number].text == "FROM" or tokens[number].text == "JOIN") and is_name(tokens, number + 1):
+            report.fragments.append(Access(tokens[number + 1].text, "select", path, tokens[number + 1].line, "fragment"))

@@ -1,0 +1,279 @@
+"""CREATE TABLE / VIEW / INDEX and ALTER TABLE, from SQL tokens into the report."""
+
+from anything.sql.model import SqlReport, Table, Column, ForeignKey, TableIndex, scope_of
+from anything.sql.sql_lex import SqlToken, WORD, QUOTED, UNKNOWN, symbol, word, is_name, group_end
+
+_CONSTRAINTS: list[str] = ["constraint", "primary", "not", "null", "unique", "check", "default", "collate", "references", "generated", "as", "auto_increment", "autoincrement", "comment", "on"]
+
+
+def _name_at(tokens: list[SqlToken], number: int) -> int:
+    """Index of the last part of a possibly qualified `schema.name` starting at `number`."""
+    cursor: int = number
+    while symbol(tokens, cursor + 1, ".") and cursor + 2 < len(tokens):
+        cursor += 2
+    return cursor
+
+
+def _column_list(tokens: list[SqlToken], start: int) -> list[str]:
+    """Names of `( a ASC, b )` with `start` at the `(`."""
+    names: list[str] = []
+    end: int = group_end(tokens, start)
+    first: bool = True
+    depth: int = 0
+    for number in range(start + 1, min(end, len(tokens))):
+        if symbol(tokens, number, "("):
+            depth += 1
+        elif symbol(tokens, number, ")"):
+            depth -= 1
+        elif symbol(tokens, number, ",") and depth == 0:
+            first = True
+        elif first:
+            first = False
+            names.append(tokens[number].text if is_name(tokens, number) else "?")
+    return names
+
+
+def _references(tokens: list[SqlToken], number: int, key: ForeignKey) -> None:
+    """`number` is just after REFERENCES."""
+    last: int = _name_at(tokens, number)
+    if is_name(tokens, last):
+        key.table = tokens[last].text
+    else:
+        key.table = "?"
+    if symbol(tokens, last + 1, "("):
+        key.references = _column_list(tokens, last + 1)
+
+
+def _column(tokens: list[SqlToken], start: int, end: int, table: Table, path: str, report: SqlReport) -> None:
+    if not is_name(tokens, start):
+        report.add_unresolved(path, tokens[start].line, "column name is dynamic in table " + table.name)
+        return
+    name: str = tokens[start].text
+    cursor: int = start + 1
+    parts: list[str] = []
+    while cursor < end:
+        if tokens[cursor].kind == WORD and tokens[cursor].low in _CONSTRAINTS:
+            break
+        if symbol(tokens, cursor, "("):
+            stop: int = group_end(tokens, cursor)
+            inner: list[str] = []
+            for number in range(cursor + 1, min(stop, end)):
+                inner.append(tokens[number].text)
+            parts.append("(" + "".join(inner) + ")")
+            cursor = stop + 1
+            continue
+        parts.append(" " + (tokens[cursor].text if tokens[cursor].kind != UNKNOWN else "?"))
+        cursor += 1
+    kind: str = "".join(parts).strip()
+    if kind.upper() == "UNINDEXED":
+        kind = ""
+    if not table.has_column(name):
+        table.columns.append(Column(name, kind, "", path, tokens[start].line))
+    while cursor < end:
+        if word(tokens, cursor, "primary"):
+            table.primary.append(name)
+        elif word(tokens, cursor, "references"):
+            key: ForeignKey = ForeignKey("")
+            key.columns.append(name)
+            _references(tokens, cursor + 1, key)
+            table.foreign.append(key)
+        elif word(tokens, cursor, "unique"):
+            index: TableIndex = TableIndex("", True, path, tokens[cursor].line)
+            index.columns.append(name)
+            table.indexes.append(index)
+        elif symbol(tokens, cursor, "("):
+            cursor = group_end(tokens, cursor)
+        cursor += 1
+
+
+def _definition(tokens: list[SqlToken], start: int, end: int, table: Table, path: str, report: SqlReport) -> None:
+    """One comma separated item of a CREATE TABLE body."""
+    # FTS options such as `tokenize = '...'`
+    if symbol(tokens, start + 1, "="):
+        return
+    cursor: int = start
+    if word(tokens, cursor, "constraint"):
+        cursor += 2
+    if word(tokens, cursor, "primary") and word(tokens, cursor + 1, "key") and symbol(tokens, cursor + 2, "("):
+        names: list[str] = _column_list(tokens, cursor + 2)
+        for name in names:
+            table.primary.append(name)
+        return
+    if word(tokens, cursor, "foreign") and symbol(tokens, cursor + 2, "("):
+        key: ForeignKey = ForeignKey("?")
+        key.columns = _column_list(tokens, cursor + 2)
+        after: int = group_end(tokens, cursor + 2) + 1
+        if word(tokens, after, "references"):
+            _references(tokens, after + 1, key)
+        table.foreign.append(key)
+        return
+    if word(tokens, cursor, "unique"):
+        open: int = cursor + 1
+        while open < end and not symbol(tokens, open, "("):
+            open += 1
+        if open < end:
+            index: TableIndex = TableIndex("", True, path, tokens[cursor].line)
+            index.columns = _column_list(tokens, open)
+            table.indexes.append(index)
+        return
+    if word(tokens, cursor, "check") or (word(tokens, cursor, "key") and symbol(tokens, cursor + 2, "(")):
+        return
+    _column(tokens, cursor, end, table, path, report)
+
+
+def _body(tokens: list[SqlToken], open: int, table: Table, path: str, report: SqlReport) -> None:
+    end: int = group_end(tokens, open)
+    start: int = open + 1
+    number: int = start
+    depth: int = 0
+    while number <= end and number < len(tokens):
+        if number < end and symbol(tokens, number, "("):
+            depth += 1
+        elif number < end and symbol(tokens, number, ")"):
+            depth -= 1
+        elif number == end or (depth == 0 and symbol(tokens, number, ",")):
+            if number > start:
+                _definition(tokens, start, number, table, path, report)
+            start = number + 1
+        number += 1
+    if end >= len(tokens) and start < len(tokens):
+        _definition(tokens, start, len(tokens), table, path, report)
+
+
+def _store(report: SqlReport, table: Table) -> None:
+    """A second declaration of a table in one scope adds what is new. A Room entity is
+    complete, so migration DDL only adds its location."""
+    found: int = report.find(table.scope, table.name)
+    if found < 0:
+        report.add_table(table)
+        return
+    old: Table = report.tables[found]
+    old.declared.append(table.path + ":" + str(table.line))
+    if old.via == "room":
+        return
+    for column in table.columns:
+        if not old.has_column(column.name):
+            old.columns.append(column)
+    if len(old.primary) == 0:
+        for name in table.primary:
+            old.primary.append(name)
+    if len(old.foreign) == 0:
+        for key in table.foreign:
+            old.foreign.append(key)
+    if len(old.indexes) == 0:
+        for index in table.indexes:
+            old.indexes.append(index)
+
+
+def _skip_exists(tokens: list[SqlToken], number: int) -> int:
+    if word(tokens, number, "if"):
+        cursor: int = number + 1
+        if word(tokens, cursor, "not"):
+            cursor += 1
+        return cursor + 1
+    return number
+
+
+def read_ddl(tokens: list[SqlToken], path: str, report: SqlReport) -> None:
+    """One statement beginning with create or alter."""
+    scope: str = scope_of(path)
+    line: int = tokens[0].line
+    if word(tokens, 0, "alter"):
+        if not word(tokens, 1, "table"):
+            return
+        at: int = _name_at(tokens, _skip_exists(tokens, 2))
+        if at >= len(tokens) or not is_name(tokens, at):
+            report.add_unresolved(path, line, "altered table name is dynamic")
+            return
+        if word(tokens, at + 1, "add"):
+            start: int = at + 2
+            if word(tokens, start, "column"):
+                start += 1
+            if start >= len(tokens) or word(tokens, start, "constraint") or word(tokens, start, "primary") or word(tokens, start, "foreign"):
+                return
+            # the table may be declared in a file read later
+            change: Table = Table(tokens[at].text, scope, "alter", path, line)
+            _column(tokens, start, len(tokens), change, path, report)
+            report.alters.append(change)
+        elif word(tokens, at + 1, "rename") and word(tokens, at + 2, "to") and is_name(tokens, at + 3):
+            _rename(report, scope, tokens[at].text, tokens[at + 3].text)
+        return
+    cursor: int = 1
+    unique: bool = False
+    virtual: bool = False
+    while word(tokens, cursor, "temp") or word(tokens, cursor, "temporary") or word(tokens, cursor, "virtual") or word(tokens, cursor, "unique") or word(tokens, cursor, "or") or word(tokens, cursor, "replace"):
+        unique = unique or tokens[cursor].low == "unique"
+        virtual = virtual or tokens[cursor].low == "virtual"
+        cursor += 1
+    if word(tokens, cursor, "index"):
+        at: int = _skip_exists(tokens, cursor + 1)
+        name: str = tokens[at].text if is_name(tokens, at) else "?"
+        while at < len(tokens) and not word(tokens, at, "on"):
+            at += 1
+        target: int = _name_at(tokens, at + 1)
+        if target >= len(tokens) or not is_name(tokens, target):
+            report.add_unresolved(path, line, "indexed table name is dynamic")
+            return
+        index: TableIndex = TableIndex(name, unique, path, line)
+        if symbol(tokens, target + 1, "("):
+            index.columns = _column_list(tokens, target + 1)
+        report.indexes.append(index)
+        report.index_tables.append(tokens[target].text)
+        return
+    view: bool = word(tokens, cursor, "view")
+    if not view and not word(tokens, cursor, "table"):
+        return
+    at: int = _name_at(tokens, _skip_exists(tokens, cursor + 1))
+    if at >= len(tokens) or not is_name(tokens, at):
+        report.add_unresolved(path, line, "created table name is dynamic")
+        return
+    via: str = "view" if view else ("virtual" if virtual else "ddl")
+    table: Table = Table(tokens[at].text, scope, via, path, line)
+    open: int = at + 1
+    if virtual and word(tokens, open, "using"):
+        open += 2
+    if not view and symbol(tokens, open, "("):
+        _body(tokens, open, table, path, report)
+    _store(report, table)
+
+
+def _rename(report: SqlReport, scope: str, old: str, new: str) -> None:
+    """SQLite table rebuild: when the new name already exists the old one was temporary."""
+    from_index: int = report.find(scope, old)
+    if from_index < 0:
+        return
+    key: str = scope + "\n" + old.lower()
+    if report.find(scope, new) >= 0:
+        report.tables[from_index].via = "dropped"
+    else:
+        report.tables[from_index].name = new
+        report.by_key[scope + "\n" + new.lower()] = from_index
+    del report.by_key[key]
+
+
+def attach_changes(report: SqlReport) -> None:
+    """Columns added by ALTER TABLE and the indexes of CREATE INDEX."""
+    for change in report.alters:
+        at: int = report.find_any(change.scope, change.name)
+        if at < 0:
+            report.add_unresolved(change.path, change.line, "column added to a table with no declaration: " + change.name)
+            continue
+        target: Table = report.tables[at]
+        if target.via == "room":
+            continue
+        for column in change.columns:
+            if not target.has_column(column.name):
+                target.columns.append(column)
+    for number in range(len(report.indexes)):
+        index: TableIndex = report.indexes[number]
+        found: int = report.find_any(scope_of(index.path), report.index_tables[number])
+        if found < 0:
+            report.add_unresolved(index.path, index.line, "index on a table with no declaration: " + report.index_tables[number])
+            continue
+        table: Table = report.tables[found]
+        known: bool = False
+        for other in table.indexes:
+            if other.name.lower() == index.name.lower():
+                known = True
+        if not known:
+            table.indexes.append(index)

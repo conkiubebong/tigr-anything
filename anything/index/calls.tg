@@ -4,11 +4,12 @@ CALLS what `anything.calls` resolves. Unresolved calls get no edge, only a count
 from anything.calls.load import graph_calls
 from anything.calls.model import CallProject, Unit
 from anything.index.model import GraphNode, ProjectGraph
+from anything.index.progress import Progress
 from anything.scan.model import ScanInventory
 
 
-def add_call_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
-    project: CallProject = graph_calls(graph.root.rstrip("/"), inventory)
+def add_call_edges(graph: ProjectGraph, inventory: ScanInventory, progress: Progress) -> None:
+    project: CallProject = graph_calls(graph.root.rstrip("/"), inventory, progress)
     for unit in project.units:
         key: str = "sym:" + unit.symbol.id
         graph.add_node(GraphNode(key, "symbol", unit.symbol.qualified, unit.symbol.path, unit.symbol.body_hash, unit.symbol.kind))

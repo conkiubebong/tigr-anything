@@ -7,6 +7,10 @@ from anything.analysis.go.scan import GoFacts, go_module_path, scan_go
 from anything.plan.port_plan import PortGroup, rank_groups
 from anything.scan.classify import require_readable
 
+# The toolkit's own cap per file, not a limit of the compiler: a longer file is not parsed.
+_MAX_SOURCE_CHARS: int = 65536
+OVERSIZE_RISK: str = "over-65536-characters-not-read"
+
 
 class GoPackage:
     """One package in the selected module and its import and review facts."""
@@ -93,10 +97,47 @@ def _package_path(module: str, file: str) -> str:
     return module if len(parts) == 0 else module + "/" + "/".join(parts)
 
 
+def _package_clause(text: str) -> str:
+    """The package name of a file too long to scan, "" when it is not found."""
+    block: bool = False
+    for line in text.split("\n"):
+        rest: str = line.strip()
+        if block:
+            end: int = rest.find("*/")
+            if end < 0:
+                continue
+            block = False
+            rest = rest[end + 2:].strip()
+        if rest.startswith("/*"):
+            block = rest.find("*/") < 0
+            continue
+        if rest.startswith("package "):
+            words: list[str] = rest[8:].strip().split(" ")
+            return words[0].replace(";", "").strip()
+        if rest != "" and not rest.startswith("//"):
+            break
+    return ""
+
+
+def _add_oversize(module: str, files: list[str], names: list[str], packages: list[GoPackage], by_path: dict[str, int]) -> None:
+    """A file that is not parsed stays in its package, flagged: it still has to be ported."""
+    for number in range(len(files)):
+        path: str = _package_path(module, files[number])
+        if path not in by_path:
+            unit: GoPackage = GoPackage(path, names[number])
+            by_path[path] = len(packages)
+            packages.append(unit)
+        package: GoPackage = packages[by_path[path]]
+        package.files.append(files[number])
+        _unique(package.risks, OVERSIZE_RISK)
+
+
 def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int],
              target: _GoTarget, excluded: list[str]) -> list[GoPackage]:
     packages: list[GoPackage] = []
     tests: list[str] = []
+    large: list[str] = []
+    large_names: list[str] = []
     for file in paths:
         require_readable(file)
         disk: str = root + "/" + file
@@ -110,13 +151,15 @@ def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int],
             excluded.append(file)
             continue
         text: str = fs.read_text(disk)
-        if len(text) > 65536:
-            raise ValueError("Go source exceeds 65536 characters: " + file)
         if target.goos != "" and not _accepts_header(text, target):
             excluded.append(file)
             continue
         if test_file:
             tests.append(file)
+            continue
+        if len(text) > _MAX_SOURCE_CHARS:
+            large.append(file)
+            large_names.append(_package_clause(text))
             continue
         facts: GoFacts = scan_go(text)
         path: str = _package_path(module, file)
@@ -136,6 +179,7 @@ def _collect(root: str, module: str, paths: list[str], by_path: dict[str, int],
             _unique(package.risks, risk)
         if len(_filename_tags(file)) > 0:
             _unique(package.risks, "build-constraint")
+    _add_oversize(module, large, large_names, packages, by_path)
     for file in tests:
         path: str = _package_path(module, file)
         if path in by_path:
@@ -238,6 +282,7 @@ def analyze_go_project(root: str, files: list[str]) -> GoPortPlan:
     Use an inventory for the intended build configuration. Tests are associated
     with their package, and Go build tags or filename constraints are flagged.
     Use analyze_go_target to evaluate filename rules and build tags.
+    A file over 65536 characters is not parsed; its package carries `OVERSIZE_RISK`.
     Invalid inventories or go.mod directives raise ValueError.
     """
     return _analyze_go(root, files, _GoTarget("", "", []), [])

@@ -7,8 +7,9 @@ The executable also stands in for a `tigrgraph` of an unknown version, so it is 
 path (native Linux `sys.argv` has no program name)."""
 
 import sys
-from scan_host import absolute, create_dir_all, exists, remove_all, write_atomic
-from anything.wire.json_wire import utf8_bytes
+from scan_host import absolute, create_dir_all, exists, read_file, remove_all, write_atomic
+from anything.wire.json_wire import framed_object, utf8_bytes, utf8_line
+from tigr_json import JsonObject
 from cli.commands.graph_commands import graph_command
 
 
@@ -21,13 +22,32 @@ def status(args: list[str], expected: int, label: str) -> None:
     check(graph_command(args) == expected, label)
 
 
+def progressed(path: str) -> None:
+    text: str = utf8_line(read_file(path))
+    print(text)
+    lines: list[str] = text.strip().split("\n")
+    order: str = ""
+    for line in lines:
+        row: JsonObject = framed_object(line)
+        check(row.error_code == 0 and row.has("phase") and row.has("done") and row.has("total"), "progress line " + line)
+        phase: str = row.text("phase", "")
+        if not order.endswith(phase + " "):
+            order += phase + " "
+    check(order == "scan parse edges db done ", "phases: " + order)
+    check("{\"path\":\"pkg/b.py\",\"language\":\"python\",\"symbols\":1}" in text, "file with symbols")
+    check("[\"pkg/a.py\",\"pkg/b.py\"]" in text, "file edge")
+    check(".env" not in text and "do-not-read" not in text and "return 1" not in text, "no secret and no source text")
+    check("\"nodes\":" in lines[len(lines) - 1], "totals on the last line")
+
+
 def main(self_path: str, tool: str, work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
         create_dir_all(work + "/project/pkg")
         write_atomic(work + "/project/pkg/__init__.py", utf8_bytes(""))
-        write_atomic(work + "/project/pkg/a.py", utf8_bytes("from pkg import b\n"))
-        write_atomic(work + "/project/pkg/b.py", utf8_bytes("x = 1\n"))
+        write_atomic(work + "/project/pkg/a.py", utf8_bytes("from pkg import b\ndef f():\n    b.g()\n"))
+        write_atomic(work + "/project/pkg/b.py", utf8_bytes("def g():\n    return 1\n"))
+        write_atomic(work + "/project/.env", utf8_bytes("TOKEN=do-not-read\n"))
         project: str = work + "/project"
         state: str = work + "/state"
         status(["build", project, "--state", state, "--tigrgraph", work + "/missing"], 2, "missing tool")
@@ -40,6 +60,17 @@ def main(self_path: str, tool: str, work: str) -> None:
             status(["build", project, "--state", state, "--tigrgraph", tool], 0, "build")
         check(exists(state + "/graph.db") and exists(state + "/graph.jsonl"), "state files")
         check(not exists(project + "/graph.db"), "the project is not written")
+        watched: str = work + "/watch/progress.jsonl"
+        for round in range(3):
+            status(["build", project, "--state", state, "--tigrgraph", tool, "--progress", watched], 0, "build with progress")
+        progressed(watched)
+        status(["build", project, "--state", state, "--tigrgraph", tool, "--progress", work + "/watch/.env"], 2, "secret progress file")
+        status(["build", project, "--state", state, "--tigrgraph", tool, "--progress", project + "/pkg/a.py"], 2, "source as progress file")
+        check(not exists(work + "/watch/.env") and read_file(project + "/pkg/a.py") == utf8_bytes("from pkg import b\ndef f():\n    b.g()\n"), "refused files untouched")
+        status(["build", work + "/gone", "--state", state, "--tigrgraph", tool, "--progress", watched], 2, "failing build")
+        failed: str = utf8_line(read_file(watched))
+        check("\"phase\":\"error\"" in failed and "does not exist" in failed, "error line: " + failed)
+        status(["impact", "--state", state, "--tigrgraph", tool, "--progress", watched], 2, "progress belongs to build")
         status(["impact", "--state", state, "--tigrgraph", tool, "file:pkg/b.py"], 0, "impact")
         status(["query", "stats", "--state=" + state, "--tigrgraph=" + tool], 0, "query stats")
         status(["node", "--state", state, "--tigrgraph", tool, "file:none"], 1, "unknown node keeps exit 1")

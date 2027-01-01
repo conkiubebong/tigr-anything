@@ -1,0 +1,14 @@
+<resources>
+  <string name="save">Save order</string>
+  <color name="brand">#FF336699</color>
+  <dimen name="touch">48dp</dimen>
+  <style name="Theme.Fx" parent="Theme.MaterialComponents.DayNight">
+    <item name="colorAccent">@color/brand</item>
+  </style>
+  <style name="Fx.Base">
+    <item name="android:layout_height">@dimen/touch</item>
+  </style>
+  <style name="Fx.Button" parent="Fx.Base">
+    <item name="android:textColor">@color/brand</item>
+  </style>
+</resources>

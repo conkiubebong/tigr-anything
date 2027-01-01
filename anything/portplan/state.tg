@@ -56,12 +56,6 @@ def unlock(held: str) -> None:
     remove_file(held)
 
 
-def put_state(folder: str, rows: dict[str, list[str]], identifier: str, status: str, fingerprint: str, note: str) -> None:
-    clean: str = note.replace("\t", " ").replace("\n", " ").replace("\r", " ")
-    row: list[str] = [identifier, status, fingerprint, clean]
-    rows[identifier] = row
-
-
 def check_evidence(path: str, reference: str, candidate: str, ids: list[str]) -> str:
     """The proof recorded for a finished packet. Recordings are compared; an evidence file must
     name every item on a `PASS <id> <how>` line and hold no `FAIL` line."""

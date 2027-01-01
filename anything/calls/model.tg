@@ -43,6 +43,7 @@ class Unit:
     modes: list[str]
     unresolved: list[str]
     external: list[str]
+    recursive: str
 
     def __init__(self, symbol: Symbol, file: int) -> None:
         self.symbol = symbol
@@ -53,6 +54,7 @@ class Unit:
         self.modes = []
         self.unresolved = []
         self.external = []
+        self.recursive = ""
 
     def function(self) -> bool:
         return self.symbol.kind == "function" or self.symbol.kind == "method"

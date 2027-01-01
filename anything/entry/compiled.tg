@@ -68,6 +68,18 @@ def _csharp(lines: list[str], path: str) -> Start:
     return result
 
 
+def _java_main(lines: list[str], number: int) -> bool:
+    """`static void main(` that takes the `String[]` or `String...` the launcher passes."""
+    written: str = lines[number][lines[number].find(" main(") + 6:]
+    following: int = number + 1
+    while ")" not in written and following < len(lines) and following < number + 5:
+        written += lines[following]
+        following += 1
+    end: int = written.find(")")
+    params: str = written[:end] if end >= 0 else written
+    return "String" in params and ("[" in params or "..." in params)
+
+
 def compiled_start(language: str, lines: list[str], path: str) -> Start:
     """The start of one compiled source file, from masked lines."""
     if language == "dart":
@@ -100,7 +112,7 @@ def compiled_start(language: str, lines: list[str], path: str) -> Start:
             if plain or has_word(line, "WinMain(") or has_word(line, "wWinMain("):
                 result.offer(number + 1, "high", 90)
         elif language == "java":
-            if "static void main(" in text:
+            if "static void main(" in lines[number] and _java_main(lines, number):
                 result.offer(number + 1, "high", 90)
         elif language == "kotlin":
             if line.startswith("fun main(") or line.startswith("suspend fun main("):

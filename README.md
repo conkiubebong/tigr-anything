@@ -235,6 +235,16 @@ The native CLI reads the saved CPU sample dump and returns `tigr-anything/go-cpu
 
 Supply 1 to 256 project-relative Python files, including any tests you want referenced in the report. The optional `--source-root` is the import base. Repeat `--entry` for multiple explicit entries, or omit it to infer simple scripts, `__main__.py` and main guards. The report includes the dependency waves, grouped cycles, reachable starters, unresolved imports and blocked prerequisites. Analysis reads source without importing it. Review dynamic imports, generated sources and packaging configuration with the original build.
 
+## Port Android screens and SQL
+
+```text
+tigr-anything ui spec --android <project> <out-dir>
+tigr-anything ui spec next <out-dir> | done <out-dir> <card>
+tigr-anything sql <project-root> [--json] [--out DIR] [--tests]
+```
+
+`ui spec --android` reads res/layout, res/menu, res/values and drawables plus Java/Kotlin, and writes one card per view with resolved values and the file:line that handles it. `coverage.md` states what the cards miss (views built in code, listeners outside any card, Compose); `platform.md` lists the platform classes imported. Nothing is built or run.
+
 ## Record, replay, and gate a CLI port
 
 Build the full native CLI with `tigr_json`, `tigr_fs`, `tigr_xxhash` (and `tigr_win32` on Windows) in `modules/` and your platform's adapters. On Windows replace `linux` with `windows` and use `-o tigr-anything.exe`.

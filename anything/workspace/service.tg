@@ -43,7 +43,9 @@ def _project(space: Workspace, number: int, root: str) -> None:
         if source.name.startswith("vite.config."):
             vite_endpoints(space, defs, number, source)
             continue
-        socket_endpoints(space, defs, number, source)
+        # the socket rules read script and systems code; on Java they match listeners
+        if source.language != "java":
+            socket_endpoints(space, defs, number, source)
         route_endpoints(space, number, source)
         request_endpoints(space, defs, number, source)
     python_routes(space, number, sources)

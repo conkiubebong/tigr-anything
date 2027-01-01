@@ -1,0 +1,2 @@
+"""SQL schema and table accesses of a project: .sql files, SQL strings in Java, Kotlin and
+Python, Room annotations and SQLiteDatabase calls."""

@@ -100,7 +100,11 @@ def rules() -> None:
     check(file_kind("x", "unsupported", "", False, True) == "binary", "unknown binary")
     check(support_level("a.rs", "rust") == "supported", "rust support")
     check(support_level("go.mod", "gomod") == "partial", "go.mod support")
-    check(support_level("a.tg", "tigr") == "unsupported", "tigr support")
+    for language in ["tigr", "java", "kotlin", "csharp", "dart", "c", "cpp", "typescript"]:
+        check(support_level("a", language) == "supported", language + " support")
+    check(support_level("app/src/main/AndroidManifest.xml", "xml") == "partial", "manifest support")
+    check(support_level("res/values/strings.xml", "xml") == "unsupported", "other xml support")
+    check(support_level("a.swift", "unsupported") == "unsupported", "swift support")
 
 
 def find(inventory: ScanInventory, path: str) -> int:
@@ -221,10 +225,11 @@ def secrets(work: str) -> None:
     root: str = work + "/secret-project"
     closed: list[str] = ["secrets/run", "secrets/pic.png", "deploy/Secrets/go.mod", ".env", "app/.env.local", "prod.env", "tls.pem",
                          "tls.KEY", "store.p12", "store.jks", "release.keystore", "id_rsa", "credentials", "config/secrets.yaml",
-                         "gcp_private_key.json", "vendor/x/server.key"]
+                         "gcp_private_key.json", "vendor/x/server.key",
+                         "keystore.properties", "android/key.properties", "signing.properties", "local.properties", "app/Release.properties"]
     for path in closed:
         put(root, path, utf8_bytes("#!/bin/sh\n# @generated fake-value\n"))
-    open: list[str] = ["secrets.go", "credentials.py", "private_key.rs", "id_rsa.pub", "env.sh", "keys.txt"]
+    open: list[str] = ["secrets.go", "credentials.py", "private_key.rs", "id_rsa.pub", "env.sh", "keys.txt", "gradle.properties", "app.properties"]
     for path in open:
         put(root, path, utf8_bytes("x\n"))
     options: ScanOptions = ScanOptions()

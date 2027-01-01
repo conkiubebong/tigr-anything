@@ -1,0 +1,227 @@
+"""Where Java and Kotlin use layouts, view ids and listeners. Lexical: a listener set
+through a helper or a variable passed elsewhere is reported as a plain reference."""
+
+from anything.analysis.link.lexer import Token, IDENT, is_ident, is_punct, scan_tokens
+from anything.android.widgets import widget_level
+
+
+class CodeRef:
+    file: str
+    line: int
+    event: str          # "" for a plain use
+
+    def __init__(self, file: str, line: int, event: str) -> None:
+        self.file = file
+        self.line = line
+        self.event = event
+
+
+class CodeIndex:
+    layouts: dict[str, list[str]]       # layout name -> files using it
+    ids: dict[str, list[CodeRef]]       # view id -> uses
+    bound: dict[str, list[CodeRef]]     # binding field name -> uses
+    methods: dict[str, list[CodeRef]]   # candidate android:onClick targets
+    built: dict[str, list[str]]         # widget class created in code -> "file:line"
+    imports: dict[str, int]             # platform class -> files importing it
+    supers: dict[str, str]              # class -> the class it extends
+    listened: list[str]                 # "file:line" of every listener set in code
+    composables: int
+    code_files: int
+
+    def __init__(self) -> None:
+        self.layouts = {}
+        self.ids = {}
+        self.bound = {}
+        self.methods = {}
+        self.built = {}
+        self.imports = {}
+        self.supers = {}
+        self.listened = []
+        self.composables = 0
+        self.code_files = 0
+
+
+def binding_layout(name: str) -> str:
+    """`ItemOrderBinding` -> `item_order`."""
+    out: list[str] = []
+    for char in name[:len(name) - 7]:
+        if char != char.lower() and len(out) > 0:
+            out.append("_")
+        out.append(char.lower())
+    return "".join(out)
+
+
+def camel_id(name: str) -> str:
+    parts: list[str] = name.split("_")
+    out: list[str] = [parts[0]]
+    for at in range(1, len(parts)):
+        if parts[at] != "":
+            out.append(parts[at][:1].upper() + parts[at][1:])
+    return "".join(out)
+
+
+def _add_ref(table: dict[str, list[CodeRef]], key: str, ref: CodeRef) -> None:
+    if key not in table:
+        empty: list[CodeRef] = []
+        table[key] = empty
+    table[key].append(ref)
+
+
+def _add_layout(index: CodeIndex, name: str, path: str) -> None:
+    if name not in index.layouts:
+        empty: list[str] = []
+        index.layouts[name] = empty
+    if path not in index.layouts[name]:
+        index.layouts[name].append(path)
+
+
+def _listener(name: str) -> str:
+    if name.startswith("setOn") and name.endswith("Listener"):
+        return "on" + name[5:len(name) - 8]
+    if name == "addTextChangedListener":
+        return "onTextChanged"
+    return ""
+
+
+def _after(tokens: list[Token], at: int) -> str:
+    """The listener set directly on the expression ending before `at`."""
+    while is_punct(tokens, at, ")") or is_punct(tokens, at, "!") or is_punct(tokens, at, "?"):
+        at += 1
+    if is_punct(tokens, at, ".") and at + 1 < len(tokens):
+        return _listener(tokens[at + 1].text)
+    return ""
+
+
+def _statement_start(tokens: list[Token], at: int) -> int:
+    cursor: int = at - 1
+    while cursor >= 0 and at - cursor < 24:
+        text: str = tokens[cursor].text
+        if text == ";" or text == "{" or text == "}":
+            return cursor + 1
+        cursor -= 1
+    return max(cursor, 0)
+
+
+def _id_event(path: str, tokens: list[Token], at: int, listeners: dict[str, str], lines: dict[str, int]) -> CodeRef:
+    """The `R.id.x` starting at `at`: its event, and the line that sets it."""
+    line: int = tokens[at].line
+    direct: str = _after(tokens, at + 5)
+    if direct != "":
+        return CodeRef(path, line, direct)
+    if at > 0 and (tokens[at - 1].text == "case" or tokens[at - 1].text == "=="):
+        return CodeRef(path, line, "selected")
+    start: int = _statement_start(tokens, at)
+    for cursor in range(start, at):
+        if is_punct(tokens, cursor, "=") and cursor > 0:
+            name: str = tokens[cursor - 1].text
+            if name in listeners:
+                return CodeRef(path, lines[name], listeners[name])
+        if is_punct(tokens, cursor, "(") and cursor > 0 and tokens[cursor - 1].text.lower().find("click") >= 0:
+            return CodeRef(path, line, "onClick")
+    return CodeRef(path, line, "")
+
+
+def _listeners(tokens: list[Token], lines: dict[str, int]) -> dict[str, str]:
+    """Variable name -> event, for `name.setOnXListener(...)` anywhere in the file."""
+    out: dict[str, str] = {}
+    for at in range(2, len(tokens)):
+        event: str = _listener(tokens[at].text)
+        if event != "" and is_punct(tokens, at - 1, ".") and tokens[at - 2].kind == IDENT:
+            out[tokens[at - 2].text] = event
+            lines[tokens[at - 2].text] = tokens[at].line
+    return out
+
+
+def index_code(index: CodeIndex, path: str, text: str) -> None:
+    tokens: list[Token] = scan_tokens(text, "java", 1)
+    index.code_files += 1
+    lines: dict[str, int] = {}
+    listeners: dict[str, str] = _listeners(tokens, lines)
+    binds: bool = False
+    size: int = len(tokens)
+    for at in range(size):
+        token: Token = tokens[at]
+        if token.kind != IDENT:
+            continue
+        word: str = token.text
+        if _listener(word) != "" and is_punct(tokens, at - 1, "."):
+            index.listened.append(path + ":" + str(token.line))
+        if word == "R" and is_punct(tokens, at + 1, ".") and is_punct(tokens, at + 3, ".") and at + 4 < size:
+            kind: str = tokens[at + 2].text
+            name: str = tokens[at + 4].text
+            if kind == "layout" or kind == "menu":
+                _add_layout(index, name, path)
+            elif kind == "id":
+                ref: CodeRef = _id_event(path, tokens, at, listeners, lines)
+                _add_ref(index.ids, name, ref)
+        elif word.endswith("Binding") and len(word) > 7 and word[:1] != word[:1].lower() and word != "ViewBinding" and word != "ViewDataBinding":
+            layout: str = binding_layout(word)
+            _add_layout(index, layout, path)
+            binds = True
+        elif word == "new" and at + 2 < size:
+            made: str = tokens[at + 1].text
+            level: str = widget_level(made)
+            if level != "unknown" and level != "custom" and is_punct(tokens, at + 2, "(") and made[:1] != made[:1].lower():
+                if made not in index.built:
+                    empty: list[str] = []
+                    index.built[made] = empty
+                index.built[made].append(path + ":" + str(token.line))
+        elif word == "Composable" and at > 0 and is_punct(tokens, at - 1, "@"):
+            index.composables += 1
+        elif word == "class" and at + 2 < size:
+            _extends(index, tokens, at + 1)
+        elif word == "import" and at + 1 < size:
+            _import(index, tokens, at)
+        elif (word == "void" or word == "fun") and is_punct(tokens, at + 2, "("):
+            _add_ref(index.methods, tokens[at + 1].text, CodeRef(path, token.line, "onClick"))
+    if binds:
+        _bindings(index, path, tokens)
+
+
+def _bindings(index: CodeIndex, path: str, tokens: list[Token]) -> None:
+    for at in range(len(tokens)):
+        token: Token = tokens[at]
+        if token.kind != IDENT:
+            continue
+        event: str = _after(tokens, at + 1)
+        if is_punct(tokens, at - 1, ".") or event != "":
+            # a bare `name.setOnX` is Kotlin's `with(binding)` form
+            _add_ref(index.bound, token.text, CodeRef(path, token.line, event))
+
+
+def _extends(index: CodeIndex, tokens: list[Token], at: int) -> None:
+    """`class A extends p.B` or Kotlin `class A<T>(x: Y) : p.B(x)`."""
+    name: str = tokens[at].text
+    depth: int = 0
+    cursor: int = at + 1
+    while cursor < len(tokens) and cursor < at + 120:
+        text: str = tokens[cursor].text
+        if text == "(" or text == "<":
+            depth += 1
+        elif text == ")" or text == ">":
+            depth -= 1
+        elif depth <= 0 and (text == "{" or text == "class" or text == "implements"):
+            return
+        elif depth <= 0 and (text == "extends" or text == ":"):
+            end: int = cursor + 1
+            while is_punct(tokens, end + 1, ".") and end + 2 < len(tokens):
+                end += 2
+            if end < len(tokens) and tokens[end].kind == IDENT:
+                index.supers[name] = tokens[end].text
+            return
+        cursor += 1
+
+
+def _import(index: CodeIndex, tokens: list[Token], at: int) -> None:
+    line: int = tokens[at].line
+    parts: list[str] = []
+    cursor: int = at + 1
+    while cursor < len(tokens) and tokens[cursor].line == line and tokens[cursor].text != ";":
+        if tokens[cursor].kind == IDENT:
+            parts.append(tokens[cursor].text)
+        cursor += 1
+    name: str = ".".join(parts)
+    if name.startswith("static."):
+        name = name[7:]
+    if name.startswith("android.") or name.startswith("androidx.") or name.startswith("com.google.android."):
+        index.imports[name] = index.imports[name] + 1 if name in index.imports else 1

@@ -1,0 +1,163 @@
+"""The frozen contract of ported code: which Tigr declaration each original became, its
+signature, and a hash that shows when it was changed afterwards."""
+
+from scan_host import FsError, exists, read_range
+from anything.card.card import signature_of
+from anything.portplan.model import digest
+from anything.scan.classify import require_readable
+from anything.symbols.extract import extract_symbols
+from anything.symbols.model import FileSymbols, Symbol
+from anything.wire.json_wire import utf8_line
+
+_MAX_BYTES: int = 4194304
+
+
+class Decl:
+    """One Tigr declaration. The hash of a class covers its own lines, not its methods, which
+    later packets add."""
+    name: str
+    kind: str
+    signature: str
+    hash: str
+    doc: str
+
+    def __init__(self, name: str, kind: str) -> None:
+        self.name = name
+        self.kind = kind
+        self.signature = ""
+        self.hash = ""
+        self.doc = ""
+
+
+def _bytes(port: str, target: str) -> list[int]:
+    if target.startswith("/") or ":" in target or ".." in target:
+        raise ValueError("not a relative target path: " + target)
+    require_readable(port + "/" + target)
+    return read_range(port + "/" + target, 0, _MAX_BYTES)
+
+
+def present(port: str, target: str) -> bool:
+    return exists(port + "/" + target)
+
+
+def _solid(text: str) -> list[str]:
+    """The non-blank lines, without indentation differences at the end."""
+    output: list[str] = []
+    for line in text.replace("\r", "").split("\n"):
+        if line.strip() != "":
+            output.append(line.rstrip())
+    return output
+
+
+def line_hashes(port: str, target: str) -> str:
+    """One short hash per distinct non-blank line of a file."""
+    data: list[int] = _bytes(port, target)
+    lines: list[str] = _solid(utf8_line(data))
+    seen: set[str] = set()
+    output: list[str] = []
+    for line in lines:
+        code: str = digest(line)
+        short: str = code[:8]
+        if short not in seen:
+            seen.add(short)
+            output.append(short)
+    return ",".join(output)
+
+
+def lines_kept(recorded: str, current: str) -> bool:
+    """True when every recorded line is still there; adding lines is allowed."""
+    have: set[str] = set()
+    for code in current.split(","):
+        have.add(code)
+    for code in recorded.split(","):
+        if code != "" and code not in have:
+            return False
+    return True
+
+
+def _doc(text: str) -> str:
+    start: int = text.find("\"\"\"")
+    if start < 0 or start > 600:
+        return ""
+    rest: str = text[start + 3:]
+    end: int = rest.find("\"\"\"")
+    if end < 0:
+        return ""
+    body: str = rest[:end]
+    words: str = body.strip()
+    line: int = words.find("\n\n")
+    if line >= 0:
+        words = words[:line]
+    return words.replace("\n", " ").replace("\t", " ").replace("\r", "")[:200]
+
+
+def declarations(port: str, target: str) -> list[Decl]:
+    """Every declaration of a Tigr file; empty when it does not exist."""
+    output: list[Decl] = []
+    if not target.endswith(".tg") or not present(port, target):
+        return output
+    data: list[int] = _bytes(port, target)
+    found: FileSymbols = extract_symbols(target, "tigr", data)
+    for symbol in found.symbols:
+        decl: Decl = Decl(symbol.qualified, symbol.kind)
+        decl.signature = symbol.kind + " " + signature_of(symbol) if symbol.kind == "class" else signature_of(symbol)
+        own: list[int] = []
+        position: int = symbol.start
+        if symbol.kind == "class":
+            for inner in found.symbols:
+                if inner.start > symbol.start and inner.end <= symbol.end and inner.start >= position and inner.kind != "class":
+                    before: list[int] = data[position:inner.start]
+                    own.extend(before)
+                    position = inner.end
+        rest: list[int] = data[position:symbol.end]
+        own.extend(rest)
+        text: str = utf8_line(own)
+        lines: list[str] = _solid(text)
+        joined: str = decl.signature + "\n" + "\n".join(lines)
+        decl.hash = digest(joined)
+        decl.doc = _doc(text)
+        output.append(decl)
+    return output
+
+
+def _snake(name: str) -> str:
+    output: list[str] = []
+    previous: str = ""
+    for char in name:
+        if char >= "A" and char <= "Z" and previous >= "a" and previous <= "z":
+            output.append("_")
+        output.append(char.lower())
+        previous = char
+    return "".join(output)
+
+
+def find_decl(found: list[Decl], source: str, wanted: str) -> int:
+    """The declaration an original became: `wanted` when given, else the same name, qualified
+    or not, as written or in snake_case. -1 when none or more than one."""
+    names: list[str] = []
+    if wanted != "":
+        names.append(wanted)
+    else:
+        cut: int = source.find("::")
+        qualified: str = source[cut + 2:].replace("::", ".")
+        short: str = qualified[qualified.rfind(".") + 1:]
+        names.append(qualified)
+        names.append(_snake(qualified))
+        names.append(short)
+        names.append(_snake(short))
+    for name in names:
+        hit: int = -1
+        count: int = 0
+        for number in range(len(found)):
+            if found[number].name == name:
+                hit = number
+                count += 1
+        if count == 0 and wanted == "":
+            for number in range(len(found)):
+                full: str = found[number].name
+                if full[full.rfind(".") + 1:] == name:
+                    hit = number
+                    count += 1
+        if count == 1:
+            return hit
+    return -1

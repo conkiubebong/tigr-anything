@@ -1,0 +1,66 @@
+"""`tigr-anything sql <project-root>`: the schema and the code that queries each table."""
+
+from scan_host import FsError, create_dir_all, write_atomic
+
+from anything.sql.model import SqlReport
+from anything.sql.report import sql_text, sql_json, sql_summary
+from anything.sql.source import analyze_project
+from anything.wire.json_wire import utf8_bytes
+
+SQL_USAGE: str = "       tigr-anything sql <project-root> [--json] [--out DIR] [--tests]"
+
+
+def sql_command(args: list[str]) -> int:
+    """0 on success, 2 for invalid input. `--tests` includes test sources."""
+    root: str = ""
+    out: str = ""
+    wants_json: bool = False
+    tests: bool = False
+    try:
+        number: int = 0
+        while number < len(args):
+            item: str = args[number]
+            if item == "--json":
+                wants_json = True
+            elif item == "--tests":
+                tests = True
+            elif item == "--out":
+                if number + 1 >= len(args):
+                    raise ValueError("missing value after --out")
+                number += 1
+                out = args[number]
+            elif item.startswith("--"):
+                raise ValueError("unknown option " + item)
+            elif root == "":
+                root = item
+            else:
+                raise ValueError("sql takes one project root")
+            number += 1
+        if root == "":
+            print("Usage: " + SQL_USAGE.strip())
+            return 2
+        report: SqlReport = analyze_project(root, tests)
+        if out != "":
+            create_dir_all(out)
+            listing: str = sql_text(report)
+            bytes_text: list[int] = utf8_bytes(listing)
+            write_atomic(out + "/sql.txt", bytes_text)
+            data: str = sql_json(report)
+            bytes_json: list[int] = utf8_bytes(data)
+            write_atomic(out + "/sql.json", bytes_json)
+        if wants_json:
+            shown: str = sql_json(report)
+            print(shown)
+        elif out != "":
+            summary: str = sql_summary(report)
+            print(summary + " -> " + out)
+        else:
+            shown: str = sql_text(report)
+            print(shown)
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

@@ -1,0 +1,3 @@
+"""Windows file writes of the MCP activity log."""
+
+from tigrfs_windows import rename_path, write_range

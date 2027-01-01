@@ -2,7 +2,7 @@
 
 from anything.analysis.link.client import client_links
 from anything.analysis.link.embed import go_embeds, rust_embeds
-from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, java_natives, native_symbols
+from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, go_exports, java_natives, native_symbols
 from anything.analysis.link.lexer import Token, scan_tokens
 from anything.analysis.link.model import LinkProject, LinkResult
 from anything.analysis.link.routes import go_routes, rust_routes
@@ -48,6 +48,7 @@ def analyze_links(project: LinkProject) -> LinkResult:
             else:
                 go_routes(result, path, tokens)
                 go_embeds(project, result, path, tokens)
+                go_exports(symbols, path, project.texts[path])
         elif kind == "java":
             declarations: list[Token] = scan_tokens(project.texts[path], "java", 1)
             java_natives(methods, path, declarations)

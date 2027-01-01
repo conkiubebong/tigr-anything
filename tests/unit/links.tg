@@ -85,6 +85,9 @@ def natives(result: LinkResult) -> None:
     java: str = "native/java/org/sample/Engine.java"
     has(result, java, "native/jni/engine.c", "", "BINDS_FFI", "static")
     has(result, java, "native/rs/inner.rs", "", "BINDS_FFI", "static")
+    has(result, java, "native/go/bridge.go", "", "BINDS_FFI", "static")
+    for item in result.unresolved:
+        check(item.evidence.find("nativeRequest") < 0 and item.evidence.find("drop_cache") < 0, "cgo export " + item.evidence)
     open_item(result, java, "Engine.missing", "no native implementation")
     open_item(result, "native/rs/inner.rs", "Orphan_run", "no Java native declaration")
     for item in result.unresolved:

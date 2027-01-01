@@ -494,6 +494,10 @@ def _record(project: CallProject, number: int, found: _Found, shown: str, seen: 
         project.inferred_sites += 1
     for target in found.targets:
         if target == number:
+            if found.mode == "static":
+                unit.recursive = "direct"
+            elif unit.recursive == "":
+                unit.recursive = "possible"
             continue
         key: str = str(number) + "\n" + str(target)
         if key not in seen:
@@ -576,7 +580,9 @@ def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> 
             unit: Unit = project.units[number]
             local: dict[str, str] = {}
             _bindings(source, unit.low, unit.high, local)
-            declared: bool = False
+            declaration: int = unit.low
+            while declaration < unit.high and (source.owner[declaration] != number or tokens.text[declaration] != unit.symbol.name):
+                declaration += 1
             for index in range(unit.low, unit.high):
                 if source.owner[index] != number or not tokens.is_word(index) or index in skipped:
                     continue
@@ -589,8 +595,7 @@ def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> 
                 jsx: bool = markup and _component(tokens, index)
                 if not jsx and not _opens_call(tokens, index, source.family):
                     continue
-                if not declared and name == unit.symbol.name:
-                    declared = True
+                if index == declaration:
                     continue
                 before: str = tokens.at(written - 1)
                 if before == "def" or before == "fn" or before == "func" or before == "function" or before == "class":

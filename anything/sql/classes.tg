@@ -1,0 +1,183 @@
+"""Classes, annotations and members of Java and Kotlin files, as far as Room needs them."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, is_ident, is_punct, closing
+from anything.sql.model import SqlFile
+
+
+class Annotation:
+    """`open` is the index of its `(`, or -1."""
+    name: str
+    open: int
+    line: int
+
+    def __init__(self, name: str, open: int, line: int) -> None:
+        self.name = name
+        self.open = open
+        self.line = line
+
+
+class ClassInfo:
+    name: str
+    file: int
+    line: int
+    annotations: list[Annotation]
+    type_params: list[str]
+    supers: list[str]
+    super_args: list[str]
+    constructor: int
+    body: int
+
+    def __init__(self, name: str, file: int, line: int) -> None:
+        self.name = name
+        self.file = file
+        self.line = line
+        self.annotations = []
+        self.type_params = []
+        self.supers = []
+        self.super_args = []
+        self.constructor = -1
+        self.body = -1
+
+    def annotation(self, name: str) -> int:
+        for number in range(len(self.annotations)):
+            if self.annotations[number].name == name:
+                return number
+        return -1
+
+
+def angle_end(tokens: list[Token], start: int) -> int:
+    """Index of the `>` that closes the `<` at `start`, or `start`."""
+    depth: int = 0
+    for number in range(start, min(start + 80, len(tokens))):
+        if is_punct(tokens, number, "<"):
+            depth += 1
+        elif is_punct(tokens, number, ">"):
+            depth -= 1
+            if depth == 0:
+                return number
+        elif is_punct(tokens, number, "{") or is_punct(tokens, number, ";"):
+            break
+    return start
+
+
+def split_list(tokens: list[Token], start: int, end: int) -> list[int]:
+    """Boundaries of the comma separated items in [start, end): start of each item."""
+    starts: list[int] = []
+    depth: int = 0
+    angle: int = 0
+    fresh: bool = True
+    for number in range(start, min(end, len(tokens))):
+        if fresh:
+            starts.append(number)
+            fresh = False
+        if tokens[number].kind != PUNCT:
+            continue
+        text: str = tokens[number].text
+        if text == "(" or text == "[" or text == "{":
+            depth += 1
+        elif text == ")" or text == "]" or text == "}":
+            depth -= 1
+        elif text == "<":
+            angle += 1
+        elif text == ">" and angle > 0:
+            angle -= 1
+        elif text == "," and depth == 0 and angle == 0:
+            fresh = True
+    return starts
+
+
+def annotation_at(tokens: list[Token], number: int, found: list[Annotation]) -> int:
+    """Read `@a.b.Name(...)` at `number`; return the index after it."""
+    cursor: int = number + 1
+    if cursor >= len(tokens) or tokens[cursor].kind != IDENT:
+        return cursor
+    # Kotlin use-site target: `@field:ColumnInfo`
+    if is_punct(tokens, cursor + 1, ":") and tokens[cursor].text in ["field", "get", "set", "param", "file"]:
+        cursor += 2
+    while is_punct(tokens, cursor + 1, "."):
+        cursor += 2
+    if cursor >= len(tokens):
+        return cursor
+    name: str = tokens[cursor].text
+    line: int = tokens[cursor].line
+    if is_punct(tokens, cursor + 1, "("):
+        found.append(Annotation(name, cursor + 1, line))
+        return closing(tokens, cursor + 1) + 1
+    found.append(Annotation(name, -1, line))
+    return cursor + 1
+
+
+def _supers(tokens: list[Token], number: int, info: ClassInfo, kotlin: bool) -> int:
+    """Read the clauses between the class name (or constructor) and the body."""
+    cursor: int = number
+    listing: bool = False
+    while cursor < len(tokens):
+        if is_punct(tokens, cursor, "{") or is_punct(tokens, cursor, ";") or is_punct(tokens, cursor, "}") or is_punct(tokens, cursor, "@"):
+            break
+        if kotlin and (is_ident(tokens, cursor, "class") or is_ident(tokens, cursor, "fun") or is_ident(tokens, cursor, "interface")):
+            break
+        if is_punct(tokens, cursor, ":") or is_ident(tokens, cursor, "extends") or is_ident(tokens, cursor, "implements") or is_punct(tokens, cursor, ","):
+            listing = True
+            cursor += 1
+            continue
+        if listing and tokens[cursor].kind == IDENT:
+            while is_punct(tokens, cursor + 1, "."):
+                cursor += 2
+            info.supers.append(tokens[cursor].text)
+            argument: str = ""
+            if is_punct(tokens, cursor + 1, "<"):
+                end: int = angle_end(tokens, cursor + 1)
+                names: list[str] = []
+                for inner in range(cursor + 2, end):
+                    if tokens[inner].kind == IDENT:
+                        names.append(tokens[inner].text)
+                argument = " ".join(names)
+                cursor = end
+            info.super_args.append(argument)
+            if is_punct(tokens, cursor + 1, "("):
+                cursor = closing(tokens, cursor + 1)
+            listing = False
+        cursor += 1
+    return cursor
+
+
+def classes_of(source: SqlFile, file: int, found: list[ClassInfo]) -> None:
+    tokens: list[Token] = source.tokens
+    kotlin: bool = source.language == "kotlin"
+    pending: list[Annotation] = []
+    number: int = 0
+    while number < len(tokens):
+        if is_punct(tokens, number, "@"):
+            if is_ident(tokens, number + 1, "interface"):
+                number += 2
+                continue
+            number = annotation_at(tokens, number, pending)
+            continue
+        if (is_ident(tokens, number, "class") or is_ident(tokens, number, "interface")) and number + 1 < len(tokens) and tokens[number + 1].kind == IDENT and not is_punct(tokens, number - 1, "::") and not is_punct(tokens, number - 1, "."):
+            info: ClassInfo = ClassInfo(tokens[number + 1].text, file, tokens[number + 1].line)
+            info.annotations = pending
+            pending = []
+            cursor: int = number + 2
+            if is_punct(tokens, cursor, "<"):
+                end: int = angle_end(tokens, cursor)
+                params: list[int] = split_list(tokens, cursor + 1, end)
+                for start in params:
+                    info.type_params.append(tokens[start].text)
+                cursor = end + 1
+            if kotlin:
+                # `class X @Inject constructor(...)`
+                probe: int = cursor
+                while probe < len(tokens) and (is_punct(tokens, probe, "@") or tokens[probe].kind == IDENT and tokens[probe].text in ["constructor", "internal", "private", "protected", "public", "Inject"]):
+                    probe += 1
+                if is_punct(tokens, probe, "("):
+                    info.constructor = probe
+                    cursor = closing(tokens, probe) + 1
+            cursor = _supers(tokens, cursor, info, kotlin)
+            if is_punct(tokens, cursor, "{"):
+                info.body = cursor
+            found.append(info)
+            number += 2
+            continue
+        if tokens[number].kind == PUNCT and tokens[number].text in [";", "{", "}", "="]:
+            pending = []
+        number += 1

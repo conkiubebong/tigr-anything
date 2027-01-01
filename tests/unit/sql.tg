@@ -1,0 +1,158 @@
+"""SQL schema and access extraction, on in-memory files and on tests/fixtures/sql.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/sql.tg -- tests/fixtures/sql
+"""
+
+import sys
+from scan_host import read_file
+from anything.sql.analyze import analyze_files
+from anything.sql.model import SqlFile, SqlReport, Table, Access
+from anything.sql.report import sql_json, sql_text
+from anything.sql.source import language_of, is_test_path
+from anything.wire.json_wire import framed_object, utf8_line
+from tigr_json import JsonObject
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def load(root: str, names: list[str]) -> SqlReport:
+    files: list[SqlFile] = []
+    for name in names:
+        data: list[int] = read_file(root + "/" + name)
+        text: str = utf8_line(data)
+        language: str = language_of(name)
+        files.append(SqlFile(name, language, text))
+    return analyze_files(files)
+
+
+def table(report: SqlReport, scope: str, name: str) -> Table:
+    found: int = report.find(scope, name)
+    check(found >= 0, "table " + scope + "/" + name)
+    return report.tables[found]
+
+
+def columns(item: Table) -> str:
+    names: list[str] = []
+    for column in item.columns:
+        names.append(column.name + ":" + column.type)
+    return ",".join(names)
+
+
+def used(report: SqlReport, name: str, op: str, path: str, line: int) -> bool:
+    for access in report.accesses:
+        if access.table == name and access.op == op and access.path == path and access.line == line:
+            return True
+    return False
+
+
+def unresolved(report: SqlReport, path: str, line: int) -> bool:
+    for item in report.unresolved:
+        if item.path == path and item.line == line:
+            return True
+    return False
+
+
+def single(path: str, text: str) -> SqlReport:
+    language: str = language_of(path)
+    files: list[SqlFile] = [SqlFile(path, language, text)]
+    return analyze_files(files)
+
+
+def sql_file(root: str) -> None:
+    report: SqlReport = load(root, ["db/schema.sql"])
+    author: Table = table(report, "db", "author")
+    names: str = columns(author)
+    check(names == "id:INTEGER,name:TEXT,rating:NUMERIC(4,2)", "author columns " + names)
+    check(author.line == 2 and author.primary == ["id"], "author key")
+    book: Table = table(report, "db", "book")
+    check(book.primary == ["author_id", "title"], "composite key")
+    check(len(book.foreign) == 1 and book.foreign[0].table == "author" and book.foreign[0].references == ["id"], "foreign key")
+    check(len(book.indexes) == 1 and book.indexes[0].unique and book.indexes[0].columns == ["title"], "index")
+    check(columns(book).find("pages:INTEGER") >= 0, "added column")
+    check(used(report, "author", "select", "db/schema.sql", 14), "view reads author")
+    check(table(report, "db", "book_view").via == "view", "view")
+    check(len(report.unresolved) == 0, "sql file has no unknowns")
+
+
+def java(root: str) -> None:
+    report: SqlReport = load(root, ["app/Shelf.java"])
+    path: str = "app/Shelf.java"
+    shelf: Table = table(report, "app", "shelf")
+    names: str = columns(shelf)
+    check(names == "_id:INTEGER,label:TEXT,room:TEXT", "constants joined " + names)
+    check(len(shelf.indexes) == 1 and shelf.indexes[0].name == "shelf_label", "index from constant")
+    check(used(report, "shelf", "select", path, 19), "rawQuery")
+    check(used(report, "shelf", "insert", path, 20), "insert constant")
+    check(used(report, "shelf", "update", path, 21), "update literal")
+    check(used(report, "shelf", "delete", path, 22), "delete constant")
+    check(used(report, "shelf", "select", path, 23), "query constant")
+    check(used(report, "shelf", "select", path, 31), "text block")
+    check(used(report, "shelf", "delete", path, 36), "String.format with constants")
+    check(unresolved(report, path, 25), "dynamic table")
+    check(unresolved(report, path, 26), "dynamic sql")
+    check(not used(report, "the", "delete", path, 27) and len(report.accesses) == 7, "english text is not SQL: " + str(len(report.accesses)))
+
+
+def python(root: str) -> None:
+    report: SqlReport = load(root, ["server/store.py"])
+    path: str = "server/store.py"
+    names: str = columns(table(report, "server", "visit"))
+    check(names == "id:INTEGER,guest:TEXT,day:TEXT", "triple quoted schema " + names)
+    check(table(report, "server", "visit").line == 5, "line inside a triple quoted string")
+    check(used(report, "visit", "select", path, 15), "adjacent literals")
+    check(used(report, "visit", "insert", path, 18), "lower case verb in execute")
+    check(used(report, "visit", "delete", path, 19), "constant in f-string")
+    check(unresolved(report, path, 20), "f-string table")
+    check(unresolved(report, path, 21), "percent table")
+
+
+def room(root: str) -> None:
+    report: SqlReport = load(root, ["app/Note.java", "app/NoteDao.java", "app/Tag.kt"])
+    note: Table = table(report, "app", "note")
+    names: str = columns(note)
+    check(names == "id:TEXT,note_title:TEXT,pinned:INTEGER,weight:REAL", "java entity " + names)
+    check(note.primary == ["id"] and len(note.indexes) == 2, "entity keys")
+    tag: Table = table(report, "app", "tag_link")
+    names = columns(tag)
+    check(names == "note_id:TEXT,tag:TEXT,position:INTEGER", "kotlin entity " + names)
+    check(tag.primary == ["note_id", "tag"], "kotlin primary keys")
+    check(len(tag.foreign) == 1 and tag.foreign[0].table == "note" and tag.foreign[0].columns == ["note_id"], "room foreign key")
+    check(len(tag.indexes) == 1 and tag.indexes[0].columns == ["tag"], "kotlin index")
+    check(used(report, "note", "select", "app/NoteDao.java", 11), "@Query join")
+    check(used(report, "tag_link", "select", "app/NoteDao.java", 12), "@Query second line")
+    check(used(report, "note", "insert", "app/NoteDao.java", 15), "@Insert")
+    check(used(report, "note", "delete", "app/NoteDao.java", 18), "@Delete list")
+    check(used(report, "tag_link", "update", "app/Tag.kt", 26), "generic @Update")
+    check(used(report, "tag_link", "select", "app/Tag.kt", 33), "constant in Kotlin template")
+    check(len(report.unresolved) == 0, "room unknowns " + str(len(report.unresolved)))
+
+
+def pure() -> None:
+    report: SqlReport = single("a.sql", "WITH recent AS (SELECT * FROM log)\nSELECT * FROM recent r, audit a;")
+    check(len(report.accesses) == 2 and used(report, "audit", "select", "a.sql", 2), "cte and comma list")
+    report = single("b.sql", "insert into t(a) select a from u on conflict(a) do update set a = 1")
+    check(len(report.accesses) == 2, "upsert")
+    report = single("c.sql", "CREATE TABLE IF NOT EXISTS `x` (`id` TEXT NOT NULL, PRIMARY KEY(`id`));\nCREATE TABLE x_new (id TEXT, n INTEGER);\nDROP TABLE x;\nALTER TABLE x_new RENAME TO x;")
+    shown: str = sql_text(report)
+    check(shown.find("tables 1,") >= 0, "rebuild keeps one table")
+    text: str = sql_json(report)
+    root: JsonObject = framed_object(text)
+    check(root.has("tables"), "json parses")
+    check(is_test_path("app/src/androidTest/java/A.java", "source"), "android test path")
+
+
+def main() -> int:
+    root: str = sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures/sql"
+    sql_file(root)
+    java(root)
+    python(root)
+    room(root)
+    pure()
+    print("sql: ok")
+    return 0
+
+
+sys.exit(main())

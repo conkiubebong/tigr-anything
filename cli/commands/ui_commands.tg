@@ -3,6 +3,8 @@
 import tigrfs_windows as tfs
 from http_io import executable_path
 
+from anything.android.project import android_spec
+from anything.android.spec import SpecFiles as AndroidSpec
 from anything.ui.capture import ui_capture, UiCaptureOptions
 from anything.ui.gen import ui_generate, UiApp
 from anything.ui.diff import ui_diff, ui_diff_pixels, ui_diff_report, UiDiff
@@ -14,7 +16,7 @@ from anything.ui.spec_capture import ui_spec_capture
 from anything.scan.classify import require_readable
 
 
-UI_USAGE: str = "       tigr-anything ui capture <url> <web.json> [--viewport WxH] [--theme light|dark] [--wait MS] [--preload JS] [--setup JS] [--shot PNG] [--scripts DIR] [--browser EXE] [--no-states] [--allow-remote]\n       tigr-anything ui show <web.json> [--limit N] [--sources FILE...]\n       tigr-anything ui gen <web.json> <out-dir> [--title T]\n       tigr-anything ui diff <web.json> --port N [--token T] [--max N] [--dump FILE] [--shot PNG] [--web-shot PNG]\n       tigr-anything ui spec <url> <out-dir> [capture options]\n       tigr-anything ui spec next <out-dir> | done <out-dir> <card>\n       tigr-anything ui diff --spec <out-dir> [--viewport WxH] --port N [--token T] [--max N]"
+UI_USAGE: str = "       tigr-anything ui capture <url> <web.json> [--viewport WxH] [--theme light|dark] [--wait MS] [--preload JS] [--setup JS] [--shot PNG] [--scripts DIR] [--browser EXE] [--no-states] [--allow-remote]\n       tigr-anything ui show <web.json> [--limit N] [--sources FILE...]\n       tigr-anything ui gen <web.json> <out-dir> [--title T]\n       tigr-anything ui diff <web.json> --port N [--token T] [--max N] [--dump FILE] [--shot PNG] [--web-shot PNG]\n       tigr-anything ui spec <url> <out-dir> [capture options]\n       tigr-anything ui spec --android <project> <out-dir>\n       tigr-anything ui spec next <out-dir> | done <out-dir> <card>\n       tigr-anything ui diff --spec <out-dir> [--viewport WxH] --port N [--token T] [--max N]"
 
 
 def _int(text: str, name: str) -> int:
@@ -122,7 +124,8 @@ def _spec_next(folder: str) -> int:
         elif row.startswith("- [ ] "):
             left += 1
             if first == "":
-                first = row[6:9]
+                end: int = row.find(" ", 6)
+                first = row[6:end]
     print("done " + str(done) + ", todo " + str(left))
     if first != "":
         card: str = folder + "/cards/" + first + ".md"
@@ -150,7 +153,28 @@ def _spec_done(folder: str, number: str) -> int:
     return 0
 
 
+def _spec_android(args: list[str]) -> int:
+    if len(args) != 2:
+        raise ValueError("ui spec --android <project> <out-dir>")
+    folder: str = args[1]
+    previous: str = ""
+    checklist: str = folder + "/spec.md"
+    if tfs.exists(checklist):
+        previous = tfs.read_text(checklist)
+    files: AndroidSpec = android_spec(args[0], previous)
+    tfs.create_dir_all(folder + "/cards")
+    for at in range(len(files.names)):
+        path: str = folder + "/" + files.names[at]
+        content: str = files.texts[at]
+        tfs.write_text(path, content)
+    print("spec: " + str(files.cards) + " cards (" + str(files.done) + " done), " + str(files.coverage.elements) + " views -> " + checklist)
+    return 0
+
+
 def _spec(args: list[str]) -> int:
+    if len(args) > 0 and args[0] == "--android":
+        rest: list[str] = args[1:]
+        return _spec_android(rest)
     if len(args) == 2 and args[0] == "next":
         return _spec_next(args[1])
     if len(args) == 3 and args[0] == "done":

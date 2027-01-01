@@ -1,0 +1,114 @@
+"""The theme card and the two reports that go with the cards: what was and was not
+read, and which platform classes the code needs."""
+
+from anything.android.bind import CodeIndex
+from anything.android.cards import Coverage
+from anything.android.resources import Resources, ResStyle, resolve
+
+
+def theme_card(res: Resources) -> list[str]:
+    out: list[str] = ["application theme " + (res.theme if res.theme != "" else "(none declared)")]
+    name: str = res.theme
+    depth: int = 0
+    while name in res.styles and depth < 12:
+        style: ResStyle = res.styles[name]
+        out.append("")
+        out.append("## style " + name + " (" + style.where + ")")
+        for at in range(len(style.names)):
+            value: str = style.values[at]
+            shown: str = resolve(res, value)
+            out.append(style.names[at] + " " + shown)
+        name = style.parent
+        depth += 1
+    if name != "" and name not in res.styles:
+        out.append("parent " + name + " is a library theme; its defaults are not in the project")
+    out.append("")
+    out.append("## colours")
+    for key in res.values:
+        if key.startswith("color/"):
+            night: str = " (night " + res.night[key] + ")" if key in res.night else ""
+            out.append(key[6:] + " " + res.values[key] + night)
+    return out
+
+
+def ranked(table: dict[str, int], limit: int) -> list[str]:
+    """`key count`, highest first, at most `limit` rows."""
+    taken: set[str] = set()
+    out: list[str] = []
+    while len(out) < limit and len(taken) < len(table):
+        best: str = ""
+        most: int = -1
+        for key in table:
+            if key not in taken and (table[key] > most or (table[key] == most and key < best)):
+                best = key
+                most = table[key]
+        taken.add(best)
+        out.append(best + " " + str(most))
+    return out
+
+
+def _share(part: int, whole: int) -> str:
+    if whole == 0:
+        return "0/0"
+    return str(part) + "/" + str(whole) + " (" + str(part * 100 // whole) + "%)"
+
+
+def coverage_report(res: Resources, index: CodeIndex, cover: Coverage, layouts: int, linked: int, unreadable: list[str]) -> str:
+    out: list[str] = ["# What the cards cover", ""]
+    out.append("layout and menu files " + str(layouts) + ", linked to code " + _share(linked, layouts) + ", unreadable " + str(len(unreadable)))
+    out.append("views carded " + str(cover.elements))
+    levels: list[str] = ["yes", "partial", "no", "custom", "unknown"]
+    for level in levels:
+        number: int = cover.levels[level] if level in cover.levels else 0
+        out.append("DaoMaiUI " + level + " " + _share(number, cover.elements))
+    out.append("view ids used by code " + _share(cover.ids_bound, cover.ids))
+    out.append("attributes grouped " + _share(cover.grouped, cover.attributes) + " (the rest are listed on the card as other)")
+    out.append("app resource references resolved " + _share(res.resolved, res.refs))
+    out.append("framework or library references left as written " + str(res.framework))
+    out.append("styles with a library parent " + str(cover.styles_missing))
+    out.append("tools: attributes ignored " + str(cover.design_only))
+    out.append("")
+    out.append("## Not visible in XML")
+    made: int = 0
+    for name in index.built:
+        made += len(index.built[name])
+    out.append("views created in code " + str(made))
+    for name in index.built:
+        places: list[str] = index.built[name]
+        shown: list[str] = places[:4]
+        out.append("- " + name + " x" + str(len(places)) + ": " + ", ".join(shown))
+    loose: list[str] = []
+    for place in index.listened:
+        if place not in cover.shown:
+            loose.append(place)
+    out.append("listeners set in code " + str(len(index.listened)) + ", not on any card " + str(len(loose)) + " (built views, list rows, dialogs)")
+    for at in range(min(len(loose), 60)):
+        out.append("- " + loose[at])
+    out.append("@Composable functions (no cards are made for Compose) " + str(index.composables))
+    out.append("Library theme defaults, code that changes views at run time, animations and insets are not in the cards.")
+    out.append("")
+    out.append("## Unresolved references")
+    rows: list[str] = ranked(res.unresolved, 30)
+    for row in rows:
+        out.append("- " + row)
+    out.append("")
+    out.append("## View tags")
+    tags: list[str] = ranked(cover.tags, 40)
+    for row in tags:
+        out.append("- " + row)
+    out.append("")
+    out.append("## Attributes listed as other")
+    others: list[str] = ranked(cover.other, 40)
+    for row in others:
+        out.append("- " + row)
+    for path in unreadable:
+        out.append("unreadable: " + path)
+    return "\n".join(out) + "\n"
+
+
+def platform_report(index: CodeIndex) -> str:
+    out: list[str] = ["# Platform classes the code imports", "", str(len(index.imports)) + " classes in " + str(index.code_files) + " code files; the number is how many import lines name the class.", ""]
+    rows: list[str] = ranked(index.imports, 400)
+    for row in rows:
+        out.append("- " + row)
+    return "\n".join(out) + "\n"

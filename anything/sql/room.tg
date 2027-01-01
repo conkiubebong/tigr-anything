@@ -1,0 +1,210 @@
+"""Room @Entity and @DatabaseView classes become tables."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, is_ident, is_punct, closing
+from anything.sql.classes import Annotation, ClassInfo, split_list
+from anything.sql.fields import Field, sql_type, fields_of
+from anything.sql.model import SqlReport, Table, Column, ForeignKey, TableIndex, SqlFile, scope_of
+from anything.sql.values import Constants, Value, evaluate, chain_at, resolve
+
+def argument(constants: Constants, file: int, annotation: Annotation, key: str) -> int:
+    """Start of the value of `key` in an annotation ("value" also matches a positional first
+    argument), or -1."""
+    if annotation.open < 0:
+        return -1
+    tokens: list[Token] = constants.files[file].tokens
+    starts: list[int] = split_list(tokens, annotation.open + 1, closing(tokens, annotation.open))
+    for number in range(len(starts)):
+        start: int = starts[number]
+        if is_punct(tokens, start + 1, "="):
+            if is_ident(tokens, start, key):
+                return start + 2
+        elif number == 0 and key == "value":
+            return start
+    return -1
+
+
+def text_at(constants: Constants, file: int, start: int) -> str:
+    value: Value = Value()
+    evaluate(constants, file, start, value, 0, False)
+    return value.text()
+
+
+def items_at(constants: Constants, file: int, start: int) -> list[int]:
+    """Starts of the items of `{a, b}`, `[a, b]`, `arrayOf(a, b)` or a single value."""
+    tokens: list[Token] = constants.files[file].tokens
+    if is_ident(tokens, start, "arrayOf") and is_punct(tokens, start + 1, "("):
+        start += 1
+    if is_punct(tokens, start, "{") or is_punct(tokens, start, "[") or is_punct(tokens, start, "("):
+        return split_list(tokens, start + 1, closing(tokens, start))
+    return [start]
+
+
+def names_at(constants: Constants, file: int, start: int) -> list[str]:
+    result: list[str] = []
+    if start < 0:
+        return result
+    starts: list[int] = items_at(constants, file, start)
+    for item in starts:
+        text: str = text_at(constants, file, item)
+        result.append("?" if text.find(chr(1)) >= 0 else text)
+    return result
+
+
+def _string_of(constants: Constants, file: int, annotation: Annotation, key: str, fallback: str) -> str:
+    """The string argument `key`; `fallback` when absent or empty, "?" when dynamic."""
+    start: int = argument(constants, file, annotation, key)
+    if start < 0:
+        return fallback
+    text: str = text_at(constants, file, start)
+    if text.find(chr(1)) >= 0:
+        return "?"
+    return fallback if text == "" or text == "[field-name]" else text
+
+
+def nested(constants: Constants, file: int, start: int) -> Annotation:
+    """`@Index(...)` or Kotlin `Index(...)` as an annotation value."""
+    tokens: list[Token] = constants.files[file].tokens
+    cursor: int = start
+    if is_punct(tokens, cursor, "@"):
+        cursor += 1
+    while is_punct(tokens, cursor + 1, "."):
+        cursor += 2
+    line: int = tokens[cursor].line
+    open: int = cursor + 1 if is_punct(tokens, cursor + 1, "(") else -1
+    return Annotation(tokens[cursor].text, open, line)
+
+
+def _find_annotation(field: Field, name: str) -> int:
+    for number in range(len(field.annotations)):
+        if field.annotations[number].name == name:
+            return number
+    return -1
+
+
+def _columns(constants: Constants, info: ClassInfo, classes: list[ClassInfo], table: Table, prefix: str, depth: int, report: SqlReport) -> None:
+    """The columns of `info`, its superclasses and its @Embedded fields."""
+    if depth > 5:
+        return
+    path: str = constants.files[info.file].path
+    for parent in info.supers:
+        for other in classes:
+            if other.name == parent and other.body >= 0 and other.annotation("Dao") < 0:
+                _columns(constants, other, classes, table, prefix, depth + 1, report)
+                break
+    source: SqlFile = constants.files[info.file]
+    fields: list[Field] = fields_of(source, info)
+    for field in fields:
+        if _find_annotation(field, "Ignore") >= 0 or _find_annotation(field, "Relation") >= 0:
+            continue
+        embedded: int = _find_annotation(field, "Embedded")
+        if embedded >= 0:
+            inner: str = _string_of(constants, info.file, field.annotations[embedded], "prefix", "")
+            kind: str = field.type.replace("?", "")
+            matched: bool = False
+            for other in classes:
+                if other.name == kind:
+                    _columns(constants, other, classes, table, prefix + inner, depth + 1, report)
+                    matched = True
+                    break
+            if not matched:
+                report.add_unresolved(path, field.line, "embedded class not found: " + kind)
+            continue
+        name: str = field.name
+        declared: str = ""
+        info_at: int = _find_annotation(field, "ColumnInfo")
+        if info_at >= 0:
+            name = _string_of(constants, info.file, field.annotations[info_at], "name", name)
+        if name == "?":
+            report.add_unresolved(path, field.line, "column name is dynamic in table " + table.name)
+            continue
+        name = prefix + name
+        declared = sql_type(field.type)
+        if not table.has_column(name):
+            table.columns.append(Column(name, declared, field.type, path, field.line))
+        if _find_annotation(field, "PrimaryKey") >= 0:
+            table.primary.append(name)
+
+
+def _table_name(constants: Constants, info: ClassInfo, annotation: Annotation, key: str) -> str:
+    return _string_of(constants, info.file, annotation, key, info.name)
+
+
+def _index(constants: Constants, info: ClassInfo, annotation: Annotation, table: Table) -> None:
+    start: int = argument(constants, info.file, annotation, "value")
+    columns: list[str] = []
+    if start >= 0:
+        columns = names_at(constants, info.file, start)
+    # Java positional form `@Index("a")`
+    name: str = _string_of(constants, info.file, annotation, "name", "index_" + table.name + "_" + "_".join(columns))
+    unique: bool = False
+    at: int = argument(constants, info.file, annotation, "unique")
+    if at >= 0:
+        unique = is_ident(constants.files[info.file].tokens, at, "true")
+    index: TableIndex = TableIndex(name, unique, constants.files[info.file].path, annotation.line)
+    index.columns = columns
+    table.indexes.append(index)
+
+
+def _foreign(constants: Constants, info: ClassInfo, annotation: Annotation, names: dict[str, str], table: Table) -> None:
+    tokens: list[Token] = constants.files[info.file].tokens
+    key: ForeignKey = ForeignKey("?")
+    at: int = argument(constants, info.file, annotation, "entity")
+    if at >= 0:
+        chain: list[str] = []
+        chain_at(tokens, at, chain)
+        if len(chain) > 1 and chain[len(chain) - 1] == "class":
+            chain.pop()
+        if len(chain) > 0:
+            key.table = names.get(chain[len(chain) - 1], chain[len(chain) - 1])
+    key.columns = names_at(constants, info.file, argument(constants, info.file, annotation, "childColumns"))
+    key.references = names_at(constants, info.file, argument(constants, info.file, annotation, "parentColumns"))
+    table.foreign.append(key)
+
+
+def uses_room(constants: Constants, file: int) -> bool:
+    text: str = constants.files[file].text
+    return text.find("androidx.room") >= 0 or text.find("android.arch.persistence.room") >= 0
+
+
+def read_entities(constants: Constants, classes: list[ClassInfo], entities: dict[str, str], report: SqlReport) -> None:
+    """Fill `entities` (class name -> table name) and add one table per entity."""
+    chosen: list[ClassInfo] = []
+    for info in classes:
+        at: int = info.annotation("Entity")
+        if at >= 0 and uses_room(constants, info.file):
+            name: str = _table_name(constants, info, info.annotations[at], "tableName")
+            if name == "?":
+                report.add_unresolved(constants.files[info.file].path, info.line, "table name of entity " + info.name + " is dynamic")
+                continue
+            entities[info.name] = name
+            chosen.append(info)
+    for info in chosen:
+        path: str = constants.files[info.file].path
+        annotation: Annotation = info.annotations[info.annotation("Entity")]
+        table: Table = Table(entities[info.name], scope_of(path), "room", path, info.line)
+        _columns(constants, info, classes, table, "", 0, report)
+        keys: int = argument(constants, info.file, annotation, "primaryKeys")
+        if keys >= 0:
+            table.primary = names_at(constants, info.file, keys)
+        indices: int = argument(constants, info.file, annotation, "indices")
+        if indices >= 0:
+            items: list[int] = items_at(constants, info.file, indices)
+            for item in items:
+                index: Annotation = nested(constants, info.file, item)
+                _index(constants, info, index, table)
+        foreign: int = argument(constants, info.file, annotation, "foreignKeys")
+        if foreign >= 0:
+            items: list[int] = items_at(constants, info.file, foreign)
+            for item in items:
+                key: Annotation = nested(constants, info.file, item)
+                _foreign(constants, info, key, entities, table)
+        report.add_table(table)
+    for info in classes:
+        at: int = info.annotation("DatabaseView")
+        if at >= 0 and uses_room(constants, info.file):
+            path: str = constants.files[info.file].path
+            name: str = _table_name(constants, info, info.annotations[at], "viewName")
+            entities[info.name] = name
+            view: Table = Table(name, scope_of(path), "view", path, info.line)
+            _columns(constants, info, classes, view, "", 0, report)
+            report.add_table(view)

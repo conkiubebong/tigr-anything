@@ -19,6 +19,7 @@
 |---|---|---|---|---|
 | PL-001 | `int` là 64-bit; tràn làm **trap exit 70, `try/except` không bắt được** | S | T1; `Tigr/docs/reference/arithmetic-and-ownership.md:22-31` | Kiểm biên trước phép tính; cần wrap thì dùng kiểu cố định + `.wrapping_*` |
 | PL-002 | Index list ngoài biên, `KeyError`, `int("zz")` trong **exe là trap, không bắt được** (`ZeroDivisionError` bắt được) | S | T2; `Tigr/docs/ffi.md:1067-1087` (bản `--lib` trong `try` thì ném exception) | Kiểm `len`, `in`, kiểm chuỗi trước; không port `except` kiểu này nguyên xi |
+| PL-003 | Đệ quy quá khoảng 100.000 frame là trap exit 70, không có `RecursionError`; chỉ đệ quy đuôi trực tiếp với `--release` đi xa hơn | S | Đo trên DaoMai 0.2.71, luồng chính và phụ (2027-01-02), chưa có mã trong phụ lục | Dữ liệu sâu dùng stack tường minh |
 | PL-010 | Không có số nguyên tùy độ lớn (`2**100` trap); `i128` không `print()` được | M | T3 | Module bigint riêng (**chưa kiểm chứng** có sẵn) |
 | PL-011 | Format spec trên float (`f"{x:.3f}"`) chưa hỗ trợ | M | T4 | `round()` rồi tự đệm số 0; so byte với bản gốc |
 | PL-012 | Không có `str.removeprefix`, `removesuffix`, `casefold` | M | T5 | `startswith` + cắt; `lower()` (khác `casefold` với `ß`) |

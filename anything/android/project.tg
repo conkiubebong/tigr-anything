@@ -1,0 +1,77 @@
+"""Read an Android project from disk through the inventory, so secret, vendor and build
+files are never opened. Nothing in the project is executed."""
+
+from scan_host import read_file, FsError
+from anything.android.bind import CodeIndex, index_code
+from anything.android.resources import Resources, add_drawable, add_image, add_values, res_folder
+from anything.android.spec import Layout, SpecFiles, build_spec, layout_source
+from anything.android.xml import XmlDoc, xml_parse
+from anything.scan.classify import is_sensitive
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.wire.json_wire import utf8_line
+
+
+_MAX_BYTES: int = 786432
+
+
+def _read(root: str, path: str) -> str:
+    try:
+        data: list[int] = read_file(root + "/" + path)
+        return utf8_line(data)
+    except ValueError:
+        return ""
+    except FsError as failure:
+        del failure
+        return ""
+
+
+def _is_test(path: str) -> bool:
+    return path.find("/test/") >= 0 or path.find("/androidTest/") >= 0 or path.startswith("test/")
+
+
+def _manifest_theme(res: Resources, text: str) -> None:
+    doc: XmlDoc = xml_parse(text)
+    for node in doc.nodes:
+        if node.tag == "application" and res.theme == "":
+            res.theme = node.attr("android:theme").replace("@style/", "")
+
+
+def android_spec(root: str, previous: str) -> SpecFiles:
+    """Raise ValueError when the project has no layout."""
+    options: ScanOptions = ScanOptions()
+    options.max_file_bytes = _MAX_BYTES
+    inventory: ScanInventory = scan_project(root, options)
+    res: Resources = Resources()
+    index: CodeIndex = CodeIndex()
+    layouts: list[Layout] = []
+    for item in inventory.files:
+        path: str = item.path
+        folder: str = res_folder(path)
+        if item.kind != "vendor" and item.kind != "build-output" and (folder.startswith("drawable") or folder.startswith("mipmap")) and not path.endswith(".xml"):
+            add_image(res, path)
+            continue
+        if item.size > _MAX_BYTES or item.binary_content or is_sensitive(path) or item.kind == "vendor" or item.kind == "build-output" or _is_test(path):
+            continue
+        if path.endswith(".java") or path.endswith(".kt"):
+            text: str = _read(inventory.root, path)
+            index_code(index, path, text)
+        elif path.endswith("AndroidManifest.xml"):
+            # the main source set wins over flavour manifests
+            if path.find("src/main/") >= 0 or path.find("/") < 0:
+                text: str = _read(inventory.root, path)
+                _manifest_theme(res, text)
+        elif path.endswith(".xml") and (path.find("res/") == 0 or path.find("/res/") >= 0):
+            if folder.startswith("values"):
+                text: str = _read(inventory.root, path)
+                add_values(res, path, text)
+            elif folder.startswith("layout") or folder.startswith("menu"):
+                text: str = _read(inventory.root, path)
+                layout: Layout = layout_source(path, text)
+                layouts.append(layout)
+            elif folder.startswith("drawable") or folder.startswith("color"):
+                text: str = _read(inventory.root, path)
+                add_drawable(res, path, text)
+    if len(layouts) == 0:
+        raise ValueError("no res/layout or res/menu XML under " + root + " (a Compose-only app has none)")
+    return build_spec(res, index, layouts, previous)

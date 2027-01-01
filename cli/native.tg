@@ -27,6 +27,7 @@ from cli.commands.card_commands import CARD_USAGE, card_command
 from cli.commands.workspace_commands import WORKSPACE_USAGE, workspace_command
 from cli.commands.entry_commands import ENTRIES_USAGE, MAP_USAGE, entries_command, map_command
 from cli.commands.portplan_commands import PORTPLAN_USAGE, portplan_command
+from cli.commands.sql_commands import SQL_USAGE, sql_command
 from ui_host import ui_run, ui_usage
 
 
@@ -56,6 +57,7 @@ def _usage() -> None:
     print(ENTRIES_USAGE)
     print(MAP_USAGE)
     print(PORTPLAN_USAGE)
+    print(SQL_USAGE)
     print(ui_usage())
     print("       tigr-anything --help | --version")
 
@@ -216,6 +218,9 @@ def main(args: list[str]) -> int:
     if command == "ui":
         rest: list[str] = args[1:]
         return ui_run(rest)
+    if command == "sql":
+        rest: list[str] = args[1:]
+        return sql_command(rest)
     if command == "workspace":
         rest: list[str] = args[1:]
         return workspace_command(rest)

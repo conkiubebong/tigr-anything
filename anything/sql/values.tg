@@ -1,0 +1,259 @@
+"""String expressions: constants of the project and `+` / adjacent-literal chains.
+
+A part that cannot be resolved becomes chr(1); nothing is guessed."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, NUMBER, is_ident, is_punct, closing, argument_end
+from anything.sql.model import SqlFile
+
+
+class Value:
+    """A string value. Segment `i` starts at character `starts[i]` and came from line `lines[i]`."""
+    parts: list[str]
+    size: int
+    starts: list[int]
+    lines: list[int]
+    text_cache: str
+
+    def __init__(self) -> None:
+        self.parts = []
+        self.size = 0
+        self.starts = []
+        self.lines = []
+        self.text_cache = ""
+
+    def add(self, text: str, line: int) -> None:
+        self.starts.append(self.size)
+        self.lines.append(line)
+        self.parts.append(text)
+        self.size += len(text)
+
+    def text(self) -> str:
+        if self.text_cache == "" and self.size > 0:
+            self.text_cache = "".join(self.parts)
+        return self.text_cache
+
+
+class Definition:
+    file: int
+    owner: str
+    start: int
+
+    def __init__(self, file: int, owner: str, start: int) -> None:
+        self.file = file
+        self.owner = owner
+        self.start = start
+
+
+class Constants:
+    files: list[SqlFile]
+    defs: dict[str, list[Definition]]
+    imports: dict[str, str]
+    cache: dict[str, str]
+    consumed: set[str]
+
+    def __init__(self, files: list[SqlFile]) -> None:
+        self.files = files
+        self.defs = {}
+        self.imports = {}
+        self.cache = {}
+        self.consumed = set()
+
+
+def _value_of(constants: Constants, definition: Definition, depth: int) -> str:
+    key: str = str(definition.file) + " " + str(definition.start)
+    if key in constants.cache:
+        return constants.cache[key]
+    constants.cache[key] = chr(1)
+    value: Value = Value()
+    evaluate(constants, definition.file, definition.start, value, depth + 1, False)
+    text: str = value.text()
+    constants.cache[key] = text
+    return text
+
+
+def resolve(constants: Constants, file: int, chain: list[str], depth: int) -> str:
+    """The value of `NAME` or `Owner.NAME` seen from `file`; chr(1) when unknown."""
+    if depth > 12 or len(chain) == 0:
+        return chr(1)
+    name: str = chain[len(chain) - 1]
+    if name not in constants.defs:
+        return chr(1)
+    found: list[Definition] = []
+    owner: str = ""
+    if len(chain) > 1:
+        owner = chain[len(chain) - 2]
+        if owner == "Companion" and len(chain) > 2:
+            owner = chain[len(chain) - 3]
+    local: list[Definition] = []
+    imported: str = constants.imports.get(str(file) + " " + name, "")
+    for definition in constants.defs[name]:
+        if owner != "":
+            if definition.owner == owner:
+                found.append(definition)
+            continue
+        if definition.file == file:
+            local.append(definition)
+        if imported == "" or definition.owner == imported:
+            found.append(definition)
+    if len(local) > 0:
+        found = local
+    if len(found) == 0:
+        return chr(1)
+    result: str = _value_of(constants, found[0], depth)
+    for number in range(1, len(found)):
+        other: str = _value_of(constants, found[number], depth)
+        if other != result:
+            return chr(1)
+    return result
+
+
+def chain_at(tokens: list[Token], number: int, chain: list[str]) -> int:
+    """Read `a.b.c` (or `a::b`) from `number` into `chain`; return the index after it."""
+    cursor: int = number
+    while cursor < len(tokens) and tokens[cursor].kind == IDENT:
+        chain.append(tokens[cursor].text)
+        if is_punct(tokens, cursor + 1, ".") and cursor + 2 < len(tokens) and tokens[cursor + 2].kind == IDENT:
+            cursor += 2
+            continue
+        return cursor + 1
+    return cursor
+
+
+def _interpolated(constants: Constants, file: int, token: Token, value: Value, depth: int) -> None:
+    text: str = token.text
+    mark: int = text.find(chr(1))
+    if mark < 0:
+        value.add(text, token.line)
+        return
+    line: int = token.line
+    while mark >= 0:
+        end: int = text.find(chr(2))
+        if end < mark:
+            break
+        head: str = text[:mark]
+        value.add(head, line)
+        line += head.count("\n")
+        expression: str = text[mark + 1:end]
+        chain: list[str] = expression.split(".")
+        inner: str = resolve(constants, file, chain, depth)
+        value.add(inner, line)
+        text = text[end + 1:]
+        mark = text.find(chr(1))
+    value.add(text, line)
+
+
+def _formatted(constants: Constants, file: int, open: int, value: Value, depth: int, mark: bool) -> None:
+    """`String.format("... %s", A, B)`: each `%s` or `%d` takes the next argument, chr(1) when
+    that argument is unknown."""
+    tokens: list[Token] = constants.files[file].tokens
+    end: int = closing(tokens, open)
+    if mark:
+        constants.consumed.add(str(file) + " " + str(open + 1))
+    text: str = tokens[open + 1].text
+    line: int = tokens[open + 1].line
+    cursor: int = argument_end(tokens, open + 1)
+    spot: int = _placeholder(text)
+    while spot >= 0:
+        head: str = text[:spot]
+        value.add(head, line)
+        line += head.count("\n")
+        if cursor < end and is_punct(tokens, cursor, ","):
+            operand: Value = Value()
+            evaluate(constants, file, cursor + 1, operand, depth + 1, mark)
+            inner: str = operand.text()
+            value.add(inner, line)
+            cursor = argument_end(tokens, cursor + 1)
+        else:
+            value.add(chr(1), line)
+        text = text[spot + 2:]
+        spot = _placeholder(text)
+    value.add(text, line)
+
+
+def _placeholder(text: str) -> int:
+    first: int = text.find("%s")
+    second: int = text.find("%d")
+    if first < 0 or (second >= 0 and second < first):
+        return second
+    return first
+
+
+def _term(constants: Constants, file: int, number: int, value: Value, depth: int, mark: bool) -> int:
+    """One operand of a string expression. Returns the index after it."""
+    tokens: list[Token] = constants.files[file].tokens
+    if number >= len(tokens):
+        return number
+    token: Token = tokens[number]
+    cursor: int = number + 1
+    if token.kind == STRING:
+        if mark:
+            constants.consumed.add(str(file) + " " + str(number))
+        _interpolated(constants, file, token, value, depth)
+    elif token.kind == NUMBER:
+        value.add(token.text, token.line)
+    elif token.kind == IDENT:
+        chain: list[str] = []
+        cursor = chain_at(tokens, number, chain)
+        if len(chain) == 2 and chain[0] == "String" and chain[1] == "format" and is_punct(tokens, cursor, "(") and cursor + 1 < len(tokens) and tokens[cursor + 1].kind == STRING:
+            _formatted(constants, file, cursor, value, depth, mark)
+            cursor = closing(tokens, cursor) + 1
+        elif is_punct(tokens, cursor, "(") or is_punct(tokens, cursor, "["):
+            value.add(chr(1), token.line)
+            cursor = closing(tokens, cursor) + 1
+        else:
+            text: str = resolve(constants, file, chain, depth)
+            value.add(text, token.line)
+    elif token.kind == PUNCT and token.text == "(":
+        value.add(chr(1), token.line)
+        cursor = closing(tokens, number) + 1
+    else:
+        return number
+    while (is_punct(tokens, cursor, ".") or is_punct(tokens, cursor, "!") or is_punct(tokens, cursor, "?")) and cursor + 1 < len(tokens):
+        if not is_punct(tokens, cursor, "."):
+            cursor += 1
+            continue
+        cursor += 2
+        if is_punct(tokens, cursor, "("):
+            cursor = closing(tokens, cursor) + 1
+    return cursor
+
+
+def evaluate(constants: Constants, file: int, start: int, value: Value, depth: int, mark: bool) -> int:
+    """Evaluate the chain at `start` into `value`; return the index after it. With `mark`,
+    the literals used here are recorded as consumed."""
+    source: SqlFile = constants.files[file]
+    tokens: list[Token] = source.tokens
+    cursor: int = start
+    nested: int = 0
+    if is_punct(tokens, cursor, "("):
+        # a parenthesised whole expression: ( "a" "b" )
+        nested = 1
+        cursor += 1
+    cursor = _term(constants, file, cursor, value, depth, mark)
+    while cursor < len(tokens):
+        if is_punct(tokens, cursor, "+"):
+            cursor = _term(constants, file, cursor + 1, value, depth, mark)
+            continue
+        if source.language == "python" and tokens[cursor].kind == STRING and (nested > 0 or tokens[cursor].line == tokens[cursor - 1].line or _inside(tokens, cursor)):
+            cursor = _term(constants, file, cursor, value, depth, mark)
+            continue
+        break
+    return cursor
+
+
+def _inside(tokens: list[Token], number: int) -> bool:
+    """True when the literal at `number` continues one inside an open parenthesis."""
+    depth: int = 0
+    back: int = number - 1
+    limit: int = number - 200
+    while back >= 0 and back > limit:
+        if tokens[back].kind == PUNCT:
+            text: str = tokens[back].text
+            if text == ")" or text == "]" or text == "}":
+                depth += 1
+            elif text == "(" or text == "[" or text == "{":
+                if depth == 0:
+                    return True
+                depth -= 1
+        back -= 1
+    return False

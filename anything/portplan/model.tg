@@ -70,8 +70,22 @@ class Packet:
         self.oversize = False
 
 
+class Debt:
+    """A stub that stands for the item `callee` inside the item `caller`."""
+    stub: str
+    caller: int
+    callee: int
+
+    def __init__(self, stub: str, caller: int, callee: int) -> None:
+        self.stub = stub
+        self.caller = caller
+        self.callee = callee
+
+
 class Plan:
     root: str
+    port: str
+    debts: list[Debt]
     order: str
     budget: int
     max_lines: int
@@ -83,6 +97,8 @@ class Plan:
 
     def __init__(self, root: str, order: str, budget: int, max_lines: int) -> None:
         self.root = root
+        self.port = ""
+        self.debts = []
         self.order = order
         self.budget = budget
         self.max_lines = max_lines

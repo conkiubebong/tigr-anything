@@ -1,0 +1,77 @@
+"""The files of one project that can hold SQL. Secret files are never opened."""
+
+from scan_host import read_file, FsError
+from anything.scan.classify import is_sensitive
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.sql.analyze import analyze_files
+from anything.sql.model import SqlFile, SqlReport
+from anything.wire.json_wire import utf8_line
+
+_MAX_BYTES: int = 1048576
+_WORDS: list[str] = ["SELECT", "select", "INSERT", "insert", "UPDATE", "update", "DELETE", "delete", "CREATE", "ALTER", "Entity", "@Dao", "SQLite", "sqlite", "const val", "static final"]
+
+
+def language_of(path: str) -> str:
+    if path.endswith(".sql"):
+        return "sql"
+    if path.endswith(".java"):
+        return "java"
+    if path.endswith(".kt"):
+        return "kotlin"
+    if path.endswith(".py"):
+        return "python"
+    return ""
+
+
+def is_test_path(path: str, kind: str) -> bool:
+    if kind == "test" or kind == "fixture":
+        return True
+    folders: str = "/" + path
+    return folders.find("/androidTest/") >= 0 or folders.find("/test/") >= 0 or folders.find("/tests/") >= 0
+
+
+def _may_matter(text: str) -> bool:
+    for word in _WORDS:
+        if text.find(word) >= 0:
+            return True
+    return False
+
+
+def analyze_project(root: str, tests: bool) -> SqlReport:
+    options: ScanOptions = ScanOptions()
+    options.max_file_bytes = _MAX_BYTES
+    inventory: ScanInventory = scan_project(root, options)
+    files: list[SqlFile] = []
+    skipped: int = 0
+    large: list[str] = []
+    for item in inventory.files:
+        language: str = language_of(item.path)
+        if language == "" or item.binary_content or is_sensitive(item.path):
+            continue
+        if item.kind in ["vendor", "build-output", "generated", "sensitive"]:
+            continue
+        if not tests and is_test_path(item.path, item.kind):
+            skipped += 1
+            continue
+        if item.size > _MAX_BYTES:
+            large.append(item.path)
+            continue
+        text: str = ""
+        try:
+            data: list[int] = read_file(inventory.root + "/" + item.path)
+            text = utf8_line(data)
+        except ValueError:
+            continue
+        except FsError as failure:
+            del failure
+            continue
+        # files without any of these words cannot declare or query anything
+        if language != "sql" and not _may_matter(text):
+            continue
+        files.append(SqlFile(item.path, language, text))
+    report: SqlReport = analyze_files(files)
+    report.tests_skipped = skipped
+    for path in large:
+        report.add_unresolved(path, 0, "file too large to read")
+    return report

@@ -1,0 +1,236 @@
+"""One line per tool call in `<project>/.tigr-anything/activity.jsonl`, naming the files and
+symbols the call touched, so that a viewer can show what an agent is reading. Only names of
+files that exist in the project are written: no content, no absolute path, no secret file.
+`TIGR_ANYTHING_ACTIVITY=0` turns it off. A failure here never fails the call."""
+
+import time
+from activity_host import rename_path, write_range
+from graph_host import environment_value
+from scan_host import FsError, FileInfo, absolute, create_dir_all, exists, is_dir, lstat, read_file, FILE_DIR, FILE_REGULAR
+from tigr_json import JsonObject, parse_array, JsonArray
+from anything.scan.classify import is_sensitive
+from anything.wire.json_wire import json_string, json_text, utf8_bytes, utf8_line
+from xxhash import u64_hex, xxh64
+
+_MAX_LOG: int = 2097152
+_MAX_TARGETS: int = 50
+_MAX_TOKENS: int = 2000
+_WRITES: str = " portplan_build portplan_next portplan_done graph_build "
+_QUERIES: str = " graph_query graph_impact symbol_list workspace_links portplan_status port_next diff_recordings diff_library_recordings "
+_SPLIT: str = " \t\r\n\"'`,;()[]{}<>|=*"
+
+
+def session_id() -> str:
+    seed: str = str(time.time()) + " " + str(time.perf_counter())
+    data: list[int] = utf8_bytes(seed)
+    return u64_hex(xxh64(data, 0))
+
+
+def _kind(tool: str) -> str:
+    if " " + tool + " " in _WRITES:
+        return "write"
+    return "query" if " " + tool + " " in _QUERIES else "read"
+
+
+def _symbol(text: str) -> str:
+    if len(text) > 128:
+        return ""
+    for char in text:
+        if not (char.isalnum() or char == "_" or char == "." or char == ":" or char == "<" or char == ">" or char == "#"):
+            return ""
+    return text
+
+
+class _Targets:
+    """Distinct project files and symbols, in the order first named."""
+    root: str
+    seen: set[str]
+    tried: set[str]
+    rows: list[str]
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.seen = set()
+        self.tried = set()
+        self.rows = []
+
+    def add(self, token: str) -> None:
+        """`token` may be a path or `<path>::<symbol>`, possibly prefixed `file:`."""
+        if len(self.rows) >= _MAX_TARGETS or token == "" or len(token) > 400 or len(self.tried) >= _MAX_TOKENS or token in self.tried:
+            return
+        self.tried.add(token)
+        path: str = token
+        symbol: str = ""
+        cut: int = path.find("::")
+        if cut > 0:
+            symbol = _symbol(path[cut + 2:])
+            path = path[:cut]
+        if path.startswith("file:"):
+            path = path[5:]
+        if path.startswith(self.root + "/"):
+            path = path[len(self.root) + 1:]
+        while path.endswith(".") or path.endswith(":"):
+            path = path[:len(path) - 1]
+        if path == "" or path.startswith("/") or ":" in path or "\\" in path or ".." in path or path.startswith(".tigr-anything/"):
+            return
+        if "." not in path and "/" not in path:
+            return
+        key: str = path + "\n" + symbol
+        if key in self.seen or is_sensitive(path):
+            return
+        try:
+            info: FileInfo = lstat(self.root + "/" + path)
+            if info.kind != FILE_REGULAR:
+                return
+        except FsError as failure:
+            del failure
+            return
+        self.seen.add(key)
+        self.rows.append("{\"file\":" + json_string(path) + ",\"symbol\":" + json_string(symbol) + ",\"line\":0}")
+
+    def scan(self, text: str) -> None:
+        """Every path-like word of a JSON or plain text; an escape ends a word."""
+        start: int = 0
+        skip: bool = False
+        length: int = len(text)
+        for position in range(length):
+            if len(self.rows) >= _MAX_TARGETS or len(self.tried) >= _MAX_TOKENS:
+                return
+            char: str = text[position]
+            if skip:
+                skip = False
+                start = position + 1
+                continue
+            if char == "\\" or char in _SPLIT:
+                if position > start:
+                    word: str = text[start:position]
+                    self.add(word)
+                start = position + 1
+                skip = char == "\\"
+        if length > start:
+            rest: str = text[start:length]
+            self.add(rest)
+
+
+def _argument(args: JsonObject, key: str) -> str:
+    if not args.has(key):
+        return ""
+    token: str = args.raw(key, "")
+    if not token.startswith("\""):
+        return ""
+    return json_text(token)
+
+
+def _plan_items(targets: _Targets, args: JsonObject, result: str) -> None:
+    """The files and functions of the packet named by a port-plan call."""
+    folder: str = _argument(args, "out")
+    if folder == "":
+        folder = targets.root + "/.tigr-anything/port/plan"
+    if not exists(folder + "/packets.tsv"):
+        return
+    identifier: str = _argument(args, "id")
+    before: str = "\\\"packets\\\":[{\\\"id\\\":\\\""
+    mark: int = result.find(before)
+    if identifier == "" and mark >= 0:
+        rest: str = result[mark + len(before):mark + len(before) + 64]
+        end: int = rest.find("\\")
+        identifier = rest[:end] if end > 0 else ""
+    if identifier == "":
+        return
+    data: list[int] = read_file(folder + "/packets.tsv")
+    for line in utf8_line(data).split("\n"):
+        columns: list[str] = line.split("\t")
+        if len(columns) >= 6 and columns[0] == identifier:
+            for number in range(5, len(columns)):
+                targets.add(columns[number])
+
+
+def _collect(root: str, tool: str, args: JsonObject, result: str) -> list[str]:
+    targets: _Targets = _Targets(root)
+    for key in ["id", "file", "key", "to"]:
+        value: str = _argument(args, key)
+        targets.add(value)
+    for key in ["files", "keys"]:
+        if args.has(key):
+            listed: JsonArray = parse_array(args.raw(key, ""))
+            if listed.error_code == 0:
+                for item in listed.values:
+                    if item.startswith("\""):
+                        value: str = json_text(item)
+                        targets.add(value)
+    if tool.startswith("portplan_"):
+        _plan_items(targets, args, result)
+    targets.scan(result)
+    return targets.rows
+
+
+def _roots(args: JsonObject) -> list[str]:
+    """The project directories a call is about."""
+    found: list[str] = []
+    root: str = _argument(args, "root")
+    if root != "":
+        found.append(root)
+    elif args.has("roots"):
+        listed: JsonArray = parse_array(args.raw("roots", ""))
+        if listed.error_code == 0:
+            for item in listed.values:
+                if item.startswith("\"") and len(found) < 16:
+                    value: str = json_text(item)
+                    found.append(value)
+    else:
+        state: str = _argument(args, "state").replace("\\", "/")
+        cut: int = state.find("/.tigr-anything")
+        if cut > 0:
+            found.append(state[:cut])
+    output: list[str] = []
+    for value in found:
+        if "\0" not in value and is_dir(value):
+            full: str = absolute(value)
+            full = full.replace("\\", "/")
+            while len(full) > 1 and full.endswith("/"):
+                full = full[:len(full) - 1]
+            output.append(full)
+    return output
+
+
+def _append(root: str, line: str) -> None:
+    folder: str = root + "/.tigr-anything"
+    create_dir_all(folder)
+    # A link planted by the project could point anywhere.
+    own: FileInfo = lstat(folder)
+    if own.kind != FILE_DIR:
+        return
+    name: str = folder + "/activity.jsonl"
+    size: int = 0
+    if exists(name):
+        info: FileInfo = lstat(name)
+        if info.kind != FILE_REGULAR:
+            return
+        size = info.size
+    data: list[int] = utf8_bytes(line)
+    if size + len(data) > _MAX_LOG and size > 0:
+        rename_path(name, folder + "/activity.1.jsonl")
+        size = 0
+    write_range(name, size, data)
+
+
+def record(agent: str, session: str, tool: str, args: JsonObject, result: str) -> None:
+    """Write the line of one finished tool call. `result` is the encoded tool result."""
+    try:
+        switch: str = environment_value("TIGR_ANYTHING_ACTIVITY")
+        if switch == "0":
+            return
+        roots: list[str] = _roots(args)
+        for root in roots:
+            rows: list[str] = _collect(root, tool, args, result)
+            stamp: int = int(time.time() * 1000.0)
+            line: str = "{\"schema\":\"tigr-anything/activity@1\",\"ts\":" + str(stamp)
+            line += ",\"agent\":" + json_string(agent[:64]) + ",\"session\":\"" + session + "\",\"tool\":" + json_string(tool)
+            line += ",\"kind\":\"" + _kind(tool) + "\",\"targets\":[" + ",".join(rows) + "]}\n"
+            _append(root, line)
+    except ValueError as error:
+        del error
+    except OSError as error:
+        del error
+    except FsError as failure:
+        del failure

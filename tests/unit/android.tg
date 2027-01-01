@@ -1,0 +1,111 @@
+"""Android spec cards from the hand-written project in tests/fixtures/android.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/android.tg -- tests/fixtures/android
+"""
+
+import sys
+from anything.android.project import android_spec
+from anything.android.spec import SpecFiles
+from anything.android.xml import XmlDoc, xml_parse
+from anything.android.bind import binding_layout, camel_id
+from anything.workspace.model import Workspace
+from anything.workspace.service import analyze_workspace
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def file_of(files: SpecFiles, name: str) -> str:
+    for at in range(len(files.names)):
+        if files.names[at] == name:
+            return files.texts[at]
+    return ""
+
+
+def card_of(files: SpecFiles, title: str) -> str:
+    for at in range(len(files.names)):
+        text: str = files.texts[at]
+        if files.names[at].startswith("cards/") and text.split("\n")[0].endswith(title):
+            return text
+    return ""
+
+
+def xml_cases() -> None:
+    doc: XmlDoc = xml_parse("<?xml version=\"1.0\"?>\n<!-- a > b -->\n<a x='1 &amp; 2'>\n  <b y=\"&#65;\"/>\n  <s><![CDATA[<i>]]></s>\n</a>")
+    check(len(doc.nodes) == 3, "elements")
+    check(doc.nodes[0].attr("x") == "1 & 2", "entity")
+    check(doc.nodes[1].attr("y") == "A" and doc.nodes[1].line == 4, "numeric entity and line")
+    check(doc.nodes[2].text == "<i>", "cdata")
+    broken: XmlDoc = xml_parse("<a><b attr=")
+    check(len(broken.nodes) == 2, "truncated input ends")
+    check(binding_layout("ItemOrderBinding") == "item_order", "binding name")
+    check(camel_id("btn_save_all") == "btnSaveAll", "binding field")
+
+
+def spec_cases(root: str) -> None:
+    files: SpecFiles = android_spec(root, "")
+    checklist: str = file_of(files, "spec.md")
+    check(checklist.find("theme and shared values") >= 0, "theme card first")
+    main_at: int = checklist.find("## activity_main ")
+    row_at: int = checklist.find("## row_entry ")
+    check(main_at >= 0 and row_at > main_at, "screens before rows")
+
+    save: str = card_of(files, "activity_main Button#btn_save")
+    check(save.find("layout_width 0dp") >= 0 and save.find("layout_weight 1") >= 0, "weight")
+    check(save.find("text Save order <- @string/save") >= 0, "string resolved")
+    check(save.find("#FF336699 (night #FF99CCFF) <- @color/brand [style Fx.Button]") >= 0, "style, colour and night")
+    check(save.find("48dp <- @dimen/touch [style Fx.Base]") >= 0, "parent style")
+    check(save.find("shape rectangle") >= 0 and save.find("radius=8dp") >= 0, "shape drawable")
+    check(save.find("events onClick app/src/main/java/fx/MainActivity.java:9") >= 0, "direct listener")
+    check(save.find("DaoMaiUI yes: ui.button") >= 0, "widget mapping")
+
+    name: str = card_of(files, "activity_main EditText#input_name")
+    check(name.find("events onTextChanged app/src/main/java/fx/MainActivity.java:11") >= 0, "listener through a variable")
+    check(name.find("layout_constraintTop_toBottomOf @id/btn_save") >= 0, "constraint kept")
+
+    help: str = card_of(files, "activity_main TextView#help")
+    check(help.find("onClick showHelp() app/src/main/java/fx/MainActivity.java:15") >= 0, "android:onClick")
+    check(help.find("textColor #FF336699") >= 0 and help.find("<- ?attr/colorAccent") >= 0, "theme attribute")
+
+    chart: str = card_of(files, "activity_main ChartView#chart")
+    check(chart.find("DaoMaiUI custom view") >= 0, "custom view")
+    check(chart.find("no use of this id") >= 0, "unused id is said so")
+
+    title: str = card_of(files, "row_entry TextView#title_text")
+    check(title.find("events onLongClick app/src/main/java/fx/RowAdapter.kt:7") >= 0, "view binding")
+
+    report: str = file_of(files, "coverage.md")
+    check(report.find("views created in code 1") >= 0, "code-built view")
+    check(report.find("listeners set in code 3, not on any card 0") >= 0, "every listener placed")
+    check(report.find("drawable/missing 1") >= 0, "unresolved reference listed")
+    check(report.find("resolved 111") < 0, "resolved never above asked")
+    chart_base: str = card_of(files, "activity_main BigLabel#big")
+    check(chart_base.find("ui.label, plus what fx.view.BigLabel adds") >= 0, "custom subclass of a widget")
+    platform: str = file_of(files, "platform.md")
+    check(platform.find("android.os.Bundle 1") >= 0, "platform import")
+    for at in range(len(files.texts)):
+        check(files.texts[at].find("FIXTURE-SECRET") < 0, "secret file never read")
+
+    ticked: str = checklist.replace("- [ ] 001 ", "- [x] 001 ")
+    again: SpecFiles = android_spec(root, ticked)
+    check(again.done == 1 and again.cards == files.cards, "ticks kept")
+
+
+def link_cases(root: str) -> None:
+    roots: list[str] = [root + "/app", root + "/server"]
+    space: Workspace = analyze_workspace(roots)
+    check(len(space.links) == 3, "Java request(verb, path): comparison, tuple and table routes")
+
+
+def main() -> int:
+    root: str = sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures/android"
+    xml_cases()
+    spec_cases(root)
+    link_cases(root)
+    print("android: ok")
+    return 0
+
+
+sys.exit(main())

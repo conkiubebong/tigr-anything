@@ -2,13 +2,14 @@
 
 from scan_host import FsError, absolute, is_dir, read_range
 from anything.scan.engine import scan_project
-from anything.scan.model import ScanInventory, ScanOptions
+from anything.scan.model import ScanFile, ScanInventory, ScanOptions
 from anything.symbols.extract import extract_symbols, file_tokens, script_language, symbol_language
 from anything.symbols.model import FileSymbols, Symbol
 from anything.symbols.lexer import Tokens
 from anything.symbols.script import loose_brackets
 from anything.calls.model import CallProject, SourceFile, Unit
 from anything.calls.resolve import link_calls
+from anything.index.progress import Progress
 
 _MAX_BYTES: int = 1048576
 
@@ -90,18 +91,30 @@ def load_calls(root: str) -> CallProject:
 def inventory_calls(full: str, scanned: ScanInventory) -> CallProject:
     """Every file of a language `symbol_language` accepts of a scan with resolved calls. Vendor files,
     installed modules and build output are left out."""
-    return _calls(full, scanned, True)
+    silent: Progress = Progress()
+    return _calls(full, scanned, True, silent)
 
 
-def graph_calls(full: str, scanned: ScanInventory) -> CallProject:
+def graph_calls(full: str, scanned: ScanInventory, progress: Progress) -> CallProject:
     """`inventory_calls` for a caller that needs the calls but not the file bytes: `data` and
     `tokens.data` come back empty, which keeps a large project in far less memory."""
-    return _calls(full, scanned, False)
+    return _calls(full, scanned, False, progress)
 
-def _calls(full: str, scanned: ScanInventory, keep: bool) -> CallProject:
+def _readable(entry: ScanFile) -> bool:
+    return symbol_language(entry.language) and entry.kind != "vendor" and entry.kind != "build-output" and not entry.binary_content and entry.hash != "" and not _skipped(entry.path)
+
+
+def _calls(full: str, scanned: ScanInventory, keep: bool, progress: Progress) -> CallProject:
     project: CallProject = CallProject(full)
     paths: list[str] = []
     manifests: list[str] = []
+    total: int = 0
+    done: int = 0
+    if progress.active:
+        for entry in scanned.files:
+            if _readable(entry):
+                total += 1
+    progress.phase("parse", 0, total)
     for entry in scanned.files:
         if entry.kind == "build-output":
             continue
@@ -109,8 +122,12 @@ def _calls(full: str, scanned: ScanInventory, keep: bool) -> CallProject:
         name: str = entry.path[entry.path.rfind("/") + 1:]
         if name == "go.mod" or name == "Cargo.toml" or (name.endswith(".json") and (name.startswith("tsconfig") or name.startswith("jsconfig"))):
             manifests.append(entry.path)
-        if not symbol_language(entry.language) or entry.kind == "vendor" or entry.binary_content or entry.hash == "" or _skipped(entry.path):
+        if not _readable(entry):
             continue
+        before: int = len(project.units)
         _add(project, entry.path, entry.language, keep)
+        done += 1
+        progress.file("parse", entry.path, entry.language, len(project.units) - before, done, total)
+    progress.flush()
     link_calls(project, paths, manifests)
     return project

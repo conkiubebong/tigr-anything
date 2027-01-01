@@ -1,23 +1,27 @@
-"""The `portplan_build`, `portplan_next` and `portplan_done` tools."""
+"""The `portplan_build`, `portplan_next`, `portplan_done` and `portplan_status` tools. No tool
+runs a command: packets with a registered check are finished with the CLI."""
 
 from tigr_json import JsonObject
 from anything.context.files import project_root, state_path
-from anything.portplan.service import build, next_packets, set_status
+from anything.portplan.service import build, next_packet, status_report
+from anything.portplan.finish import set_status
 from anything.wire.json_wire import json_text
 from scan_host import FsError
 
-PORTPLAN_TOOLS: list[str] = ["portplan_build", "portplan_next", "portplan_done"]
+PORTPLAN_TOOLS: list[str] = ["portplan_build", "portplan_next", "portplan_done", "portplan_status"]
 
 
 def portplan_catalog() -> str:
     """The tool objects of this module, comma separated."""
     first: str = '{"name":"portplan_build","description":"Cut a source project into small port packets (phases, dependencies, target Tigr files) written to <root>/.tigr-anything/port/plan.",'
-    first += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"order":{"type":"string","enum":["ui-first","deps"]},"budgetTokens":{"type":"integer","minimum":200,"maximum":1000000,"default":6000},"maxLines":{"type":"integer","minimum":40,"maximum":100000,"default":300},"out":{"type":"string"}},"required":["root"],"additionalProperties":false}}'
-    second: str = '{"name":"portplan_next","description":"The next packets whose dependencies are done; claim marks them doing. Read the returned packet file.",'
-    second += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"claim":{"type":"boolean","default":true},"limit":{"type":"integer","minimum":1,"maximum":50,"default":1},"out":{"type":"string"}},"required":["root"],"additionalProperties":false}}'
+    first += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"order":{"type":"string","enum":["ui-first","deps"]},"budgetTokens":{"type":"integer","minimum":200,"maximum":1000000,"default":6000},"maxLines":{"type":"integer","minimum":40,"maximum":100000,"default":300},"port":{"type":"string"},"out":{"type":"string"}},"required":["root"],"additionalProperties":false}}'
+    second: str = '{"name":"portplan_next","description":"The one packet to work on now (stale ones first); claim marks it doing. Follow its prompt and read its file.",'
+    second += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"claim":{"type":"boolean","default":true},"out":{"type":"string"}},"required":["root"],"additionalProperties":false}}'
     third: str = '{"name":"portplan_done","description":"Mark a packet done with evidence (a file of PASS <item-id> <how> lines, or two recordings), or failed with a reason.",'
     third += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"id":{"type":"string"},"evidence":{"type":"string"},"reference":{"type":"string"},"candidate":{"type":"string"},"failed":{"type":"string"},"out":{"type":"string"}},"required":["root","id"],"additionalProperties":false}}'
-    return first + "," + second + "," + third
+    fourth: str = '{"name":"portplan_status","description":"Packet counts, stale and failed packets and open stub debts. Rechecks frozen code.",'
+    fourth += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"out":{"type":"string"}},"required":["root"],"additionalProperties":false}}'
+    return first + "," + second + "," + third + "," + fourth
 
 
 def _string(args: JsonObject, key: str) -> str:
@@ -45,9 +49,11 @@ def _number(args: JsonObject, key: str, fallback: int, minimum: int, maximum: in
 
 def portplan_tool(name: str, args: JsonObject) -> str:
     """The text of one tool call. Raise ValueError for bad arguments or input."""
-    allowed: list[str] = ["root", "order", "budgetTokens", "maxLines", "out"]
+    allowed: list[str] = ["root", "order", "budgetTokens", "maxLines", "port", "out"]
     if name == "portplan_next":
-        allowed = ["root", "claim", "limit", "out"]
+        allowed = ["root", "claim", "out"]
+    elif name == "portplan_status":
+        allowed = ["root", "out"]
     elif name == "portplan_done":
         allowed = ["root", "id", "evidence", "reference", "candidate", "failed", "out"]
     for key in args.values:
@@ -66,13 +72,15 @@ def portplan_tool(name: str, args: JsonObject) -> str:
             order: str = _string(args, "order") if args.has("order") else "ui-first"
             budget: int = _number(args, "budgetTokens", 6000, 200, 1000000)
             max_lines: int = _number(args, "maxLines", 300, 40, 100000)
-            return build(root, order, budget, max_lines, out)
+            port: str = _string(args, "port")
+            return build(root, order, budget, max_lines, out, port)
+        if name == "portplan_status":
+            return status_report(root, out)
         if name == "portplan_next":
             claim: bool = True
             if args.has("claim"):
                 claim = args.raw("claim", "") == "true"
-            limit: int = _number(args, "limit", 1, 1, 50)
-            return next_packets(root, out, limit, claim)
+            return next_packet(root, out, claim)
         if not args.has("id"):
             raise ValueError("missing argument id")
         identifier: str = _string(args, "id")
@@ -83,6 +91,6 @@ def portplan_tool(name: str, args: JsonObject) -> str:
             proof = _string(args, "failed")
         reference: str = _string(args, "reference")
         candidate: str = _string(args, "candidate")
-        return set_status(root, out, identifier, status, proof, reference, candidate)
+        return set_status(root, out, identifier, status, proof, reference, candidate, False)
     except FsError as failure:
         raise ValueError(failure.text)

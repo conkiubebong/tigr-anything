@@ -1,0 +1,187 @@
+"""Records of the SQL schema report. Pure data, no file access."""
+
+from anything.analysis.link.lexer import Token
+
+
+class SqlFile:
+    """`language` is sql, java, kotlin or python."""
+    path: str
+    language: str
+    text: str
+    tokens: list[Token]
+
+    def __init__(self, path: str, language: str, text: str) -> None:
+        self.path = path
+        self.language = language
+        self.text = text
+        self.tokens = []
+
+
+class Column:
+    name: str
+    type: str
+    source_type: str
+    path: str
+    line: int
+
+    def __init__(self, name: str, type: str, source_type: str, path: str, line: int) -> None:
+        self.name = name
+        self.type = type
+        self.source_type = source_type
+        self.path = path
+        self.line = line
+
+
+class ForeignKey:
+    columns: list[str]
+    table: str
+    references: list[str]
+
+    def __init__(self, table: str) -> None:
+        self.columns = []
+        self.table = table
+        self.references = []
+
+
+class TableIndex:
+    name: str
+    columns: list[str]
+    unique: bool
+    path: str
+    line: int
+
+    def __init__(self, name: str, unique: bool, path: str, line: int) -> None:
+        self.name = name
+        self.columns = []
+        self.unique = unique
+        self.path = path
+        self.line = line
+
+
+class Table:
+    """One table of one scope (the top directory). `via` is room, ddl, view or virtual."""
+    name: str
+    scope: str
+    via: str
+    path: str
+    line: int
+    columns: list[Column]
+    primary: list[str]
+    foreign: list[ForeignKey]
+    indexes: list[TableIndex]
+    declared: list[str]
+
+    def __init__(self, name: str, scope: str, via: str, path: str, line: int) -> None:
+        self.name = name
+        self.scope = scope
+        self.via = via
+        self.path = path
+        self.line = line
+        self.columns = []
+        self.primary = []
+        self.foreign = []
+        self.indexes = []
+        self.declared = [path + ":" + str(line)]
+
+    def has_column(self, name: str) -> bool:
+        wanted: str = name.lower()
+        for column in self.columns:
+            if column.name.lower() == wanted:
+                return True
+        return False
+
+
+class Access:
+    """`op` is select, insert, update or delete."""
+    table: str
+    op: str
+    path: str
+    line: int
+    via: str
+
+    def __init__(self, table: str, op: str, path: str, line: int, via: str) -> None:
+        self.table = table
+        self.op = op
+        self.path = path
+        self.line = line
+        self.via = via
+
+
+class Unresolved:
+    path: str
+    line: int
+    reason: str
+
+    def __init__(self, path: str, line: int, reason: str) -> None:
+        self.path = path
+        self.line = line
+        self.reason = reason
+
+
+def scope_of(path: str) -> str:
+    """The first directory of a relative path, "" for a file at the root."""
+    slash: int = path.find("/")
+    return path[:slash] if slash > 0 else ""
+
+
+class SqlReport:
+    tables: list[Table]
+    accesses: list[Access]
+    unresolved: list[Unresolved]
+    fragments: list[Access]
+    indexes: list[TableIndex]
+    alters: list[Table]
+    index_tables: list[str]
+    files: int
+    tests_skipped: int
+    seen: set[str]
+    by_key: dict[str, int]
+
+    def __init__(self) -> None:
+        self.tables = []
+        self.accesses = []
+        self.unresolved = []
+        self.fragments = []
+        self.indexes = []
+        self.alters = []
+        self.index_tables = []
+        self.files = 0
+        self.tests_skipped = 0
+        self.seen = set()
+        self.by_key = {}
+
+    def find(self, scope: str, name: str) -> int:
+        """Index of the table in this scope, or -1."""
+        key: str = scope + "\n" + name.lower()
+        if key in self.by_key:
+            return self.by_key[key]
+        return -1
+
+    def find_any(self, scope: str, name: str) -> int:
+        """Like `find`, falling back to a table of that name anywhere."""
+        found: int = self.find(scope, name)
+        if found >= 0:
+            return found
+        wanted: str = name.lower()
+        for number in range(len(self.tables)):
+            if self.tables[number].name.lower() == wanted:
+                return number
+        return -1
+
+    def add_table(self, table: Table) -> None:
+        self.by_key[table.scope + "\n" + table.name.lower()] = len(self.tables)
+        self.tables.append(table)
+
+    def add_access(self, table: str, op: str, path: str, line: int, via: str) -> None:
+        key: str = "a " + table.lower() + " " + op + " " + path + " " + str(line)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.accesses.append(Access(table, op, path, line, via))
+
+    def add_unresolved(self, path: str, line: int, reason: str) -> None:
+        key: str = "u " + path + " " + str(line) + " " + reason
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.unresolved.append(Unresolved(path, line, reason))

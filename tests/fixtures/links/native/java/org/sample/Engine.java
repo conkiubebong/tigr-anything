@@ -11,5 +11,7 @@ public final class Engine {
     }
 
     static native void missing();
+    static native int nativeRequest(long handle);
+    static native void drop_cache();
     static native void registered(long handle);
 }

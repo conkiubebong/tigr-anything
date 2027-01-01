@@ -1,0 +1,112 @@
+"""Recursion in every shape, and call graphs deep enough to break a recursive or quadratic tool.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/recursion.tg -- <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.card.service import plan_report, show_card
+from anything.portplan.model import Item, Plan
+from anything.portplan.service import make_plan
+from anything.wire.json_wire import framed_object, utf8_bytes
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def put(path: str, text: str) -> None:
+    create_dir_all(path[:path.rfind("/")])
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+_PY: str = "def direct(n):\n    if n <= 0:\n        return 0\n    return direct(n - 1)\n\n\ndef two_a(n):\n    return two_b(n) if n > 0 else 0\n\n\ndef two_b(n):\n    return two_a(n - 1)\n\n\ndef tri_a(n):\n    if n == 0:\n        return 0\n    return tri_b(n)\n\n\ndef tri_b(n):\n    return tri_c(n)\n\n\ndef tri_c(n):\n    return tri_a(n - 1)\n\n\nclass Tree:\n    def walk(self, node):\n        if node is None:\n            return 0\n        return self.walk(node.left) + self.walk(node.right)\n\n\ndef apply(step, n):\n    return step(n)\n\n\ndef by_callback(n):\n    if n == 0:\n        return 0\n    return apply(by_callback, n - 1)\n\n\ndef outer(n):\n    def inner(k):\n        if k == 0:\n            return 0\n        return inner(k - 1)\n    return inner(n)\n\n\ndef endless(n):\n    return endless(n + 1)\n\n\ndef plain(n):\n    return n + 1\n"
+_JS: str = "const down = (n) => {\n  if (n === 0) return 0;\n  return down(n - 1);\n};\n\nfunction hashText(text) {\n  let h = 0;\n  for (const c of text) h = (h << 5) - h + c.charCodeAt(0);\n  return h;\n}\n"
+_LEFT: str = "import right\n\n\ndef ping(n):\n    if n <= 0:\n        return 0\n    return right.pong(n - 1)\n"
+_RIGHT: str = "import left\n\n\ndef pong(n):\n    return left.ping(n - 1)\n"
+
+
+def card(root: str, identifier: str) -> str:
+    return show_card(root, identifier, 1, "", False, 24000)
+
+
+def shapes(root: str) -> None:
+    put(root + "/shapes.py", _PY)
+    put(root + "/arrow.js", _JS)
+    put(root + "/left.py", _LEFT)
+    put(root + "/right.py", _RIGHT)
+    text: str = card(root, "shapes.py::direct")
+    check("recursive: direct\n" in text and "stops when: if n <= 0:" in text, "direct: " + text)
+    text = card(root, "shapes.py::two_a")
+    check("recursive: mutual, cycle of 2 with shapes.py::two_b" in text, "two: " + text)
+    text = card(root, "shapes.py::tri_b")
+    check("cycle of 3" in text, "three: " + text)
+    text = card(root, "shapes.py::Tree.walk")
+    check("recursive: direct" in text and "if node is None:" in text, "method: " + text)
+    text = card(root, "shapes.py::by_callback")
+    check("passes itself as a value" in text, "callback: " + text)
+    text = card(root, "shapes.py::outer.inner")
+    check("recursive: direct" in text, "closure: " + text)
+    text = card(root, "shapes.py::endless")
+    check("NO condition seen" in text, "endless: " + text)
+    text = card(root, "shapes.py::plain")
+    check("recursive" not in text, "plain: " + text)
+    text = card(root, "arrow.js::down")
+    check("recursive: direct" in text, "arrow: " + text)
+    text = card(root, "left.py::ping")
+    check("recursive: mutual, cycle of 2 with right.py::pong" in text, "across files: " + text)
+    plan: Plan = make_plan(root, "deps", 6000, 300)
+    for item in plan.items:
+        if item.id == "shapes.py::direct":
+            check("depth: DaoMai traps past 100000" in item.card and "fixed seed" in item.card, "checks: " + item.card)
+        if item.id == "arrow.js::hashText":
+            check("numbers: int is 64-bit" in item.card, "arithmetic: " + item.card)
+        if item.id == "shapes.py::plain":
+            check("test:" not in item.card, "no checks for a plain function")
+
+
+def deep(work: str, size: int) -> None:
+    chain: list[str] = []
+    for number in range(size):
+        chain.append("def f" + str(number) + "(x):\n    return f" + str(number + 1) + "(x)\n")
+    chain.append("def f" + str(size) + "(x):\n    return x\n")
+    put(work + "/chain/chain.py", "\n".join(chain))
+    alone: list[str] = []
+    for number in range(size):
+        alone.append("def g" + str(number) + "(x):\n    return x\n")
+    put(work + "/chain/alone.py", "\n".join(alone))
+    ring: list[str] = []
+    for number in range(size // 4):
+        ring.append("def r" + str(number) + "(n):\n    if n <= 0:\n        return 0\n    return r" + str((number + 1) % (size // 4)) + "(n - 1)\n")
+    put(work + "/ring/ring.py", "\n".join(ring))
+    report: str = plan_report(work + "/chain", "", 0, 3, False, 32768)
+    framed_object(report)
+    check("\"functions\":" + str(size * 2 + 1) in report, "chain card plan: " + report)
+    plan: Plan = make_plan(work + "/chain", "ui-first", 6000, 300)
+    check(len(plan.items) == size * 2 + 1 and len(plan.debts) == 0, "chain port plan")
+    check(plan.items[plan.packets[0].items[0]].deps == [], "leaves first")
+    loop: Plan = make_plan(work + "/ring", "deps", 6000, 300)
+    check(len(loop.items) == size // 4 and len(loop.debts) == 1, "a ring is cut once: " + str(len(loop.debts)))
+    text: str = card(work + "/ring", "ring.py::r0")
+    check("cycle of " + str(size // 4) in text and " more" in text, "big cycle card: " + text[:600])
+
+    put(work + "/odd/parens.py", "def deep():\n    return " + "(" * 100000 + "1" + ")" * 100000 + "\n")
+    put(work + "/odd/braces.rs", "fn deep() " + "{" * 50000 + " deep(); " + "}" * 50000 + "\n")
+    put(work + "/odd/generics.rs", "struct X;\n\nfn use_it(value: " + "Arc<" * 50000 + "X" + ">" * 50000 + ") {\n    value.run();\n}\n")
+    odd: Plan = make_plan(work + "/odd", "deps", 6000, 300)
+    check(len(odd.items) >= 3, "deeply nested sources are read")
+
+
+def main(work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    try:
+        shapes(work + "/shapes")
+        deep(work, 20000)
+        print("recursion tests passed")
+    finally:
+        remove_all(work)
+
+
+main(sys.argv[len(sys.argv) - 1])

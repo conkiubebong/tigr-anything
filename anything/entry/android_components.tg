@@ -1,0 +1,195 @@
+"""The application, activity, service, receiver and provider classes an AndroidManifest.xml declares, and the source file
+of each class. Lexical: manifest placeholders are not expanded and nothing is read from disk."""
+
+from anything.entry.mask import name_char
+
+
+class Component:
+    """`line` is the 0-based line of `android:name`. `target` is the class that runs: the
+    `targetActivity` of an alias, else `name`."""
+    tag: str
+    name: str
+    target: str
+    line: int
+    launcher: bool
+
+    def __init__(self, tag: str, name: str, target: str, line: int) -> None:
+        self.tag = tag
+        self.name = name
+        self.target = target
+        self.line = line
+        self.launcher = False
+
+
+class ClassFile:
+    """`path` is "" when no file matches; `exact` is False when only the class name matched."""
+    path: str
+    exact: bool
+
+    def __init__(self, path: str, exact: bool) -> None:
+        self.path = path
+        self.exact = exact
+
+
+def _without_comments(text: str) -> str:
+    """`text` with every comment reduced to its newlines."""
+    parts: list[str] = []
+    cursor: int = 0
+    while cursor < len(text):
+        start: int = text[cursor:].find("<!--")
+        if start < 0:
+            parts.append(text[cursor:])
+            break
+        parts.append(text[cursor:cursor + start])
+        cursor += start
+        end: int = text[cursor:].find("-->")
+        stop: int = len(text) if end < 0 else cursor + end + 3
+        for index in range(cursor, stop):
+            if text[index] == "\n":
+                parts.append("\n")
+        cursor = stop
+    return "".join(parts)
+
+
+def _tag_end(text: str, start: int) -> int:
+    """The `>` that ends the tag opening at `start`, or the length."""
+    quote: str = ""
+    for index in range(start, len(text)):
+        char: str = text[index]
+        if quote != "":
+            if char == quote:
+                quote = ""
+        elif char == "\"" or char == "'":
+            quote = char
+        elif char == ">":
+            return index
+    return len(text)
+
+
+def _attribute(tag: str, name: str) -> int:
+    """The offset of the value of attribute `name` inside `tag`, or -1."""
+    from_: int = 0
+    while True:
+        found: int = tag[from_:].find(name)
+        if found < 0:
+            return -1
+        start: int = from_ + found
+        cursor: int = start + len(name)
+        from_ = cursor
+        if start > 0 and (name_char(tag[start - 1]) or tag[start - 1] == ":"):
+            continue
+        while cursor < len(tag) and tag[cursor] in [" ", "\t", "\n"]:
+            cursor += 1
+        if cursor >= len(tag) or tag[cursor] != "=":
+            continue
+        cursor += 1
+        while cursor < len(tag) and tag[cursor] in [" ", "\t", "\n"]:
+            cursor += 1
+        if cursor < len(tag) and (tag[cursor] == "\"" or tag[cursor] == "'"):
+            return cursor + 1
+
+
+def _value(tag: str, start: int) -> str:
+    if start < 0:
+        return ""
+    end: int = tag[start:].find(tag[start - 1])
+    return tag[start:start + end] if end >= 0 else ""
+
+
+def _newlines(text: str, start: int, end: int) -> int:
+    count: int = 0
+    for index in range(start, end):
+        if text[index] == "\n":
+            count += 1
+    return count
+
+
+def manifest_components(raw: list[str]) -> list[Component]:
+    """The declared components in document order."""
+    text: str = _without_comments("\n".join(raw))
+    found: list[Component] = []
+    open: int = -1
+    line: int = 0
+    seen: int = 0
+    cursor: int = 0
+    while cursor < len(text):
+        step: int = text[cursor:].find("<")
+        if step < 0:
+            break
+        start: int = cursor + step
+        end: int = _tag_end(text, start)
+        cursor = end + 1
+        tag: str = text[start:end]
+        length: int = 1
+        while length < len(tag) and tag[length] not in [" ", "\t", "\n"] and not (tag[length] == "/" and length > 1):
+            length += 1
+        word: str = tag[1:length]
+        if word in ["/activity", "/activity-alias", "/service", "/receiver"]:
+            open = -1
+        elif word in ["application", "activity", "activity-alias", "service", "receiver", "provider"]:
+            at: int = _attribute(tag, "android:name")
+            name: str = _value(tag, at)
+            if name == "":
+                continue
+            line += _newlines(text, seen, start + at)
+            seen = start + at
+            target: str = _value(tag, _attribute(tag, "android:targetActivity")) if word == "activity-alias" else ""
+            item: Component = Component(word, name, target if target != "" else name, line)
+            found.append(item)
+            open = -1 if tag.endswith("/") or word == "application" or word == "provider" else len(found) - 1
+        elif word == "action" and open >= 0:
+            if _value(tag, _attribute(tag, "android:name")) == "android.intent.action.MAIN":
+                found[open].launcher = True
+    return found
+
+
+def manifest_package(raw: list[str]) -> str:
+    """The `package` attribute of `<manifest>`, "" when Gradle's namespace stands for it."""
+    text: str = _without_comments("\n".join(raw))
+    start: int = text.find("<manifest")
+    if start < 0:
+        return ""
+    tag: str = text[start:_tag_end(text, start)]
+    return _value(tag, _attribute(tag, "package"))
+
+
+def _ending(files: set[str], base: str, tail: str) -> str:
+    """The first file below `base` whose path ends with `tail` plus `.kt` or `.java`."""
+    matches: list[str] = []
+    for file in files:
+        if file.startswith(base) and (("/" + file).endswith("/" + tail + ".kt") or ("/" + file).endswith("/" + tail + ".java")):
+            matches.append(file)
+    matches.sort()
+    return matches[0] if len(matches) > 0 else ""
+
+
+def class_file(manifest: str, package: str, name: str, files: set[str]) -> ClassFile:
+    """The source file of class `name`: below the manifest's folder first, then below its
+    module (the folder that holds `src`)."""
+    written: str = name
+    nested: int = written.find("$")
+    if nested >= 0:
+        written = written[:nested]
+    full: str = written
+    if written.startswith("."):
+        full = package + written if package != "" else written[1:]
+    elif "." not in written and package != "":
+        full = package + "." + written
+    folder: str = manifest[:manifest.rfind("/") + 1]
+    module: str = folder
+    at: int = ("/" + folder).rfind("/src/")
+    if at >= 0:
+        module = folder[:at]
+    short: str = full[full.rfind(".") + 1:]
+    if short == "":
+        return ClassFile("", False)
+    tail: str = full.replace(".", "/")
+    for base in [folder, module]:
+        path: str = _ending(files, base, tail)
+        if path != "":
+            return ClassFile(path, "/" in tail)
+    for base in [folder, module]:
+        path: str = _ending(files, base, short)
+        if path != "":
+            return ClassFile(path, False)
+    return ClassFile("", False)

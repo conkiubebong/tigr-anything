@@ -1,0 +1,197 @@
+"""A small XML reader for Android resources: elements, attributes, text and line numbers.
+It expands only the five predefined entities and numeric ones; DTDs are skipped."""
+
+
+class XmlNode:
+    tag: str
+    names: list[str]
+    values: list[str]
+    line: int
+    parent: int
+    children: list[int]
+    text: str
+
+    def __init__(self, tag: str, line: int, parent: int) -> None:
+        self.tag = tag
+        self.names = []
+        self.values = []
+        self.line = line
+        self.parent = parent
+        self.children = []
+        self.text = ""
+
+    def attr(self, name: str) -> str:
+        for at in range(len(self.names)):
+            if self.names[at] == name:
+                return self.values[at]
+        return ""
+
+
+class XmlDoc:
+    """Node 0 is the root element; an unreadable document has no nodes."""
+    nodes: list[XmlNode]
+
+    def __init__(self) -> None:
+        self.nodes = []
+
+
+def join_chars(chars: list[str], start: int, end: int) -> str:
+    part: list[str] = chars[start:end]
+    return "".join(part)
+
+
+def _starts(chars: list[str], at: int, word: str) -> bool:
+    if at + len(word) > len(chars):
+        return False
+    step: int = 0
+    for char in word:
+        if chars[at + step] != char:
+            return False
+        step += 1
+    return True
+
+
+def _find(chars: list[str], at: int, word: str) -> int:
+    while at < len(chars):
+        if _starts(chars, at, word):
+            return at
+        at += 1
+    return len(chars)
+
+
+def _lines(chars: list[str], start: int, end: int) -> int:
+    count: int = 0
+    for at in range(start, min(end, len(chars))):
+        if chars[at] == "\n":
+            count += 1
+    return count
+
+
+def _entity(name: str) -> str:
+    if name == "amp":
+        return "&"
+    if name == "lt":
+        return "<"
+    if name == "gt":
+        return ">"
+    if name == "quot":
+        return "\""
+    if name == "apos":
+        return "'"
+    if name.startswith("#"):
+        hexa: bool = name.startswith("#x")
+        digits: str = name[2:] if hexa else name[1:]
+        value: int = 0
+        for char in digits.lower():
+            at: int = "0123456789abcdef".find(char)
+            if at < 0 or (not hexa and at > 9) or value > 100000:
+                return "&" + name + ";"
+            value = value * (16 if hexa else 10) + at
+        if value > 0 and value < 1114112:
+            return chr(value)
+    return "&" + name + ";"
+
+
+def _decode(raw: str) -> str:
+    if raw.find("&") < 0:
+        return raw
+    parts: list[str] = raw.split("&")
+    out: list[str] = [parts[0]]
+    for at in range(1, len(parts)):
+        piece: str = parts[at]
+        end: int = piece.find(";")
+        if end > 0 and end < 10:
+            name: str = piece[:end]
+            out.append(_entity(name))
+            out.append(piece[end + 1:])
+        else:
+            out.append("&" + piece)
+    return "".join(out)
+
+
+def _space(char: str) -> bool:
+    return char == " " or char == "\n" or char == "\r" or char == "\t"
+
+
+def _name_end(chars: list[str], at: int) -> int:
+    while at < len(chars) and not _space(chars[at]) and chars[at] not in [">", "/", "="]:
+        at += 1
+    return at
+
+
+def xml_parse(source: str) -> XmlDoc:
+    doc: XmlDoc = XmlDoc()
+    chars: list[str] = []
+    for char in source:
+        chars.append(char)
+    size: int = len(chars)
+    stack: list[int] = []
+    line: int = 1
+    at: int = 0
+    while at < size:
+        if chars[at] != "<":
+            start: int = at
+            while at < size and chars[at] != "<":
+                at += 1
+            line += _lines(chars, start, at)
+            if len(stack) > 0:
+                raw: str = join_chars(chars, start, at)
+                doc.nodes[stack[len(stack) - 1]].text += _decode(raw)
+            continue
+        if _starts(chars, at, "<!--"):
+            end: int = _find(chars, at + 4, "-->") + 3
+        elif _starts(chars, at, "<![CDATA["):
+            end: int = _find(chars, at + 9, "]]>") + 3
+            if len(stack) > 0:
+                raw: str = join_chars(chars, at + 9, min(end - 3, size))
+                doc.nodes[stack[len(stack) - 1]].text += raw
+        elif _starts(chars, at, "<?") or _starts(chars, at, "<!"):
+            end: int = _find(chars, at + 2, ">") + 1
+        elif _starts(chars, at, "</"):
+            end: int = _find(chars, at + 2, ">") + 1
+            if len(stack) > 0:
+                stack.pop()
+        else:
+            end: int = _element(doc, chars, at, line, stack)
+        line += _lines(chars, at, end)
+        at = end
+    return doc
+
+
+def _element(doc: XmlDoc, chars: list[str], at: int, line: int, stack: list[int]) -> int:
+    """Read one start tag at `at`; returns the index after it."""
+    size: int = len(chars)
+    cursor: int = _name_end(chars, at + 1)
+    parent: int = stack[len(stack) - 1] if len(stack) > 0 else -1
+    tag: str = join_chars(chars, at + 1, cursor)
+    node: XmlNode = XmlNode(tag, line, parent)
+    index: int = len(doc.nodes)
+    doc.nodes.append(node)
+    if parent >= 0:
+        doc.nodes[parent].children.append(index)
+    while cursor < size:
+        char: str = chars[cursor]
+        if char == ">":
+            stack.append(index)
+            return cursor + 1
+        if char == "/":
+            return _find(chars, cursor, ">") + 1
+        if _space(char) or char == "=":
+            cursor += 1
+            continue
+        end: int = _name_end(chars, cursor)
+        name: str = join_chars(chars, cursor, end)
+        cursor = end
+        while cursor < size and (_space(chars[cursor]) or chars[cursor] == "="):
+            cursor += 1
+        if cursor >= size or (chars[cursor] != "\"" and chars[cursor] != "'"):
+            continue
+        quote: str = chars[cursor]
+        close: int = cursor + 1
+        while close < size and chars[close] != quote:
+            close += 1
+        raw: str = join_chars(chars, cursor + 1, close)
+        node.names.append(name)
+        node.values.append(_decode(raw))
+        cursor = close + 1
+    return size

@@ -1,0 +1,304 @@
+"""Finish, fail, reset and re-verify packets. `done` freezes the Tigr signatures of a packet and
+is refused when it wrote elsewhere, broke finished code or left a stub it owes."""
+
+from scan_host import absolute, create_dir_all, exists, read_range, read_file, write_atomic
+from anything.portplan.book import Book, drift, item_ids, open_book, packet_index, plan_folder, refresh, save_book, set_state, status_of, note_of
+from anything.portplan.guard import outside
+from anything.portplan.ledger import Decl, declarations, find_decl, line_hashes, present
+from anything.portplan.state import check_evidence, lock, unlock
+from anything.scan.classify import require_readable
+from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+
+_MAX_BYTES: int = 1048576
+
+
+def _marks(path: str) -> dict[str, str]:
+    """`MAP <item-id> <tigr-name>` and `SKIP <item-id> <reason>` lines of the evidence file."""
+    output: dict[str, str] = {}
+    if path == "":
+        return output
+    require_readable(path)
+    data: list[int] = read_range(path, 0, _MAX_BYTES)
+    for raw in utf8_line(data).replace("\r", "").split("\n"):
+        line: str = raw.strip()
+        if line.startswith("MAP "):
+            rest: str = line[4:]
+            cut: int = rest.rfind(" ")
+            if cut > 0:
+                output["m" + rest[:cut].strip()] = rest[cut + 1:]
+        elif line.startswith("SKIP "):
+            output["s" + line[5:]] = line[5:]
+    return output
+
+
+def _skipped(marks: dict[str, str], identifier: str) -> str:
+    for key in marks:
+        if key.startswith("s" + identifier + " "):
+            return key[len(identifier) + 2:].strip()
+    return ""
+
+
+def _freeze(book: Book, row: list[str], marks: dict[str, str]) -> dict[str, list[str]]:
+    """The contract rows of every item of a packet, as the port holds them now."""
+    output: dict[str, list[str]] = {}
+    for identifier in item_ids(row):
+        item: list[str] = book.items[identifier]
+        kind: str = item[1]
+        target: str = item[2]
+        why: str = _skipped(marks, identifier)
+        if why != "":
+            skipped: list[str] = [identifier, row[0], target, "skip", "not ported: " + why, "", row[2], ""]
+            output[identifier] = skipped
+            continue
+        if not present(book.port, target):
+            raise ValueError("nothing written: " + book.port + "/" + target)
+        if kind != "function" and kind != "type":
+            hashes: str = line_hashes(book.port, target)
+            whole: list[str] = [identifier, row[0], target, "-", "file " + target, hashes, row[2], ""]
+            output[identifier] = whole
+            continue
+        found: list[Decl] = declarations(book.port, target)
+        wanted: str = marks["m" + identifier] if "m" + identifier in marks else ""
+        position: int = find_decl(found, identifier, wanted)
+        if position < 0:
+            raise ValueError("no declaration for " + identifier + " in " + target + "; add a `MAP " + identifier + " <tigr-name>` line (or `SKIP " + identifier + " <reason>`) to the evidence")
+        decl: Decl = found[position]
+        summary: str = decl.doc if decl.doc != "" else item[4]
+        frozen: list[str] = [identifier, row[0], target, decl.name, decl.signature, decl.hash, row[2], summary]
+        output[identifier] = frozen
+    return output
+
+
+def _word(text: str, word: str) -> bool:
+    start: int = text.find(word)
+    while start >= 0:
+        end: int = start + len(word)
+        before: str = text[start - 1:start] if start > 0 else " "
+        after: str = text[end:end + 1] if end < len(text) else " "
+        if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+            return True
+        text = text[end:]
+        start = text.find(word)
+    return False
+
+
+def _pay(book: Book, row: list[str]) -> None:
+    """The stubs this packet owes must be gone, and their callers keep their signatures."""
+    for debt in book.debts:
+        if debt[4] != row[0]:
+            continue
+        if debt[1] not in book.contracts:
+            raise ValueError("stub " + debt[0] + ": its caller " + debt[1] + " is not done")
+        frozen: list[str] = book.contracts[debt[1]]
+        if frozen[3] == "skip":
+            continue
+        data: list[int] = read_file(book.port + "/" + frozen[2])
+        text: str = utf8_line(data)
+        if _word(text, debt[0]):
+            raise ValueError("debt not paid: " + debt[0] + " is still in " + frozen[2] + "; call " + debt[2] + " there and delete the stub")
+        if frozen[3] == "-":
+            frozen[5] = line_hashes(book.port, frozen[2])
+        else:
+            found: list[Decl] = declarations(book.port, frozen[2])
+            position: int = find_decl(found, debt[1], frozen[3])
+            if position < 0 or found[position].signature != frozen[4]:
+                raise ValueError("paying " + debt[0] + " must keep the signature of " + frozen[3])
+            frozen[5] = found[position].hash
+
+
+def _recheck(book: Book, changed: str) -> None:
+    """Dependants of a packet whose contract changed must be checked again."""
+    hit: set[str] = set()
+    hit.add(changed)
+    for row in book.packets:
+        depends: bool = False
+        for need in row[3].split(","):
+            if need != "" and need in hit:
+                depends = True
+        if depends:
+            hit.add(row[0])
+            status: str = status_of(book, row)
+            if status == "done" or status == "stale":
+                set_state(book, row, "stale", "recheck: " + changed + " changed")
+
+
+def check_command(port: str, identifier: str) -> list[str]:
+    """The registered check of a packet: executable then arguments, or empty. Read only from the
+    port directory, never from the source project."""
+    output: list[str] = []
+    name: str = port + "/.tigr-anything/checks.tsv"
+    if not exists(name):
+        return output
+    data: list[int] = read_file(name)
+    for line in utf8_line(data).replace("\r", "").split("\n"):
+        columns: list[str] = line.split("\t")
+        if len(columns) >= 2 and columns[0] == identifier:
+            output = []
+            for number in range(1, len(columns)):
+                output.append(columns[number].replace("{port}", port))
+    return output
+
+
+def register_check(root: str, out: str, identifier: str, command: list[str]) -> str:
+    folder: str = plan_folder(root, out)
+    book: Book = open_book(folder)
+    packet_index(book, identifier)
+    for part in command:
+        if "\t" in part or "\n" in part:
+            raise ValueError("a check command holds no tabs or line breaks")
+    create_dir_all(book.port + "/.tigr-anything")
+    name: str = book.port + "/.tigr-anything/checks.tsv"
+    held: str = lock(folder)
+    try:
+        lines: list[str] = []
+        if exists(name):
+            data: list[int] = read_file(name)
+            for line in utf8_line(data).split("\n"):
+                if line != "" and not line.startswith(identifier + "\t"):
+                    lines.append(line)
+        if len(command) > 0:
+            lines.append(identifier + "\t" + "\t".join(command))
+        text: list[int] = utf8_bytes("\n".join(lines) + "\n")
+        write_atomic(name, text)
+    finally:
+        unlock(held)
+    return "{\"schema\":\"tigr-anything/port-check@1\",\"id\":" + json_string(identifier) + ",\"registered\":" + ("true" if len(command) > 0 else "false") + "}"
+
+
+def required_check(root: str, out: str, identifier: str) -> list[str]:
+    folder: str = plan_folder(root, out)
+    book: Book = open_book(folder)
+    return check_command(book.port, identifier)
+
+
+def _complete(book: Book, row: list[str], proof: str, reference: str, candidate: str, checked: bool) -> str:
+    identifier: str = row[0]
+    status: str = status_of(book, row)
+    if status != "doing":
+        raise ValueError(identifier + " is " + status + "; only a claimed packet can be done (next --claim)")
+    command: list[str] = check_command(book.port, identifier)
+    if len(command) > 0 and not checked:
+        raise ValueError(identifier + " has a registered check; finish it with the CLI so that it runs")
+    for other in book.packets:
+        needed: bool = row[5] == "verify" and other[0] != identifier
+        for need in row[3].split(","):
+            if need == other[0]:
+                needed = True
+        if needed and status_of(book, other) != "done":
+            raise ValueError(identifier + " depends on " + other[0] + ", which is " + status_of(book, other))
+    for other in book.packets:
+        if other[0] != identifier and status_of(book, other) == "stale" and not note_of(book, other[0]).startswith("recheck:"):
+            raise ValueError("finished code was broken: " + other[0] + " " + note_of(book, other[0]) + "; undo that change or redo that packet first")
+    if row[5] != "verify":
+        allowed: set[str] = set()
+        for other in book.packets:
+            if other[0] == identifier or status_of(book, other) == "doing":
+                for target in other[4].split("|"):
+                    allowed.add(target)
+        strays: list[str] = outside(book.folder, identifier, book.port, allowed)
+        if len(strays) > 0:
+            shown: list[str] = strays[:10]
+            raise ValueError(identifier + " wrote outside its file list: " + ", ".join(shown))
+    ids: list[str] = item_ids(row)
+    if len(ids) == 0:
+        ids.append("verify")
+    marks: dict[str, str] = _marks(proof)
+    note: str = check_evidence(proof, reference, candidate, ids)
+    frozen: dict[str, list[str]] = _freeze(book, row, marks)
+    _pay(book, row)
+    changed: bool = False
+    for key in frozen:
+        if key in book.contracts and (book.contracts[key][4] != frozen[key][4] or book.contracts[key][5] != frozen[key][5]):
+            changed = True
+        book.contracts[key] = frozen[key]
+    set_state(book, row, "done", note)
+    if changed:
+        _recheck(book, identifier)
+    return note
+
+
+def set_status(root: str, out: str, identifier: str, status: str, proof: str, reference: str, candidate: str, checked: bool) -> str:
+    """`done` needs `proof` (an evidence file) or two recordings; `failed` and `todo` take a
+    reason in `proof`. `checked` says the registered check command just passed."""
+    folder: str = plan_folder(root, out)
+    held: str = lock(folder)
+    try:
+        book: Book = open_book(folder)
+        number: int = packet_index(book, identifier)
+        row: list[str] = book.packets[number]
+        note: str = proof
+        refresh(book)
+        save_book(book)
+        if status == "done":
+            note = _complete(book, row, proof, reference, candidate, checked)
+        else:
+            set_state(book, row, status, proof)
+        save_book(book)
+        return "{\"schema\":\"tigr-anything/port-mark@1\",\"id\":" + json_string(identifier) + ",\"status\":\"" + status + "\",\"note\":" + json_string(note) + "}"
+    finally:
+        unlock(held)
+
+
+def verify_list(root: str, out: str, everything: bool) -> list[str]:
+    """Stale packets in plan order; with `everything` also the done ones that have a check."""
+    folder: str = plan_folder(root, out)
+    held: str = lock(folder)
+    try:
+        book: Book = open_book(folder)
+        refresh(book)
+        save_book(book)
+        output: list[str] = []
+        for row in book.packets:
+            status: str = status_of(book, row)
+            command: list[str] = check_command(book.port, row[0])
+            if status == "stale" or (everything and status == "done" and len(command) > 0):
+                output.append(row[0])
+        return output
+    finally:
+        unlock(held)
+
+
+def verified(root: str, out: str, identifier: str, passed: bool) -> str:
+    """Record the outcome of a re-run check. A pass restores a packet only when its signatures
+    are unchanged and everything it needs holds."""
+    folder: str = plan_folder(root, out)
+    held: str = lock(folder)
+    try:
+        book: Book = open_book(folder)
+        number: int = packet_index(book, identifier)
+        row: list[str] = book.packets[number]
+        result: str = "stale"
+        if not passed:
+            set_state(book, row, "stale", "check: failed")
+        else:
+            ready: bool = row[2] == book.states[identifier][2]
+            for need in row[3].split(","):
+                if need != "" and status_of(book, book.packets[packet_index(book, need)]) != "done":
+                    ready = False
+            kept: dict[str, list[str]] = {}
+            for key in item_ids(row):
+                if key not in book.contracts:
+                    ready = False
+                    continue
+                frozen: list[str] = book.contracts[key]
+                if frozen[3] == "skip":
+                    continue
+                if not present(book.port, frozen[2]):
+                    ready = False
+                    continue
+                if frozen[3] == "-":
+                    frozen[5] = line_hashes(book.port, frozen[2])
+                    continue
+                found: list[Decl] = declarations(book.port, frozen[2])
+                position: int = find_decl(found, key, frozen[3])
+                if position < 0 or found[position].signature != frozen[4]:
+                    ready = False
+                else:
+                    frozen[5] = found[position].hash
+            if ready:
+                set_state(book, row, "done", "re-verified")
+                result = "done"
+        save_book(book)
+        return result
+    finally:
+        unlock(held)

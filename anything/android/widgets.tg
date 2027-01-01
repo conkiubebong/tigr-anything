@@ -1,0 +1,69 @@
+"""Android view tags and their DaoMaiUI counterparts. `yes`, `partial` and `no` describe
+tigr_daomaiui 0.4.16 source; none of them has been run on an Android device."""
+
+# tag | level | counterpart
+_TABLE: list[str] = ["TextView|yes|ui.label", "Button|yes|ui.button", "MaterialButton|partial|dk_button", "AppCompatButton|yes|ui.button", "EditText|partial|din_line_edit (no soft keyboard on Android)", "TextInputEditText|partial|din_line_edit (no soft keyboard on Android)", "TextInputLayout|partial|label + din_line_edit (no floating hint)", "AutoCompleteTextView|partial|din_line_edit + popup", "ImageView|partial|ui.image", "ShapeableImageView|partial|ui.image", "ImageButton|yes|dk_icon_button", "CheckBox|yes|ui.checkbox", "MaterialCheckBox|yes|ui.checkbox", "Switch|yes|dk_switch", "SwitchCompat|yes|dk_switch", "SwitchMaterial|yes|dk_switch", "MaterialSwitch|yes|dk_switch", "ToggleButton|partial|dk_switch", "RadioButton|yes|ui.radio", "MaterialRadioButton|yes|ui.radio", "RadioGroup|partial|column of ui.radio", "Spinner|yes|ui.combo", "SeekBar|yes|ui.slider", "Slider|yes|ui.slider", "ProgressBar|yes|ui.progress", "LinearProgressIndicator|yes|ui.progress", "CircularProgressIndicator|yes|progress ring", "RecyclerView|partial|dvw_list (row reuse unchecked)", "ListView|partial|dvw_list", "GridView|partial|dct_grid", "ViewPager|yes|dct_carousel", "ViewPager2|yes|dct_carousel", "TabLayout|yes|dct_tab_bar", "Toolbar|partial|dct_tool_bar", "MaterialToolbar|partial|dct_tool_bar", "AppBarLayout|partial|dct_tool_bar", "CollapsingToolbarLayout|no|", "CoordinatorLayout|no|", "BottomNavigationView|no|nav rail is vertical only", "NavigationView|partial|dct_drawer content", "DrawerLayout|yes|dct_drawer", "FloatingActionButton|yes|dcl_fab", "ExtendedFloatingActionButton|partial|dcl_fab", "CardView|yes|dk_card_begin", "MaterialCardView|yes|dk_card_begin", "Chip|yes|dk_chip", "ChipGroup|partial|row of dk_chip (wrapping unchecked)", "ScrollView|partial|begin_scroll", "NestedScrollView|partial|begin_scroll (nested scroll unchecked)", "HorizontalScrollView|partial|begin_scroll", "SwipeRefreshLayout|no|", "LinearLayout|yes|row/column + dct_stretch", "FrameLayout|partial|view_box overlay (unchecked)", "RelativeLayout|no|compute positions by hand", "ConstraintLayout|no|compute positions by hand", "GridLayout|partial|dct_grid", "TableLayout|partial|dct_grid", "TableRow|partial|row", "View|yes|ui.draw.rect", "Space|yes|spacing", "MaterialDivider|yes|ui.draw.line", "WebView|no|", "SurfaceView|no|", "TextureView|no|", "VideoView|no|", "SearchView|partial|din_line_edit", "NumberPicker|partial|ui.combo", "DatePicker|no|", "TimePicker|no|", "RatingBar|no|", "include|yes|call the included screen function", "merge|yes|children join the parent", "menu|yes|dct_menu", "item|yes|menu entry", "group|partial|menu section", "ViewStub|partial|draw when shown", "fragment|partial|screen function", "FragmentContainerView|partial|screen function"]
+
+
+def short_tag(tag: str) -> str:
+    return tag[tag.rfind(".") + 1:]
+
+
+def is_custom(tag: str) -> bool:
+    if tag.find(".") < 0:
+        return False
+    return not (tag.startswith("android.") or tag.startswith("androidx.") or tag.startswith("com.google.android."))
+
+
+def _row(short: str) -> str:
+    """The table row of a simple class name; `AppCompatX` is `X`."""
+    wanted: str = short + "|"
+    for row in _TABLE:
+        if row.startswith(wanted):
+            return row
+    if short.startswith("AppCompat") and len(short) > 9:
+        rest: str = short[9:]
+        return _row(rest)
+    return ""
+
+
+def widget_level(tag: str) -> str:
+    """`yes`, `partial`, `no`, `custom` or `unknown`."""
+    if is_custom(tag):
+        return "custom"
+    short: str = short_tag(tag)
+    row: str = _row(short)
+    if row == "":
+        return "unknown"
+    parts: list[str] = row.split("|")
+    return parts[1]
+
+
+def base_widget(tag: str, supers: dict[str, str]) -> str:
+    """The first known widget a custom class extends, or "" (drawn by itself)."""
+    name: str = short_tag(tag)
+    for step in range(8):
+        if name not in supers:
+            return ""
+        name = supers[name]
+        row: str = _row(name)
+        if row != "" and name != "View":
+            return name
+    return ""
+
+
+def widget_note(tag: str, supers: dict[str, str]) -> str:
+    level: str = widget_level(tag)
+    if level == "custom":
+        base: str = base_widget(tag, supers)
+        if base == "":
+            return "custom view: port its onDraw/onMeasure to ui.draw (class " + tag + ")"
+        note: str = widget_note(base, supers)
+        return note + ", plus what " + tag + " adds"
+    if level == "unknown":
+        return "no mapping recorded for " + tag
+    short: str = short_tag(tag)
+    row: str = _row(short)
+    parts: list[str] = row.split("|")
+    note: str = parts[2] if parts[2] != "" else "nothing equivalent"
+    return level + ": " + note

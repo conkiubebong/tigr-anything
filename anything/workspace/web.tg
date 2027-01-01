@@ -25,13 +25,19 @@ def _script_routes(space: Workspace, project: int, source: SourceFile) -> None:
             continue
         path: str = tokens[number].text
         protocol: str = "ws" if path == "/ws" or path.startswith("/ws/") else "http"
-        if is_punct(tokens, number - 1, "==") and tokens[number - 2].text in ["path", "route"]:
+        # a dispatch table `"/x": Handler.method`, and `path in ("/x", "/y")`
+        table: bool = is_punct(tokens, number + 1, ":") and number + 3 < len(tokens) and (tokens[number + 2].text == "self" or tokens[number + 2].text.endswith("Handler")) and is_punct(tokens, number + 3, ".")
+        open: int = number - 1
+        while open > 0 and (is_punct(tokens, open, ",") or is_string(tokens, open)):
+            open -= 1
+        listed: bool = open > 2 and is_punct(tokens, open, "(") and tokens[open - 1].text == "in" and tokens[open - 2].text in ["path", "route"]
+        if table or listed or (is_punct(tokens, number - 1, "==") and tokens[number - 2].text in ["path", "route"]):
             _route(space, project, source.path, tokens[number].line, path, protocol, "inferred")
 
 
 def route_endpoints(space: Workspace, project: int, source: SourceFile) -> None:
     # Express and .NET routes need the whole project, so they are read elsewhere
-    if source.language == "cs" or source.language == "js":
+    if source.language in ["cs", "js", "java"]:
         return
     if source.language == "py":
         _script_routes(space, project, source)
@@ -179,9 +185,11 @@ def request_endpoints(space: Workspace, defs: Defs, project: int, source: Source
         if not text.startswith("/") or len(text) < 2:
             continue
         api: bool = text.startswith("/api/") or text == "/ws" or text.startswith("/ws/") or text.startswith("/ws?")
-        if not api and not templated:
+        # equest("GET", "/x", body): the verb beside the path says it is sent
+        verbed: bool = source.language == "java" and number >= 2 and is_punct(tokens, number - 1, ",") and is_string(tokens, number - 2) and tokens[number - 2].text in ["GET", "POST", "PUT", "DELETE", "PATCH"]
+        if not api and not templated and not verbed:
             continue
-        if _excluded(tokens, number) or (not templated and not _client_call(tokens, number, source.language)):
+        if _excluded(tokens, number) or (not templated and not verbed and not _client_call(tokens, number, source.language)):
             continue
         # `{}/name` is a file path far more often than a request
         if templated and not api and not _client_call(tokens, number, source.language):

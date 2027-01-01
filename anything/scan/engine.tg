@@ -11,6 +11,7 @@ from anything.scan.model import ScanFile, ScanInventory, ScanOptions, ScanSkip
 from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, name_language, shebang_language, support_level, is_sensitive
 from anything.scan.image import ImageSize, image_size
 from anything.scan.index import ScanIndex, decode_index, encode_index, index_row
+from anything.index.progress import Progress
 
 _CHUNK: int = 1048576
 INDEX_NAME: str = "scan-index.tsv"
@@ -82,6 +83,12 @@ def _load_index(path: str, root: str, inventory: ScanInventory) -> list[ScanFile
 
 
 def scan_project(root: str, options: ScanOptions) -> ScanInventory:
+    """`scan_project_progress` without a progress file."""
+    silent: Progress = Progress()
+    return scan_project_progress(root, options, silent)
+
+
+def scan_project_progress(root: str, options: ScanOptions, progress: Progress) -> ScanInventory:
     """Inventory every file under `root`. Links are never followed, version control
     directories are skipped, and vendor, build output and `is_sensitive` files are listed
     without reading their content. Writes only `options.state_dir`, when set.
@@ -114,6 +121,7 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
     hidden: list[str] = []
     kept: dict[int, bool] = {}
     extensions: dict[str, str] = extension_languages()
+    progress.phase("scan", 0, 0)
     directories: list[str] = [""]
     zones: list[str] = [""]
     depths: list[int] = [0]
@@ -217,6 +225,8 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
                 file.kind = file_kind(path, language, area, file.generated_marker, file.binary_content)
                 file.support = "unsupported" if sensitive else support_level(path, language)
                 found.append(file)
+                if zone != "build-output":
+                    progress.file("scan", path, language, 0, len(found), 0)
         number: int = len(child_dirs) - 1
         while number >= 0:
             directories.append(child_dirs[number])

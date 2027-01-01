@@ -1,0 +1,182 @@
+"""Token scanner for Java, Kotlin and Python, made for reading strings.
+
+Comments are dropped. A string token holds its content; an interpolated expression (Kotlin
+`$x`, `${x}`, Python f-string `{x}`) is kept as chr(1) + expression + chr(2). An escaped
+newline becomes a space so that newlines in a token are real source lines."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, NUMBER
+
+
+def _letter(char: str) -> bool:
+    if char >= "a" and char <= "z":
+        return True
+    if char >= "A" and char <= "Z":
+        return True
+    return char == "_" or char == "$" or ord(char) >= 128
+
+
+def _digit(char: str) -> bool:
+    return char >= "0" and char <= "9"
+
+
+def _join(chars: list[str], start: int, end: int) -> str:
+    parts: list[str] = []
+    for number in range(start, end):
+        parts.append(chars[number])
+    return "".join(parts)
+
+
+def _braced(chars: list[str], start: int) -> int:
+    """`start` is just after `{`. Index of the matching `}`, or -1."""
+    depth: int = 1
+    cursor: int = start
+    while cursor < len(chars):
+        char: str = chars[cursor]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return cursor
+        elif char == "\n":
+            return -1
+        cursor += 1
+    return -1
+
+
+def _string(chars: list[str], start: int, language: str, prefix: str, tokens: list[Token], line: int) -> int:
+    """The string opening at `start`. Appends the token and returns the index after it, or -1."""
+    size: int = len(chars)
+    quote: str = chars[start]
+    triple: bool = start + 2 < size and chars[start + 1] == quote and chars[start + 2] == quote and (language == "python" or quote == '"')
+    raw: bool = "r" in prefix or (language == "kotlin" and triple)
+    templated: bool = (language == "kotlin" and quote == '"') or "f" in prefix
+    cursor: int = start + (3 if triple else 1)
+    parts: list[str] = []
+    while cursor < size:
+        char: str = chars[cursor]
+        if char == quote:
+            if not triple:
+                tokens.append(Token(STRING, "".join(parts), line))
+                return cursor + 1
+            if cursor + 2 < size and chars[cursor + 1] == quote and chars[cursor + 2] == quote:
+                tokens.append(Token(STRING, "".join(parts), line))
+                return cursor + 3
+        if char == "\n" and not triple:
+            return -1
+        if char == "\\" and not raw and cursor + 1 < size:
+            following: str = chars[cursor + 1]
+            if following == "n" or following == "t" or following == "r":
+                parts.append(" ")
+            elif following != "\n":
+                parts.append(following)
+            cursor += 2
+            continue
+        if templated and language == "kotlin" and char == "$" and cursor + 1 < size:
+            following: str = chars[cursor + 1]
+            if following == "{":
+                end: int = _braced(chars, cursor + 2)
+                if end > 0:
+                    parts.append(chr(1) + _join(chars, cursor + 2, end).strip() + chr(2))
+                    cursor = end + 1
+                    continue
+            elif _letter(following) and following != "$":
+                end: int = cursor + 1
+                while end < size and chars[end] != "$" and (_letter(chars[end]) or _digit(chars[end])):
+                    end += 1
+                parts.append(chr(1) + _join(chars, cursor + 1, end) + chr(2))
+                cursor = end
+                continue
+        if templated and language == "python" and (char == "{" or char == "}"):
+            if cursor + 1 < size and chars[cursor + 1] == char:
+                parts.append(char)
+                cursor += 2
+                continue
+            if char == "{":
+                end: int = _braced(chars, cursor + 1)
+                if end > 0:
+                    parts.append(chr(1) + _join(chars, cursor + 1, end).strip() + chr(2))
+                    cursor = end + 1
+                    continue
+        parts.append(char)
+        cursor += 1
+    return -1
+
+
+def scan(source: str, language: str) -> list[Token]:
+    """`language` is java, kotlin or python."""
+    chars: list[str] = []
+    for char in source:
+        chars.append(char)
+    size: int = len(chars)
+    tokens: list[Token] = []
+    cursor: int = 0
+    line: int = 1
+    python: bool = language == "python"
+    while cursor < size:
+        char: str = chars[cursor]
+        if char == "\n":
+            line += 1
+            cursor += 1
+            continue
+        if char == " " or char == "\t" or char == "\r":
+            cursor += 1
+            continue
+        following: str = chars[cursor + 1] if cursor + 1 < size else ""
+        if (python and char == "#") or (not python and char == "/" and following == "/"):
+            while cursor < size and chars[cursor] != "\n":
+                cursor += 1
+            continue
+        if not python and char == "/" and following == "*":
+            depth: int = 1
+            cursor += 2
+            while cursor < size and depth > 0:
+                if chars[cursor] == "\n":
+                    line += 1
+                elif chars[cursor] == "*" and cursor + 1 < size and chars[cursor + 1] == "/":
+                    depth -= 1
+                    cursor += 1
+                elif language == "kotlin" and chars[cursor] == "/" and cursor + 1 < size and chars[cursor + 1] == "*":
+                    depth += 1
+                    cursor += 1
+                cursor += 1
+            continue
+        start: int = cursor
+        prefix: str = ""
+        if _letter(char):
+            end: int = cursor + 1
+            while end < size and (_letter(chars[end]) or _digit(chars[end])):
+                end += 1
+            word: str = _join(chars, cursor, end)
+            quoted: bool = python and end < size and (chars[end] == '"' or chars[end] == "'") and word.lower() in ["r", "u", "b", "f", "rb", "br", "fr", "rf"]
+            if not quoted:
+                tokens.append(Token(IDENT, word, line))
+                cursor = end
+                continue
+            prefix = word.lower()
+            start = end
+        if chars[start] == '"' or chars[start] == "'":
+            after: int = _string(chars, start, language, prefix, tokens, line)
+            if after > 0:
+                for number in range(cursor, after):
+                    if chars[number] == "\n":
+                        line += 1
+                cursor = after
+                continue
+        if _digit(char):
+            end: int = cursor + 1
+            while end < size and (_letter(chars[end]) or _digit(chars[end]) or chars[end] == "."):
+                end += 1
+            tokens.append(Token(NUMBER, _join(chars, cursor, end), line))
+            cursor = end
+            continue
+        symbol: str = char
+        if following == "=" and char in ["=", "!", "+", "<", ">", "-"]:
+            symbol = char + following
+        elif char == ":" and following == ":":
+            symbol = "::"
+        elif char == "-" and following == ">":
+            symbol = "->"
+        tokens.append(Token(PUNCT, symbol, line))
+        cursor += len(symbol)
+    return tokens

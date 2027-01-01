@@ -157,9 +157,26 @@ def android(work: str) -> None:
     put(base + "/AndroidManifest.xml", "<manifest>\n <application>\n  <activity android:name=\".MainActivity\">\n   <action android:name=\"android.intent.action.MAIN\"/>\n  </activity>\n </application>\n</manifest>\n")
     put(base + "/java/com/example/shop/MainActivity.kt", "package com.example.shop\n\nimport androidx.activity.ComponentActivity\n\nclass MainActivity : ComponentActivity()\n")
     put(work + "/app/src/test/java/com/example/shop/ShopTest.java", "class ShopTest {\n    public static void main(String[] a) { }\n}\n")
+    put(work + "/lib/src/main/AndroidManifest.xml", "<manifest package=\"org.sample.sync\">\n <application>\n  <!-- <service android:name=\".Gone\"/> -->\n  <activity\n      android:name=\".DetailActivity\" />\n  <service android:name=\".SyncService\" />\n  <receiver android:name=\"org.sample.sync.BootReceiver\">\n   <intent-filter><action android:name=\"android.intent.action.BOOT_COMPLETED\"/></intent-filter>\n  </receiver>\n </application>\n</manifest>\n")
+    for name in ["DetailActivity", "SyncService", "BootReceiver"]:
+        put(work + "/lib/src/main/java/org/sample/sync/" + name + ".java", "package org.sample.sync;\n\nclass " + name + " {}\n")
+    put(work + "/gradlew.bat", "@echo off\n")
+    put(work + "/jvm/Tool.java", "class Tool {\n    public static void main(final String... args) { }\n}\n")
+    put(work + "/jvm/Wrapped.java", "class Wrapped {\n    public static void main(\n            String args[]) { }\n}\n")
+    put(work + "/jvm/Task.java", "class Task {\n    public static void main(Runnable r) { }\n}\n")
     project: Project = load_project(work)
     expect(project, "app/src/main/AndroidManifest.xml", "app:3:high")
     expect(project, "app/src/test/java/com/example/shop/ShopTest.java", "test:2:high")
+    expect(project, "lib/src/main/AndroidManifest.xml", "app:5:medium worker:6:medium worker:7:medium")
+    var_targets: list[str] = []
+    for entry in project.entries:
+        if entry.path == "lib/src/main/AndroidManifest.xml":
+            var_targets.append(entry.target[entry.target.rfind("/") + 1:])
+    check(" ".join(var_targets) == "DetailActivity.java SyncService.java BootReceiver.java", "component targets " + " ".join(var_targets))
+    expect(project, "gradlew.bat", "")
+    expect(project, "jvm/Tool.java", "cli:2:high")
+    expect(project, "jvm/Wrapped.java", "cli:2:high")
+    expect(project, "jvm/Task.java", "")
     view: MapView = MapView(project, 2)
     check("app/src/main/java/com/example/shop/MainActivity.kt" in view.facts.ranked, "com.example code is left out")
     check(project.entries[0].target == "app/src/main/java/com/example/shop/MainActivity.kt", "manifest target " + project.entries[0].target)

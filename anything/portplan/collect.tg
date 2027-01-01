@@ -6,6 +6,7 @@ from anything.calls.model import CallProject, SourceFile, Unit
 from anything.card.card import Facts, facts_of, file_globals
 from anything.entry.languages import code_language
 from anything.card.order import Order, build_order, is_test_source, port_unit
+from anything.card.recursion import checks_of, recursion_of
 from anything.portplan.markup import add_markup, is_markup
 from anything.portplan.model import Item, Plan, digest, estimate
 from anything.portplan.phase import module_phase, ui_file, unit_phase
@@ -56,26 +57,19 @@ def _line_text(source: SourceFile, index: int) -> str:
     return utf8_line(part)
 
 
-def _declarations(source: SourceFile, names: list[str]) -> list[str]:
-    """The first module-level line that names each global."""
+def _first_lines(source: SourceFile, names: set[str]) -> dict[str, int]:
+    """The first module-level token of each global, found in one pass."""
     tokens: Tokens = source.tokens
-    output: list[str] = []
-    wanted: set[str] = set()
-    for name in names:
-        if not name.startswith("self."):
-            wanted.add(name)
+    output: dict[str, int] = {}
     for index in range(tokens.count):
-        if len(wanted) == 0:
-            break
-        if source.owner[index] < 0 and tokens.text[index] in wanted:
-            wanted.remove(tokens.text[index])
-            line: str = _line_text(source, index)
-            output.append(line.strip())
+        if source.owner[index] < 0 and tokens.text[index] in names and tokens.text[index] not in output:
+            output[tokens.text[index]] = index
     return output
 
 
-def _facts_text(facts: Facts, source: SourceFile) -> str:
+def _facts_text(facts: Facts, source: SourceFile, places: dict[str, int]) -> str:
     lines: list[str] = ["sig: " + facts.signature]
+    lines.extend(facts.recursion)
     labels: list[str] = ["reads", "writes", "io", "raises", "external", "unresolved", "uncertain"]
     groups: list[list[str]] = [facts.reads, facts.writes, facts.io, facts.raises, facts.external, facts.unresolved, facts.uncertain]
     for position in range(len(labels)):
@@ -87,29 +81,35 @@ def _facts_text(facts: Facts, source: SourceFile) -> str:
     touched: list[str] = []
     touched.extend(facts.reads)
     touched.extend(facts.writes)
-    declared: list[str] = _declarations(source, touched)
-    for line in declared:
-        lines.append("global: " + line)
+    for name in touched:
+        if name in places:
+            line: str = _line_text(source, places[name])
+            lines.append("global: " + line.strip())
     return "\n".join(lines)
 
 
-def _members(project: CallProject, number: int) -> list[int]:
-    """The functions declared inside the type `number`."""
-    unit: Unit = project.units[number]
-    source: SourceFile = project.files[unit.file]
-    output: list[int] = []
-    for other in range(source.first, source.first + source.count):
-        inner: Unit = project.units[other]
-        if other != number and inner.function() and inner.symbol.start >= unit.symbol.start and inner.symbol.end <= unit.symbol.end:
-            output.append(other)
+def _nesting(project: CallProject, source: SourceFile) -> dict[int, list[int]]:
+    """The functions declared inside each unit of a file, found in one pass over the units in
+    source order."""
+    output: dict[int, list[int]] = {}
+    open_units: list[int] = []
+    for number in range(source.first, source.first + source.count):
+        unit: Unit = project.units[number]
+        while len(open_units) > 0 and project.units[open_units[len(open_units) - 1]].symbol.end <= unit.symbol.start:
+            open_units.pop()
+        if unit.function():
+            for outer in open_units:
+                if outer not in output:
+                    output[outer] = []
+                output[outer].append(number)
+        open_units.append(number)
     return output
 
 
-def _type_source(project: CallProject, number: int) -> str:
+def _type_source(project: CallProject, number: int, inner: list[int]) -> str:
     """A type declaration without the bodies of its methods, which are items of their own."""
     unit: Unit = project.units[number]
     source: SourceFile = project.files[unit.file]
-    inner: list[int] = _members(project, number)
     data: list[int] = []
     position: int = unit.symbol.start
     for other in inner:
@@ -124,12 +124,11 @@ def _type_source(project: CallProject, number: int) -> str:
     return utf8_line(data).strip()
 
 
-def _own_source(project: CallProject, number: int) -> str:
+def _own_source(project: CallProject, number: int, inner: list[int]) -> str:
     """A function without the bodies of the functions declared inside it, which are items of
     their own and would otherwise be read twice."""
     unit: Unit = project.units[number]
     source: SourceFile = project.files[unit.file]
-    inner: list[int] = _members(project, number)
     data: list[int] = []
     position: int = unit.symbol.start
     for other in inner:
@@ -146,7 +145,8 @@ def _own_source(project: CallProject, number: int) -> str:
     return utf8_line(data)
 
 
-def _unit_item(project: CallProject, order: Order, number: int, names: set[str], ui: bool) -> Item:
+def _unit_item(project: CallProject, order: Order, number: int, names: set[str], ui: bool,
+               inner: list[int], places: dict[str, int]) -> Item:
     unit: Unit = project.units[number]
     source: SourceFile = project.files[unit.file]
     kind: str = "type" if _type_kind(unit.symbol.kind) else "function"
@@ -157,15 +157,19 @@ def _unit_item(project: CallProject, order: Order, number: int, names: set[str],
     item.end_line = unit.symbol.end_line
     item.fingerprint = order.fingerprints[number]
     if kind == "type":
-        item.source = _type_source(project, number)
+        item.source = _type_source(project, number, inner)
         item.card = "sig: " + unit.symbol.kind + " " + unit.symbol.qualified
         item.own_phase = 3
         if ui and source.family == "script":
             item.own_phase = 2
     else:
-        item.source = _own_source(project, number)
+        item.source = _own_source(project, number, inner)
         facts: Facts = facts_of(project, number, names)
-        item.card = _facts_text(facts, source)
+        facts.recursion = recursion_of(project, order, number)
+        item.card = _facts_text(facts, source, places)
+        checks: list[str] = checks_of(project, number, facts.recursion)
+        for line in checks:
+            item.card += "\n" + line
         item.own_phase = unit_phase(project, number, ui)
     item.tokens = estimate(len(item.source) + len(item.card) + 80)
     return item
@@ -295,12 +299,16 @@ def collect(plan: Plan) -> None:
         ui: bool = ui_file(source)
         names: set[str] = file_globals(project, file)
         local: dict[str, int] = {}
+        nesting: dict[int, list[int]] = _nesting(project, source)
+        places: dict[str, int] = _first_lines(source, names)
+        none: list[int] = []
         for number in range(source.first, source.first + source.count):
             unit: Unit = project.units[number]
             wanted: bool = port_unit(project, number) or (_type_kind(unit.symbol.kind) and unit.symbol.body_hash != "")
             if not wanted:
                 continue
-            item: Item = _unit_item(project, order, number, names, ui)
+            inner: list[int] = nesting[number] if number in nesting else none
+            item: Item = _unit_item(project, order, number, names, ui, inner, places)
             item_of[number] = len(plan.items)
             if item.kind == "function":
                 local[unit.symbol.name] = len(plan.items)

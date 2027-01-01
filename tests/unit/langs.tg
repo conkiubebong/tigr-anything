@@ -100,6 +100,7 @@ def kotlin(fixtures: str) -> None:
         "method +Box.of 18-18",
         "method +Box.constructor 21-21",
         "method +Box.run 25-28",
+        "function -Box.run.local 27-27",
         "method +Box.load all 30-33",
         "interface +Shape 36-38",
         "method +Shape.area 37-37",
@@ -108,7 +109,12 @@ def kotlin(fixtures: str) -> None:
         "function +shout 46-48",
         "function +main 50-52",
         "class +Bytes 54-59",
-        "method +Bytes.size 58-58"])
+        "method +Bytes.size 58-58",
+        "class +Screen 61-73",
+        "method +Screen.object.onChange 63-63",
+        "method +Screen.bind 66-72",
+        "method +Screen.bind.object.run 68-70",
+        "function -Screen.bind.object.run.twice 69-69"])
     equal(found.symbols[symbol(found, "shout")].receiver, "String", "kotlin receiver")
     equal(found.symbols[symbol(found, "Box.load all")].returns, "List<T>", "kotlin returns")
 

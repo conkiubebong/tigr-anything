@@ -1,0 +1,60 @@
+"""A packet may write only its own files: the port tree is recorded when a packet is claimed and
+compared when it is finished."""
+
+from scan_host import create_dir_all, exists, is_dir, read_file, write_atomic
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+_FREE_DIRS: str = " .tigr-anything __tgcache__ modules work test tests .git "
+
+
+def snapshot(port: str) -> dict[str, str]:
+    """Path to content signature of every file of the port that a packet must not change
+    unasked. Files never opened (secrets) are compared by size and time."""
+    output: dict[str, str] = {}
+    if not is_dir(port):
+        return output
+    scanned: ScanInventory = scan_project(port, ScanOptions())
+    for entry in scanned.files:
+        parts: list[str] = entry.path.split("/")
+        free: bool = entry.path == "PORT_DEVIATIONS.md"
+        for index in range(len(parts) - 1):
+            if " " + parts[index] + " " in _FREE_DIRS:
+                free = True
+        if not free:
+            output[entry.path] = entry.hash if entry.hash != "" else str(entry.size) + "@" + str(entry.mtime_ns)
+    return output
+
+
+def save(folder: str, identifier: str, files: dict[str, str]) -> None:
+    create_dir_all(folder + "/snapshots")
+    lines: list[str] = []
+    for path in files:
+        lines.append(path + "\t" + files[path])
+    lines.sort()
+    data: list[int] = utf8_bytes("\n".join(lines) + "\n")
+    write_atomic(folder + "/snapshots/" + identifier + ".tsv", data)
+
+
+def outside(folder: str, identifier: str, port: str, allowed: set[str]) -> list[str]:
+    """Files added, changed or removed since the claim that are not in `allowed`."""
+    name: str = folder + "/snapshots/" + identifier + ".tsv"
+    if not exists(name):
+        raise ValueError(identifier + " was not claimed with next --claim; claim it first")
+    data: list[int] = read_file(name)
+    before: dict[str, str] = {}
+    for line in utf8_line(data).split("\n"):
+        cut: int = line.find("\t")
+        if cut > 0:
+            before[line[:cut]] = line[cut + 1:]
+    after: dict[str, str] = snapshot(port)
+    output: list[str] = []
+    for path in after:
+        if path not in allowed and (path not in before or before[path] != after[path]):
+            output.append(path)
+    for path in before:
+        if path not in allowed and path not in after:
+            output.append(path + " (removed)")
+    output.sort()
+    return output

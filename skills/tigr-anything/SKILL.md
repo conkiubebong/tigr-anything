@@ -107,3 +107,5 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - MCP native: app mở `UiDebugServer`, client dùng `daomaiui/debug/mcp/main.tg` (Windows). MCP web: `daomai bridge-mcp-web`, trang phải bật debug-inspector.
 - Một app cho native, web, wasm và gateway: API view ở `daomaiui/view_model.tg` (trên `main`, chưa phát hành), MCP chung `daomaiui/docs/mcp.md`, gateway `daomaiui/docs/remote.md`. Video mới có ở web (WebCodecs); native và wasm chưa giải mã.
 - Port UI: chụp ảnh bản đang chạy và so với bản gốc trước khi báo là xong hoặc bảo người dùng mở xem.
+
+For an Android original with XML layouts, run `tigr-anything ui spec --android PROJECT OUT` and port the cards in order with `ui spec next` and `done`; read `coverage.md` before claiming a screen is complete (Compose, views built in code and many listeners are not on cards). Run `tigr-anything sql PROJECT` for the schema and the code that queries each table.

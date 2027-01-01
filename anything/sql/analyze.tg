@@ -1,0 +1,50 @@
+"""From a list of files and their text to the report. Pure: no disk access."""
+
+from anything.sql.calls import read_strings, read_calls
+from anything.sql.classes import ClassInfo, classes_of
+from anything.sql.constants import collect_constants
+from anything.sql.dao import read_daos
+from anything.sql.ddl import attach_changes
+from anything.sql.lex import scan
+from anything.sql.model import SqlFile, SqlReport, scope_of
+from anything.sql.room import read_entities
+from anything.sql.sql_lex import SqlToken, sql_tokens
+from anything.sql.statement import read_statements
+from anything.sql.values import Constants, Value
+
+
+def _fragments(report: SqlReport) -> None:
+    for item in report.fragments:
+        if report.find_any(scope_of(item.path), item.table) >= 0:
+            report.add_access(item.table, item.op, item.path, item.line, item.via)
+
+
+def analyze_files(files: list[SqlFile]) -> SqlReport:
+    report: SqlReport = SqlReport()
+    report.files = len(files)
+    for file in files:
+        if file.language != "sql":
+            file.tokens = scan(file.text, file.language)
+    constants: Constants = Constants(files)
+    collect_constants(constants)
+    classes: list[ClassInfo] = []
+    for number in range(len(files)):
+        if files[number].language == "java" or files[number].language == "kotlin":
+            classes_of(files[number], number, classes)
+    entities: dict[str, str] = {}
+    read_entities(constants, classes, entities, report)
+    # @Query literals are consumed here, before the general string pass
+    read_daos(constants, classes, entities, report)
+    for number in range(len(files)):
+        file: SqlFile = files[number]
+        if file.language == "sql":
+            value: Value = Value()
+            value.add(file.text, 1)
+            words: list[SqlToken] = sql_tokens(value)
+            read_statements(words, file.path, report, "sql")
+        else:
+            read_strings(constants, number, report)
+            read_calls(constants, number, report)
+    attach_changes(report)
+    _fragments(report)
+    return report

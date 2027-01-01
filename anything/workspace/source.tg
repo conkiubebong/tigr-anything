@@ -12,7 +12,7 @@ _MAX_BYTES: int = 786432
 
 
 class SourceFile:
-    """`language` is js, rust, go, py (Python and Tigr) or config."""
+    """`language` is js, rust, go, java (and Kotlin), cs, py (Python and Tigr) or config."""
     path: str
     name: str
     language: str
@@ -55,6 +55,8 @@ def _language(path: str, kind: str) -> str:
         return "go"
     if ending == "cs":
         return "cs"
+    if ending in ["java", "kt"]:
+        return "java"
     if ending in ["py", "tg"]:
         return "py"
     if ending in ["json", "toml", "yaml", "yml"]:

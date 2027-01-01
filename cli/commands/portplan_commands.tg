@@ -1,9 +1,15 @@
-"""The `port-plan` command: cut a project into port packets and track them."""
+"""The `port-plan` command: cut a project into port packets, hand them out one at a time and
+keep finished code frozen. Check commands run here, and only those registered in the port."""
 
-from anything.portplan.service import build, next_packets, set_status, status_report
+from anything.process.core.result import ProcessResult
+from anything.portplan.book import open_book, plan_folder
+from anything.portplan.finish import check_command, register_check, required_check, set_status, verified, verify_list
+from anything.portplan.service import build, next_packet, status_report
+from anything.wire.json_wire import json_string, utf8_line
 from scan_host import FsError
+from workflow_host import run_process
 
-PORTPLAN_USAGE: str = "       tigr-anything port-plan <root> [--order ui-first|deps] [--budget TOKENS] [--max-lines N] [--out DIR]\n       tigr-anything port-plan next [root] [--claim] [--limit N] [--out DIR]\n       tigr-anything port-plan done <packet-id> [root] --evidence FILE | --reference F --candidate F [--out DIR]\n       tigr-anything port-plan fail|reset <packet-id> [root] [--reason TEXT] [--out DIR]\n       tigr-anything port-plan status [root] [--out DIR]"
+PORTPLAN_USAGE: str = "       tigr-anything port-plan <root> [--port DIR] [--order ui-first|deps] [--budget TOKENS] [--max-lines N] [--out DIR]\n       tigr-anything port-plan next [root] [--claim] [--out DIR]\n       tigr-anything port-plan done <packet-id> [root] --evidence FILE | --reference F --candidate F [--out DIR]\n       tigr-anything port-plan check <packet-id> [root] [--out DIR] -- <executable> [args, {port} = port directory]\n       tigr-anything port-plan verify [root] [--all] [--timeout-ms N] [--out DIR]\n       tigr-anything port-plan fail|reset <packet-id> [root] [--reason TEXT] [--out DIR]\n       tigr-anything port-plan status [root] [--out DIR]"
 
 
 def _count(options: dict[str, str], name: str, fallback: int, minimum: int, maximum: int) -> int:
@@ -24,23 +30,78 @@ def _value(options: dict[str, str], name: str, fallback: str) -> str:
     return options[name] if name in options else fallback
 
 
+def _run_check(command: list[str], timeout: int) -> bool:
+    """Run one registered check; show the end of its output when it fails."""
+    arguments: list[str] = command[1:]
+    empty: list[int] = []
+    result: ProcessResult = run_process(command[0], arguments, empty, timeout)
+    passed: bool = result.kind == "exit" and result.capture.status == 0
+    if not passed:
+        print("check failed:", result.kind, result.operation, result.code, "exit", result.capture.status)
+        output: list[int] = result.capture.stdout
+        errors: list[int] = result.capture.stderr
+        for stream in [output, errors]:
+            if len(stream) > 0:
+                tail: list[int] = stream[max(0, len(stream) - 2000):]
+                print(utf8_line(tail))
+    return passed
+
+
+def _done(root: str, out: str, identifier: str, options: dict[str, str]) -> int:
+    proof: str = _value(options, "--evidence", "")
+    reference: str = _value(options, "--reference", "")
+    candidate: str = _value(options, "--candidate", "")
+    command: list[str] = required_check(root, out, identifier)
+    checked: bool = False
+    if len(command) > 0:
+        timeout: int = _count(options, "--timeout-ms", 600000, 1, 999999999)
+        if not _run_check(command, timeout):
+            return 2
+        checked = True
+    print(set_status(root, out, identifier, "done", proof, reference, candidate, checked))
+    return 0
+
+
+def _verify(root: str, out: str, options: dict[str, str]) -> int:
+    """Re-run the checks of stale (or all done) packets; 1 when any stays stale."""
+    timeout: int = _count(options, "--timeout-ms", 600000, 1, 999999999)
+    waiting: list[str] = verify_list(root, out, "--all" in options)
+    rows: list[str] = []
+    left: int = 0
+    for identifier in waiting:
+        command: list[str] = required_check(root, out, identifier)
+        result: str = "no check registered"
+        if len(command) > 0:
+            passed: bool = _run_check(command, timeout)
+            result = verified(root, out, identifier, passed)
+        if result != "done":
+            left += 1
+        rows.append("{\"id\":\"" + identifier + "\",\"result\":\"" + result + "\"}")
+    print("{\"schema\":\"tigr-anything/port-verify@1\",\"checked\":" + str(len(rows)) + ",\"stillOpen\":" + str(left) + ",\"packets\":[" + ",".join(rows) + "]}")
+    return 1 if left > 0 else 0
+
+
 def portplan_command(args: list[str]) -> int:
-    """Run `port-plan` with the arguments after the command name: 0 on success, 2 for invalid
-    input or missing evidence."""
+    """Run `port-plan` with the arguments after the command name: 0 on success, 1 when verify
+    leaves stale packets, 2 for invalid input, missing evidence or a failed check."""
     options: dict[str, str] = {}
     plain: list[str] = []
+    command: list[str] = []
     try:
         position: int = 0
         while position < len(args):
             item: str = args[position]
             position += 1
+            if item == "--":
+                command = args[position:]
+                break
             if not item.startswith("--"):
                 plain.append(item)
                 continue
-            if item == "--claim":
+            if item == "--claim" or item == "--all":
                 options[item] = "1"
                 continue
-            if item not in ["--order", "--budget", "--max-lines", "--out", "--limit", "--evidence", "--reference", "--candidate", "--reason"]:
+            if item not in ["--order", "--budget", "--max-lines", "--out", "--port", "--evidence", "--reference", "--candidate", "--reason", "--timeout-ms"]:
                 raise ValueError("unknown option " + item)
             if position == len(args) or args[position] == "" or args[position].startswith("--"):
                 raise ValueError("missing value after " + item)
@@ -49,27 +110,31 @@ def portplan_command(args: list[str]) -> int:
         action: str = plain[0] if len(plain) > 0 else ""
         out: str = _value(options, "--out", "")
         if action == "next" and len(plain) <= 2:
-            limit: int = _count(options, "--limit", 1, 1, 1000)
             root: str = plain[1] if len(plain) == 2 else "."
-            print(next_packets(root, out, limit, "--claim" in options))
+            print(next_packet(root, out, "--claim" in options))
         elif action == "status" and len(plain) <= 2:
             root: str = plain[1] if len(plain) == 2 else "."
             print(status_report(root, out))
-        elif (action == "done" or action == "fail" or action == "reset") and (len(plain) == 2 or len(plain) == 3):
+        elif action == "verify" and len(plain) <= 2:
+            root: str = plain[1] if len(plain) == 2 else "."
+            return _verify(root, out, options)
+        elif action == "check" and (len(plain) == 2 or len(plain) == 3):
             root: str = plain[2] if len(plain) == 3 else "."
-            status: str = "done"
-            proof: str = _value(options, "--evidence", "")
-            if action != "done":
-                status = "failed" if action == "fail" else "todo"
-                proof = _value(options, "--reason", "")
-            reference: str = _value(options, "--reference", "")
-            candidate: str = _value(options, "--candidate", "")
-            print(set_status(root, out, plain[1], status, proof, reference, candidate))
+            print(register_check(root, out, plain[1], command))
+        elif action == "done" and (len(plain) == 2 or len(plain) == 3):
+            root: str = plain[2] if len(plain) == 3 else "."
+            return _done(root, out, plain[1], options)
+        elif (action == "fail" or action == "reset") and (len(plain) == 2 or len(plain) == 3):
+            root: str = plain[2] if len(plain) == 3 else "."
+            status: str = "failed" if action == "fail" else "todo"
+            reason: str = _value(options, "--reason", "")
+            print(set_status(root, out, plain[1], status, reason, "", "", False))
         elif len(plain) == 1:
             budget: int = _count(options, "--budget", 6000, 200, 1000000)
             max_lines: int = _count(options, "--max-lines", 300, 40, 100000)
             order: str = _value(options, "--order", "ui-first")
-            print(build(plain[0], order, budget, max_lines, out))
+            port: str = _value(options, "--port", "")
+            print(build(plain[0], order, budget, max_lines, out, port))
         else:
             print("Usage: " + PORTPLAN_USAGE.strip())
             return 2

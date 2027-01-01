@@ -3,7 +3,8 @@
 item an earlier phase needs is pulled forward."""
 
 from anything.analysis.graph import CondensedGraph, condense_dependencies
-from anything.portplan.model import Item, Packet, Plan, digest
+from anything.portplan.model import Debt, Item, Packet, Plan, digest
+from anything.portplan.queue import pop, push
 
 _MAX_ITEMS: int = 8
 
@@ -45,10 +46,6 @@ def _group_of_key(key: str) -> int:
     return int(key[key.rfind("\n") + 1:]) - 10000000
 
 
-def _path_of_key(key: str) -> str:
-    return key.split("\n")[1]
-
-
 def _order(plan: Plan, graph: CondensedGraph, phase: list[int]) -> list[int]:
     """Groups in dependency order, phase by phase, staying in one file while it has ready work."""
     groups: int = len(graph.components)
@@ -63,40 +60,55 @@ def _order(plan: Plan, graph: CondensedGraph, phase: list[int]) -> list[int]:
             users[other].append(group)
     phased: bool = plan.order == "ui-first"
     rounds: int = 4 if phased else 1
+    # Per phase a heap of every ready group, and one heap per file, with lazy removal.
     ready: list[list[str]] = []
+    local: dict[str, list[str]] = {}
     for number in range(rounds):
         slot_keys: list[str] = []
         ready.append(slot_keys)
     for group in range(groups):
         if waiting[group] == 0:
-            slot: int = phase[group] - 1 if phased else 0
-            key: str = _key(plan, graph, group)
-            ready[slot].append(key)
+            _offer(plan, graph, ready, local, phase[group] - 1 if phased else 0, group)
     output: list[int] = []
+    taken: set[int] = set()
     path: str = ""
     for slot in range(rounds):
-        while len(ready[slot]) > 0:
-            best: int = -1
-            best_key: str = ""
-            best_same: bool = False
-            for index in range(len(ready[slot])):
-                key: str = ready[slot][index]
-                same: bool = _path_of_key(key) == path
-                if best < 0 or (same and not best_same) or (same == best_same and key < best_key):
-                    best = index
-                    best_key = key
-                    best_same = same
-            ready[slot].pop(best)
-            group: int = _group_of_key(best_key)
-            path = _path_of_key(best_key)
+        while True:
+            group: int = -1
+            name: str = str(slot) + "\n" + path
+            if name in local:
+                while group < 0 and len(local[name]) > 0:
+                    key: str = pop(local[name])
+                    number: int = _group_of_key(key)
+                    if number not in taken:
+                        group = number
+            while group < 0 and len(ready[slot]) > 0:
+                key: str = pop(ready[slot])
+                number: int = _group_of_key(key)
+                if number not in taken:
+                    group = number
+            if group < 0:
+                break
+            taken.add(group)
+            first: Item = plan.items[graph.components[group][0]]
+            path = first.path
             output.append(group)
             for user in users[group]:
                 waiting[user] -= 1
                 if waiting[user] == 0:
-                    target: int = phase[user] - 1 if phased else 0
-                    key: str = _key(plan, graph, user)
-                    ready[target].append(key)
+                    _offer(plan, graph, ready, local, phase[user] - 1 if phased else 0, user)
     return output
+
+
+def _offer(plan: Plan, graph: CondensedGraph, ready: list[list[str]], local: dict[str, list[str]], slot: int, group: int) -> None:
+    key: str = _key(plan, graph, group)
+    push(ready[slot], key)
+    first: Item = plan.items[graph.components[group][0]]
+    name: str = str(slot) + "\n" + first.path
+    if name not in local:
+        empty: list[str] = []
+        local[name] = empty
+    push(local[name], key)
 
 
 def _directory(path: str) -> str:
@@ -191,6 +203,21 @@ def _finish(plan: Plan) -> None:
         joined: str = " ".join(prints)
         packet.fingerprint = digest(joined)
         _skills(plan, packet)
+    _debts(plan, packet_of)
+
+
+def _debts(plan: Plan, packet_of: dict[int, int]) -> None:
+    """A stub ported in one packet with its callee is no debt; otherwise the callee's packet
+    also writes the file that holds the stub."""
+    kept: list[Debt] = []
+    for debt in plan.debts:
+        payer: int = packet_of[debt.callee]
+        if payer != packet_of[debt.caller]:
+            target: str = plan.items[debt.caller].target
+            if target not in plan.packets[payer].targets:
+                plan.packets[payer].targets.append(target)
+            kept.append(debt)
+    plan.debts = kept
 
 
 def _verification(plan: Plan) -> None:

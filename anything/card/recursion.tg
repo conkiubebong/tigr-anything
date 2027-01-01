@@ -1,0 +1,138 @@
+"""Recursion, stop conditions and the checks a recursive or arithmetic function needs. Lexical:
+recursion through a function passed as a parameter or stored in a table is not seen."""
+
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.card.order import Order
+from anything.symbols.lexer import Tokens
+from anything.wire.json_wire import utf8_line
+
+DEPTH_LIMIT: str = "100000"
+
+
+def _line(source: SourceFile, index: int) -> str:
+    tokens: Tokens = source.tokens
+    low: int = tokens.start[index]
+    high: int = tokens.end[index]
+    while low > 0 and source.data[low - 1] != 10 and tokens.start[index] - low < 200:
+        low -= 1
+    while high < len(source.data) and source.data[high] != 10 and source.data[high] != 13 and high - tokens.start[index] < 120:
+        high += 1
+    part: list[int] = source.data[low:high]
+    text: str = utf8_line(part)
+    return text.strip()
+
+
+def _partners(project: CallProject, order: Order, number: int) -> list[str]:
+    """The other functions of its call cycle."""
+    output: list[str] = []
+    members: list[int] = order.groups[order.group_of[number]]
+    if len(members) < 2 or not project.units[number].function():
+        return output
+    for other in members:
+        if other != number and project.units[other].function():
+            output.append(project.units[other].symbol.id)
+    return output
+
+
+def recursion_of(project: CallProject, order: Order, number: int) -> list[str]:
+    """Lines such as `recursive: direct` and `stops when: ...`; empty for a plain function."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    tokens: Tokens = source.tokens
+    output: list[str] = []
+    if not unit.function():
+        return output
+    partners: list[str] = _partners(project, order, number)
+    names: set[str] = set()
+    names.add(unit.symbol.name)
+    for other in order.groups[order.group_of[number]]:
+        names.add(project.units[other].symbol.name)
+    declared: bool = False
+    passed: bool = False
+    first: int = -1
+    for index in range(unit.low, unit.high):
+        if source.owner[index] != number or not tokens.is_word(index) or tokens.text[index] not in names:
+            continue
+        mine: bool = tokens.text[index] == unit.symbol.name
+        if mine and not declared:
+            declared = True
+            continue
+        following: str = tokens.at(index + 1)
+        before: str = tokens.at(index - 1)
+        if following == "(" or following == "<":
+            if first < 0:
+                first = index
+        elif mine and following != "=" and following != ":" and following != "." and (before != "." or tokens.at(index - 2) == "self" or tokens.at(index - 2) == "this"):
+            passed = True
+    if unit.recursive == "direct":
+        output.append("recursive: direct")
+    elif unit.recursive == "possible":
+        output.append("recursive: possibly calls itself (ambiguous name)")
+    if len(partners) > 0:
+        shown: list[str] = partners[:5]
+        more: str = " and " + str(len(partners) - 5) + " more" if len(partners) > 5 else ""
+        output.append("recursive: mutual, cycle of " + str(len(partners) + 1) + " with " + ", ".join(shown) + more)
+    if passed:
+        output.append("recursive: passes itself as a value, so a callee may call back")
+    if len(output) == 0:
+        return output
+    stops: list[str] = []
+    end: int = first if first >= 0 else unit.high
+    for index in range(unit.low, end):
+        if source.owner[index] == number and len(stops) < 3:
+            word: str = tokens.text[index]
+            if word == "if" or word == "while" or word == "case" or word == "match" or word == "switch" or word == "when" or word == "?":
+                text: str = _line(source, index)
+                if text not in stops:
+                    stops.append(text[:120])
+    if len(stops) == 0:
+        output.append("stops: NO condition seen before the recursive call; find the stop case in the original")
+    else:
+        output.append("stops when: " + " / ".join(stops))
+    return output
+
+
+def _arithmetic(source: SourceFile, unit: Unit, number: int) -> bool:
+    """Shifts, modulo, powers or wrapping calls, where overflow and rounding rules matter."""
+    tokens: Tokens = source.tokens
+    for index in range(unit.low, unit.high):
+        if source.owner[index] != number:
+            continue
+        word: str = tokens.text[index]
+        if word == "%" or word.startswith("wrapping_") or word == "imul":
+            return True
+        if (word == "<" or word == ">" or word == "*") and tokens.at(index + 1) == word and index + 2 < tokens.count:
+            if tokens.end[index] == tokens.start[index + 1] and tokens.start[index + 2] > tokens.end[index + 1]:
+                return True
+    return False
+
+
+def _loops(source: SourceFile, unit: Unit, number: int) -> int:
+    count: int = 0
+    for index in range(unit.low, unit.high):
+        word: str = source.tokens.text[index]
+        if source.owner[index] == number and (word == "for" or word == "while" or word == "loop"):
+            count += 1
+    return count
+
+
+def checks_of(project: CallProject, number: int, recursion: list[str]) -> list[str]:
+    """What the port of a recursive or algorithmic function has to prove."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    output: list[str] = []
+    arithmetic: bool = _arithmetic(source, unit, number)
+    low: str = unit.symbol.name.lower()
+    named: bool = False
+    for word in ["sort", "search", "parse", "hash", "solve", "merge", "traverse", "walk", "encode", "decode", "compress"]:
+        if word in low:
+            named = True
+    if len(recursion) == 0 and not arithmetic and not named and _loops(source, unit, number) < 2:
+        return output
+    output.append("test: empty, one element, largest size, and random inputs with a fixed seed compared with the original (record-library or tigr-unit)")
+    if len(recursion) > 0:
+        output.append("depth: DaoMai traps past " + DEPTH_LIMIT + " frames and it cannot be caught; if input can go that deep use an explicit stack (only a self tail call is looped, and only with --release)")
+        output.append("keep: the visiting order, and the error the original raises on too deep input if it raises one")
+    if arithmetic:
+        output.append("numbers: int is 64-bit and overflow traps (no wrap, no bigint); mask or check exactly as the original; // and % floor like Python, not like C, Go, Rust or JS")
+    return output

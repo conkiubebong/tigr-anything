@@ -1,0 +1,108 @@
+"""Find the string constants of the project: Java `final String`, Kotlin `const val`, Python
+upper case names."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, is_ident, is_punct
+from anything.sql.model import SqlFile
+from anything.sql.values import Constants, Definition
+
+
+def file_stem(path: str) -> str:
+    name: str = path[path.rfind("/") + 1:]
+    dot: int = name.find(".")
+    return name[:dot] if dot > 0 else name
+
+
+def _upper_name(name: str) -> bool:
+    return name.upper() == name and name.lower() != name
+
+
+def _definition_start(file: SqlFile, number: int) -> int:
+    """When `number` is the name of a string constant, the index of its expression, else -1."""
+    tokens: list[Token] = file.tokens
+    name: str = tokens[number].text
+    if file.language == "python":
+        if not _upper_name(name) or (number > 0 and tokens[number - 1].line == tokens[number].line):
+            return -1
+        return number + 2 if is_punct(tokens, number + 1, "=") else -1
+    if file.language == "java":
+        if not is_punct(tokens, number + 1, "=") or not is_ident(tokens, number - 1, "String"):
+            return -1
+        back: int = number - 2
+        while back >= 0 and back >= number - 6:
+            if is_ident(tokens, back, "final"):
+                return number + 2
+            back -= 1
+        return -1
+    if not is_ident(tokens, number - 1, "val"):
+        return -1
+    if not is_ident(tokens, number - 2, "const") and not _upper_name(name):
+        return -1
+    if is_punct(tokens, number + 1, "="):
+        return number + 2
+    if is_punct(tokens, number + 1, ":") and is_ident(tokens, number + 2, "String") and is_punct(tokens, number + 3, "="):
+        return number + 4
+    return -1
+
+
+def _imports(constants: Constants, file: int) -> None:
+    """`import a.b.Owner.Companion.NAME` pins NAME to Owner in that file."""
+    tokens: list[Token] = constants.files[file].tokens
+    number: int = 0
+    while number < len(tokens):
+        if not is_ident(tokens, number, "import"):
+            number += 1
+            continue
+        cursor: int = number + 1
+        if is_ident(tokens, cursor, "static"):
+            cursor += 1
+        parts: list[str] = []
+        while cursor < len(tokens) and tokens[cursor].kind == IDENT:
+            if tokens[cursor].text != "Companion":
+                parts.append(tokens[cursor].text)
+            if not is_punct(tokens, cursor + 1, "."):
+                break
+            cursor += 2
+        if len(parts) >= 2 and _upper_name(parts[len(parts) - 1]):
+            constants.imports[str(file) + " " + parts[len(parts) - 1]] = parts[len(parts) - 2]
+        number = cursor + 1
+
+
+def collect_constants(constants: Constants) -> None:
+    for file in range(len(constants.files)):
+        source: SqlFile = constants.files[file]
+        tokens: list[Token] = source.tokens
+        owners: list[str] = [file_stem(source.path)]
+        depths: list[int] = [0]
+        depth: int = 0
+        pending: str = ""
+        for number in range(len(tokens)):
+            token: Token = tokens[number]
+            if token.kind == PUNCT:
+                if token.text == "{":
+                    depth += 1
+                    if pending != "":
+                        owners.append(pending)
+                        depths.append(depth)
+                        pending = ""
+                elif token.text == "}":
+                    if len(owners) > 1 and depths[len(depths) - 1] == depth:
+                        owners.pop()
+                        depths.pop()
+                    depth -= 1
+                continue
+            if token.kind != IDENT:
+                continue
+            if token.text in ["class", "interface", "object"] and number + 1 < len(tokens) and tokens[number + 1].kind == IDENT and not is_punct(tokens, number - 1, "::") and not is_punct(tokens, number - 1, "."):
+                if not is_ident(tokens, number - 1, "companion"):
+                    pending = tokens[number + 1].text
+                continue
+            start: int = _definition_start(source, number)
+            if start < 0 or start >= len(tokens) or (tokens[start].kind != STRING and tokens[start].kind != IDENT and not is_punct(tokens, start, "(")):
+                continue
+            name: str = token.text
+            if name not in constants.defs:
+                empty: list[Definition] = []
+                constants.defs[name] = empty
+            constants.defs[name].append(Definition(file, owners[len(owners) - 1], start))
+        if source.language != "python":
+            _imports(constants, file)

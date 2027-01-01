@@ -1,0 +1,37 @@
+"""`IMPORTS` edges from an AndroidManifest.xml to the classes it declares."""
+
+import fs
+from anything.entry.android_components import ClassFile, Component, class_file, manifest_components, manifest_package
+from anything.index.model import ProjectGraph
+from anything.scan.model import ScanInventory
+
+
+def add_manifest_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
+    """The `file:` nodes of `inventory` must already be in the graph. The edge is `static`
+    when the qualified class name matches a path and `inferred` when only its name does."""
+    sources: set[str] = set()
+    manifests: list[str] = []
+    for file in inventory.files:
+        if file.kind == "vendor" or file.kind == "build-output" or file.kind == "sensitive":
+            continue
+        if file.path.endswith(".kt") or file.path.endswith(".java"):
+            sources.add(file.path)
+        elif file.path[file.path.rfind("/") + 1:].lower() == "androidmanifest.xml" and file.note == "":
+            manifests.append(file.path)
+    for manifest in manifests:
+        raw: list[str] = []
+        try:
+            text: str = fs.read_text(graph.root + "/" + manifest)
+            raw = text.replace("\r", "").split("\n")
+        except ValueError as error:
+            graph.link_errors.append(manifest + ": " + str(error))
+            continue
+        except OSError as error:
+            graph.link_errors.append(manifest + ": " + str(error))
+            continue
+        package: str = manifest_package(raw)
+        components: list[Component] = manifest_components(raw)
+        for item in components:
+            found: ClassFile = class_file(manifest, package, item.target, sources)
+            if found.path != "":
+                graph.add_edge("file:" + manifest, "file:" + found.path, "IMPORTS", "static" if found.exact else "inferred")

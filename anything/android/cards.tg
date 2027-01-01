@@ -1,0 +1,163 @@
+"""The body of one view's card: every attribute, references resolved, styles expanded."""
+
+from anything.android.resources import Resources, ResStyle, resolve
+from anything.android.xml import XmlNode
+
+
+class AttrSet:
+    """Effective attributes: the element's own over its `style`, then `textAppearance`."""
+    names: list[str]
+    values: list[str]
+    origins: list[str]
+
+    def __init__(self) -> None:
+        self.names = []
+        self.values = []
+        self.origins = []
+
+    def add(self, name: str, value: str, origin: str) -> None:
+        if name not in self.names:
+            self.names.append(name)
+            self.values.append(value)
+            self.origins.append(origin)
+
+
+class Coverage:
+    elements: int
+    levels: dict[str, int]
+    tags: dict[str, int]
+    attributes: int
+    grouped: int
+    other: dict[str, int]
+    design_only: int            # tools: attributes, not part of the app
+    styles_missing: int
+    ids: int
+    ids_bound: int
+    shown: set[str]             # listener places that reached a card
+
+    def __init__(self) -> None:
+        self.elements = 0
+        self.levels = {}
+        self.tags = {}
+        self.attributes = 0
+        self.grouped = 0
+        self.other = {}
+        self.design_only = 0
+        self.styles_missing = 0
+        self.ids = 0
+        self.ids_bound = 0
+        self.shown = set()
+
+
+def count(table: dict[str, int], key: str) -> None:
+    table[key] = table[key] + 1 if key in table else 1
+
+
+def _expand(res: Resources, cover: Coverage, attrs: AttrSet, reference: str) -> None:
+    name: str = reference.replace("@style/", "")
+    if reference.startswith("?") or reference.startswith("@android:"):
+        res.framework += 1
+        return
+    depth: int = 0
+    while name != "" and depth < 12:
+        if name not in res.styles:
+            # a library parent (Widget.MaterialComponents...) is outside the project
+            cover.styles_missing += 1
+            return
+        style: ResStyle = res.styles[name]
+        origin: str = "style " + name
+        for at in range(len(style.names)):
+            key: str = style.names[at]
+            value: str = style.values[at]
+            attrs.add(key, value, origin)
+        name = style.parent
+        depth += 1
+
+
+def attributes(res: Resources, cover: Coverage, node: XmlNode) -> AttrSet:
+    attrs: AttrSet = AttrSet()
+    style: str = ""
+    for at in range(len(node.names)):
+        name: str = node.names[at]
+        if name.startswith("xmlns"):
+            continue
+        if name.startswith("tools:"):
+            cover.design_only += 1
+            continue
+        if name == "style":
+            style = node.values[at]
+            continue
+        value: str = node.values[at]
+        attrs.add(name, value, "")
+    if style != "":
+        _expand(res, cover, attrs, style)
+    for at in range(len(attrs.names)):
+        if attrs.names[at] == "android:textAppearance":
+            reference: str = attrs.values[at]
+            _expand(res, cover, attrs, reference)
+            break
+    return attrs
+
+
+def _group(name: str) -> str:
+    """Card row of an attribute, or "" for `other`."""
+    key: str = name[name.find(":") + 1:]
+    if name == "android:id":
+        return "id"
+    if key == "layout_width" or key == "layout_height" or key == "layout_weight":
+        return "size"
+    if key.startswith("layout_"):
+        return "place"
+    if key.startswith("padding") or key in ["minWidth", "minHeight", "maxWidth", "maxHeight"]:
+        return "box"
+    if key in ["orientation", "gravity", "weightSum", "spanCount", "layoutManager", "columnCount", "rowCount", "clipToPadding", "clipChildren", "fillViewport", "baselineAligned", "divider", "showDividers"]:
+        return "layout"
+    if key in ["text", "hint", "contentDescription", "title", "subtitle", "prompt", "entries", "helperText", "prefixText", "suffixText"]:
+        return "text"
+    if key.startswith("text") or key in ["fontFamily", "letterSpacing", "lineSpacingExtra", "lineSpacingMultiplier", "maxLines", "minLines", "lines", "ellipsize", "singleLine", "includeFontPadding"]:
+        return "font"
+    if key.startswith("background") or key.startswith("card") or key.startswith("stroke") or key.startswith("chip") or key.startswith("icon") or key in ["src", "srcCompat", "tint", "foreground", "elevation", "translationZ", "alpha", "cornerRadius", "radius", "shapeAppearance", "shapeAppearanceOverlay", "scaleType", "adjustViewBounds", "rippleColor", "drawableStart", "drawableEnd", "drawableTop", "drawableBottom", "drawableLeft", "drawableRight", "drawablePadding", "progressDrawable", "thumb", "indeterminate", "navigationIcon", "menu", "theme", "popupTheme", "boxBackgroundMode"]:
+        return "paint"
+    if key in ["visibility", "enabled", "checked", "clickable", "focusable", "focusableInTouchMode", "selected", "progress", "max", "min", "onClick", "longClickable", "saveEnabled", "showAsAction", "menuCategory", "orderInCategory", "visible", "checkable"]:
+        return "state"
+    if key in ["inputType", "maxLength", "imeOptions", "autofillHints", "digits", "selectAllOnFocus", "cursorVisible", "importantForAutofill"]:
+        return "input"
+    return ""
+
+
+def value_text(res: Resources, value: str, origin: str) -> str:
+    text: str = resolve(res, value)
+    if len(text) > 400:
+        text = text[:397] + "..."
+    return text + (" [" + origin + "]" if origin != "" else "")
+
+
+def attribute_rows(res: Resources, cover: Coverage, attrs: AttrSet) -> list[str]:
+    order: list[str] = ["size", "place", "box", "layout", "text", "font", "paint", "state", "input", "other"]
+    rows: dict[str, list[str]] = {}
+    for title in order:
+        empty: list[str] = []
+        rows[title] = empty
+    for at in range(len(attrs.names)):
+        name: str = attrs.names[at]
+        group: str = _group(name)
+        cover.attributes += 1
+        if group == "id":
+            cover.grouped += 1
+            continue
+        if group == "":
+            group = "other"
+            count(cover.other, name)
+        else:
+            cover.grouped += 1
+        value: str = attrs.values[at]
+        origin: str = attrs.origins[at]
+        short: str = name.replace("android:", "")
+        shown: str = value_text(res, value, origin)
+        rows[group].append(short + " " + shown)
+    out: list[str] = []
+    for title in order:
+        found: list[str] = rows[title]
+        if len(found) > 0:
+            out.append(title + ": " + " | ".join(found))
+    return out

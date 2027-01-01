@@ -1,0 +1,283 @@
+"""Cards to port Android screens view by view, in the same files as the web `ui spec`:
+spec.md (checklist), cards/NNN.md and spec.json. Pure: sources in, files out."""
+
+from anything.android.bind import CodeIndex, CodeRef, camel_id
+from anything.android.cards import AttrSet, Coverage, attribute_rows, attributes, count
+from anything.android.report import theme_card, coverage_report, platform_report
+from anything.android.resources import Resources, res_folder, res_name
+from anything.android.widgets import widget_level, widget_note, short_tag, base_widget
+from anything.android.xml import XmlDoc, XmlNode, xml_parse
+from anything.wire.json_wire import json_string
+
+
+UI_SPEC_SCHEMA: str = "tigr-anything/ui-spec@1"
+
+
+class Layout:
+    name: str           # with @qualifier for a variant
+    base: str
+    path: str
+    doc: XmlDoc
+    rank: int           # 0 activity, 1 fragment, 2 dialog or sheet, 3 item, 4 other, 5 menu, 6 not used
+
+    def __init__(self, name: str, base: str, path: str, doc: XmlDoc) -> None:
+        self.name = name
+        self.base = base
+        self.path = path
+        self.doc = doc
+        self.rank = 6
+
+
+class SpecFiles:
+    names: list[str]
+    texts: list[str]
+    cards: int
+    done: int
+    coverage: Coverage
+
+    def __init__(self) -> None:
+        self.names = []
+        self.texts = []
+        self.cards = 0
+        self.done = 0
+        self.coverage = Coverage()
+
+    def add(self, name: str, text: str) -> None:
+        self.names.append(name)
+        self.texts.append(text)
+
+
+def layout_source(path: str, text: str) -> Layout:
+    folder: str = res_folder(path)
+    base: str = res_name(path)
+    dash: int = folder.find("-")
+    name: str = base + ("@" + folder[dash + 1:] if dash >= 0 else "")
+    doc: XmlDoc = xml_parse(text)
+    return Layout(name, base, path, doc)
+
+
+def _used_by(index: CodeIndex, includes: dict[str, list[str]], base: str, depth: int) -> list[str]:
+    out: list[str] = []
+    if base in index.layouts:
+        for path in index.layouts[base]:
+            out.append(path)
+    if len(out) == 0 and depth < 4 and base in includes:
+        for parent in includes[base]:
+            found: list[str] = _used_by(index, includes, parent, depth + 1)
+            for path in found:
+                if path not in out:
+                    out.append(path)
+    return out
+
+
+def _rank(layout: Layout, users: list[str]) -> int:
+    if len(users) == 0:
+        return 6
+    if layout.path.find("/menu") >= 0:
+        return 5
+    name: str = layout.base
+    if name.startswith("activity") or name.endswith("activity"):
+        return 0
+    if name.startswith("fragment") or name.endswith("fragment"):
+        return 1
+    if name.startswith("dialog") or name.startswith("sheet") or name.endswith("dialog") or name.endswith("sheet"):
+        return 2
+    if name.startswith("item") or name.startswith("row") or name.endswith("item") or name.endswith("row"):
+        return 3
+    for path in users:
+        if path.endswith("Activity.java") or path.endswith("Activity.kt"):
+            return 0
+        if path.endswith("Fragment.java") or path.endswith("Fragment.kt"):
+            return 1
+        if path.endswith("Dialog.java") or path.endswith("Dialog.kt"):
+            return 2
+    return 4
+
+
+def _digits(value: int) -> str:
+    text: str = str(value)
+    while len(text) < 3:
+        text = "0" + text
+    return text
+
+
+def _where(ref: CodeRef) -> str:
+    return ref.file + ":" + str(ref.line)
+
+
+def _code_rows(index: CodeIndex, cover: Coverage, users: list[str], view: str, handler: str) -> list[str]:
+    """`events` and `code` rows for the view id or android:onClick handler."""
+    events: list[str] = []
+    uses: list[str] = []
+    refs: list[CodeRef] = []
+    if view != "":
+        if view in index.ids:
+            for ref in index.ids[view]:
+                if ref.file in users:
+                    refs.append(ref)
+        field: str = camel_id(view)
+        if field in index.bound:
+            for ref in index.bound[field]:
+                if ref.file in users:
+                    refs.append(ref)
+        cover.ids += 1
+        if len(refs) > 0:
+            cover.ids_bound += 1
+    for ref in refs:
+        place: str = _where(ref)
+        if ref.event != "":
+            events.append(ref.event + " " + place)
+            cover.shown.add(place)
+        elif len(uses) < 5:
+            uses.append(place)
+    if handler != "" and handler in index.methods:
+        for ref in index.methods[handler]:
+            if ref.file in users:
+                events.append("onClick " + handler + "() " + _where(ref))
+    out: list[str] = []
+    if len(events) > 0:
+        out.append("events " + " ; ".join(events))
+    if len(uses) > 0:
+        out.append("code " + " ; ".join(uses))
+    if view != "" and len(refs) == 0:
+        out.append("code: no use of this id found in the files that use the layout")
+    return out
+
+
+class _Build:
+    files: SpecFiles
+    index_rows: list[str]
+    entries: list[str]
+    done: list[str]
+    number: int
+
+    def __init__(self, done: list[str]) -> None:
+        self.files = SpecFiles()
+        self.index_rows = []
+        self.entries = []
+        self.done = done
+        self.number = 0
+
+
+def _add_card(build: _Build, title: str, key: str, body: list[str], region: str, parent: str) -> str:
+    build.number += 1
+    number: str = _digits(build.number)
+    path: str = "cards/" + number + ".md"
+    text: str = "# " + number + " " + title + "\n" + "\n".join(body) + "\n"
+    build.files.add(path, text)
+    ticked: bool = key in build.done
+    if ticked:
+        build.files.done += 1
+    build.index_rows.append("- [" + ("x" if ticked else " ") + "] " + number + " " + title + " (in " + parent + ") <!-- " + key + " -->")
+    entry: str = "{\"id\":\"" + number + "\",\"key\":" + json_string(key) + ",\"title\":" + json_string(title) + ",\"region\":" + json_string(region) + ",\"parent\":" + json_string(parent) + ",\"card\":\"" + path + "\"}"
+    build.entries.append(entry)
+    build.files.cards += 1
+    return number
+
+
+def _view(build: _Build, res: Resources, index: CodeIndex, layout: Layout, users: list[str], at: int, parent: str, trail: str) -> None:
+    node: XmlNode = layout.doc.nodes[at]
+    tag: str = node.tag
+    if tag in ["data", "requestFocus", "import", "variable"]:
+        return
+    if tag == "layout":
+        for child in node.children:
+            _view(build, res, index, layout, users, child, parent, trail + "/" + str(child))
+        return
+    cover: Coverage = build.files.coverage
+    attrs: AttrSet = attributes(res, cover, node)
+    view: str = node.attr("android:id")
+    view = view[view.find("/") + 1:] if view != "" else ""
+    cover.elements += 1
+    level: str = widget_level(tag)
+    if level == "custom":
+        base: str = base_widget(tag, index.supers)
+        if base != "":
+            level = widget_level(base)
+    count(cover.levels, level)
+    short: str = short_tag(tag)
+    count(cover.tags, short)
+    body: list[str] = []
+    body.append("region " + layout.name + " | parent " + parent + " | <" + tag + "> " + layout.path + ":" + str(node.line))
+    rows: list[str] = attribute_rows(res, cover, attrs)
+    for row in rows:
+        body.append(row)
+    if tag == "include" or tag == "fragment":
+        body.append("uses " + node.attr("layout") + node.attr("android:name"))
+    handler: str = node.attr("android:onClick")
+    code: list[str] = _code_rows(index, cover, users, view, handler)
+    for row in code:
+        body.append(row)
+    body.append("DaoMaiUI " + widget_note(tag, index.supers))
+    title: str = layout.name + " " + short + ("#" + view if view != "" else "")
+    key: str = layout.name + ":" + trail + ":" + short + "#" + view
+    number: str = _add_card(build, title, key, body, layout.name, parent)
+    for child in node.children:
+        _view(build, res, index, layout, users, child, number, trail + "/" + str(child))
+
+
+def _includes(layouts: list[Layout]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for layout in layouts:
+        for node in layout.doc.nodes:
+            if node.tag == "include":
+                target: str = node.attr("layout").replace("@layout/", "")
+                if target not in out:
+                    empty: list[str] = []
+                    out[target] = empty
+                out[target].append(layout.base)
+    return out
+
+
+def _done_keys(previous: str) -> list[str]:
+    out: list[str] = []
+    for row in previous.split("\n"):
+        line: str = row.strip()
+        start: int = line.find("<!-- ")
+        end: int = line.rfind(" -->")
+        if line.startswith("- [x] ") and start >= 0 and end > start:
+            out.append(line[start + 5:end])
+    return out
+
+
+def build_spec(res: Resources, index: CodeIndex, layouts: list[Layout], previous: str) -> SpecFiles:
+    done: list[str] = _done_keys(previous)
+    build: _Build = _Build(done)
+    includes: dict[str, list[str]] = _includes(layouts)
+    users: list[list[str]] = []
+    linked: int = 0
+    for layout in layouts:
+        found: list[str] = _used_by(index, includes, layout.base, 0)
+        layout.rank = _rank(layout, found)
+        if len(found) > 0:
+            linked += 1
+        users.append(found)
+    theme: list[str] = theme_card(res)
+    _add_card(build, "theme and shared values", "theme", theme, "theme", "-")
+    unreadable: list[str] = []
+    # inside a rank the base layouts come before their @qualifier variants
+    for step in range(14):
+        rank: int = step // 2
+        variant: bool = step % 2 == 1
+        for at in range(len(layouts)):
+            layout: Layout = layouts[at]
+            if layout.rank != rank or (layout.name != layout.base) != variant:
+                continue
+            if len(layout.doc.nodes) == 0:
+                unreadable.append(layout.path)
+                continue
+            build.index_rows.append("")
+            names: str = ", ".join(users[at]) if len(users[at]) > 0 else "no code reference found"
+            build.index_rows.append("## " + layout.name + " (" + names + ")")
+            _view(build, res, index, layout, users[at], 0, "-", "0")
+    files: SpecFiles = build.files
+    head: list[str] = ["# Port checklist android", "", "Port in this order, one card at a time (`cards/NNN.md`). Sizes are the declared dp/sp; nothing was measured on a device.", "Also read `coverage.md` (what the spec does not see) and `platform.md`.", ""]
+    checklist: str = "\n".join(head) + "\n".join(build.index_rows) + "\n"
+    files.add("spec.md", checklist)
+    summary: str = "{\"schema\":\"" + UI_SPEC_SCHEMA + "\",\"source\":\"android\",\"cards\":[\n" + ",\n".join(build.entries) + "\n]}\n"
+    files.add("spec.json", summary)
+    report: str = coverage_report(res, index, files.coverage, len(layouts), linked, unreadable)
+    files.add("coverage.md", report)
+    platform: str = platform_report(index)
+    files.add("platform.md", platform)
+    return files

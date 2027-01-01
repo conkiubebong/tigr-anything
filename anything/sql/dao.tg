@@ -1,0 +1,158 @@
+"""Room @Dao methods: @Query SQL and entity-parameter @Insert/@Update/@Delete/@Upsert."""
+
+from anything.analysis.link.lexer import Token, IDENT, PUNCT, is_ident, is_punct, closing
+from anything.sql.classes import Annotation, ClassInfo, split_list, annotation_at
+from anything.sql.model import SqlReport
+from anything.sql.room import argument, items_at, uses_room
+from anything.sql.sql_lex import SqlToken, sql_tokens
+from anything.sql.statement import read_statements
+from anything.sql.values import Constants, Value, evaluate, chain_at
+
+
+class GenericWrite:
+    """`@Insert fun insert(e: T)` of a generic DAO, applied to each concrete subclass."""
+    dao: str
+    position: int
+    op: str
+    path: str
+    line: int
+
+    def __init__(self, dao: str, position: int, op: str, path: str, line: int) -> None:
+        self.dao = dao
+        self.position = position
+        self.op = op
+        self.path = path
+        self.line = line
+
+
+def _query(constants: Constants, info: ClassInfo, annotation: Annotation, report: SqlReport) -> None:
+    path: str = constants.files[info.file].path
+    start: int = argument(constants, info.file, annotation, "value")
+    if start < 0:
+        return
+    value: Value = Value()
+    evaluate(constants, info.file, start, value, 0, True)
+    words: list[SqlToken] = sql_tokens(value)
+    if len(words) == 0:
+        report.add_unresolved(path, annotation.line, "@Query text is not a string")
+        return
+    if words[0].text.find(chr(1)) >= 0:
+        report.add_unresolved(path, annotation.line, "@Query text is dynamic")
+        return
+    read_statements(words, path, report, "room")
+
+
+def _parameter_types(constants: Constants, file: int, open: int) -> list[str]:
+    """Every type name used by the parameters of a method."""
+    tokens: list[Token] = constants.files[file].tokens
+    kotlin: bool = constants.files[file].language == "kotlin"
+    end: int = closing(tokens, open)
+    names: list[str] = []
+    starts: list[int] = split_list(tokens, open + 1, end)
+    for start in starts:
+        cursor: int = start
+        ignored: list[Annotation] = []
+        while is_punct(tokens, cursor, "@"):
+            cursor = annotation_at(tokens, cursor, ignored)
+        after: bool = not kotlin
+        depth: int = 0
+        while cursor < end:
+            if is_punct(tokens, cursor, "<"):
+                depth += 1
+            elif is_punct(tokens, cursor, ">"):
+                depth -= 1
+            elif is_punct(tokens, cursor, ",") and depth <= 0:
+                break
+            elif is_punct(tokens, cursor, ":"):
+                after = True
+            elif after and tokens[cursor].kind == IDENT:
+                names.append(tokens[cursor].text)
+            cursor += 1
+    return names
+
+
+def _write(constants: Constants, info: ClassInfo, annotation: Annotation, open: int, op: str, entities: dict[str, str], generics: list[GenericWrite], report: SqlReport) -> None:
+    path: str = constants.files[info.file].path
+    entity: int = argument(constants, info.file, annotation, "entity")
+    if entity >= 0:
+        chain: list[str] = []
+        chain_at(constants.files[info.file].tokens, entity, chain)
+        if len(chain) > 1 and chain[len(chain) - 1] == "class":
+            chain.pop()
+        name: str = chain[len(chain) - 1] if len(chain) > 0 else ""
+        if name in entities:
+            report.add_access(entities[name], op, path, annotation.line, "room")
+            return
+    types: list[str] = _parameter_types(constants, info.file, open)
+    found: bool = False
+    for name in types:
+        if name in entities:
+            report.add_access(entities[name], op, path, annotation.line, "room")
+            found = True
+        elif name in info.type_params:
+            position: int = info.type_params.index(name)
+            generics.append(GenericWrite(info.name, position, op, path, annotation.line))
+            found = True
+    if not found:
+        report.add_unresolved(path, annotation.line, "entity of @" + annotation.name + " is unknown")
+
+
+def _dao(constants: Constants, info: ClassInfo, entities: dict[str, str], generics: list[GenericWrite], report: SqlReport) -> None:
+    tokens: list[Token] = constants.files[info.file].tokens
+    end: int = closing(tokens, info.body)
+    cursor: int = info.body + 1
+    pending: list[Annotation] = []
+    while cursor < end:
+        if is_punct(tokens, cursor, "@"):
+            cursor = annotation_at(tokens, cursor, pending)
+            continue
+        if len(pending) > 0 and is_punct(tokens, cursor, "("):
+            # the parameter list of the annotated method
+            for annotation in pending:
+                if annotation.name == "Query":
+                    _query(constants, info, annotation, report)
+                elif annotation.name == "Insert" or annotation.name == "Upsert":
+                    _write(constants, info, annotation, cursor, "insert", entities, generics, report)
+                    if annotation.name == "Upsert":
+                        _write(constants, info, annotation, cursor, "update", entities, generics, report)
+                elif annotation.name == "Update":
+                    _write(constants, info, annotation, cursor, "update", entities, generics, report)
+                elif annotation.name == "Delete":
+                    _write(constants, info, annotation, cursor, "delete", entities, generics, report)
+                elif annotation.name == "RawQuery":
+                    report.add_unresolved(constants.files[info.file].path, annotation.line, "@RawQuery builds its SQL at run time")
+            pending = []
+            cursor = closing(tokens, cursor) + 1
+            continue
+        if is_punct(tokens, cursor, "{"):
+            cursor = closing(tokens, cursor) + 1
+            continue
+        cursor += 1
+
+
+def read_daos(constants: Constants, classes: list[ClassInfo], entities: dict[str, str], report: SqlReport) -> None:
+    generics: list[GenericWrite] = []
+    # a base DAO often carries no @Dao of its own
+    bases: set[str] = set()
+    for info in classes:
+        if info.annotation("Dao") >= 0:
+            for parent in info.supers:
+                bases.add(parent)
+    for info in classes:
+        if info.body >= 0 and (info.annotation("Dao") >= 0 or info.name in bases) and uses_room(constants, info.file):
+            _dao(constants, info, entities, generics, report)
+    applied: set[int] = set()
+    for info in classes:
+        for number in range(len(info.supers)):
+            arguments: list[str] = info.super_args[number].split(" ")
+            for at in range(len(generics)):
+                generic: GenericWrite = generics[at]
+                if generic.dao != info.supers[number] or generic.position >= len(arguments):
+                    continue
+                name: str = arguments[generic.position]
+                if name in entities:
+                    report.add_access(entities[name], generic.op, generic.path, generic.line, "room-generic")
+                    applied.add(at)
+    for at in range(len(generics)):
+        if at not in applied:
+            report.add_unresolved(generics[at].path, generics[at].line, "generic DAO method with no concrete entity")

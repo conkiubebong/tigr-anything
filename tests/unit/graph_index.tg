@@ -208,6 +208,24 @@ def languages_of_clike(root: str) -> None:
     check(graph.coverage["java"].analyzed == 1 and graph.coverage["dart"].analyzed == 2, "coverage")
 
 
+def manifest_classes(root: str) -> None:
+    """An AndroidManifest.xml points at the source of each class it declares."""
+    put(root, "app/src/main/AndroidManifest.xml", "<manifest package=\"org.sample\">\n <application android:name=\".App\">\n  <activity android:name=\".ui.MainActivity\"/>\n  <receiver android:name=\"Boot\"/>\n  <service android:name=\"org.other.Gone\"/>\n </application>\n</manifest>\n")
+    put(root, "app/src/main/java/org/sample/ui/MainActivity.java", "package org.sample.ui;\n\nclass MainActivity {}\n")
+    put(root, "app/src/main/kotlin/org/sample/Boot.kt", "package org.sample\n\nclass Boot\n")
+    put(root, "app/src/main/java/org/sample/App.java", "package org.sample;\n\nclass App {}\n")
+    graph: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    source: str = "file:app/src/main/AndroidManifest.xml"
+    check(has(graph, source, "file:app/src/main/java/org/sample/ui/MainActivity.java", "IMPORTS", "static"), "manifest activity")
+    check(has(graph, source, "file:app/src/main/kotlin/org/sample/Boot.kt", "IMPORTS", "static"), "manifest receiver")
+    count: int = 0
+    for edge in graph.edges:
+        if edge.source == source:
+            count += 1
+    check(has(graph, source, "file:app/src/main/java/org/sample/App.java", "IMPORTS", "static"), "manifest application")
+    check(count == 3, "only declared classes of the project: " + str(count))
+
+
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
@@ -218,6 +236,7 @@ def main(work: str) -> None:
             script_imports()
             link_relations()
         web_and_crates(work + "/web")
+        manifest_classes(work + "/manifest")
         for round in range(20):
             languages_of_clike(work + "/clike" + str(round))
         first: str = ""

@@ -36,6 +36,9 @@ def is_sensitive(path: str) -> bool:
     name: str = parts[len(parts) - 1]
     if name == ".env" or name.startswith(".env.") or name.endswith(".env"):
         return True
+    # Android and Java build files that hold signing passwords, SDK paths and API keys.
+    if name in ["keystore.properties", "key.properties", "signing.properties", "local.properties", "release.properties"]:
+        return True
     for ending in [".key", ".pem", ".p12", ".pfx", ".p8", ".pk8", ".jks", ".keystore", ".ppk", ".kdbx"]:
         if name.endswith(ending):
             return True
@@ -250,8 +253,9 @@ def support_level(path: str, language: str) -> str:
     """`supported` when an analyzer in this toolkit reads the language, `partial` when a
     command only reads the manifest, else `unsupported`."""
     name: str = base_name(path).lower()
-    if language in ["rust", "go", "python", "c", "cpp"] or name == "cargo.toml":
+    # The languages symbol and import extraction read; of XML only the Android manifest is read.
+    if language in ["rust", "go", "python", "c", "cpp", "tigr", "java", "kotlin", "csharp", "dart", "javascript", "typescript", "jsx", "tsx", "vue", "svelte"] or name == "cargo.toml":
         return "supported"
-    if name in ["go.mod", "pyproject.toml", "tigr.toml", "package.json", "gemfile", "composer.json", "pom.xml"]:
+    if name in ["go.mod", "pyproject.toml", "tigr.toml", "package.json", "gemfile", "composer.json", "pom.xml", "androidmanifest.xml"]:
         return "partial"
     return "unsupported"

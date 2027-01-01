@@ -57,3 +57,17 @@ internal constructor(
 ) : Comparable<Bytes> {
     fun size() = data.size
 }
+
+class Screen {
+    private val watcher = object : Watcher {
+        override fun onChange(text: String) {}
+    }
+
+    fun bind() {
+        view.post(object : Runnable {
+            override fun run() {
+                inline fun twice() = 2
+            }
+        })
+    }
+}

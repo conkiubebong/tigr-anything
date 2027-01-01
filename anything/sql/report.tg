@@ -1,0 +1,106 @@
+"""The report as text and JSON."""
+
+from anything.sql.model import SqlReport, Table, Access, Column, ForeignKey, TableIndex, scope_of
+from anything.wire.json_wire import json_string
+
+
+def _strings(values: list[str]) -> str:
+    parts: list[str] = []
+    for value in values:
+        parts.append(json_string(value))
+    return "[" + ",".join(parts) + "]"
+
+
+def _owners(report: SqlReport) -> list[int]:
+    """For each access the table it belongs to, or -1."""
+    owners: list[int] = []
+    for access in report.accesses:
+        owners.append(report.find_any(scope_of(access.path), access.table))
+    return owners
+
+
+def _live(report: SqlReport) -> int:
+    count: int = 0
+    for table in report.tables:
+        if table.via != "dropped":
+            count += 1
+    return count
+
+
+def sql_summary(report: SqlReport) -> str:
+    return "files " + str(report.files) + ", tables " + str(_live(report)) + ", accesses " + str(len(report.accesses)) + ", unresolved " + str(len(report.unresolved)) + ", test files skipped " + str(report.tests_skipped)
+
+
+def sql_text(report: SqlReport) -> str:
+    owners: list[int] = _owners(report)
+    out: list[str] = [sql_summary(report)]
+    for number in range(len(report.tables)):
+        table: Table = report.tables[number]
+        if table.via == "dropped":
+            continue
+        out.append("")
+        out.append("table " + table.name + " (" + table.via + ") " + ", ".join(table.declared))
+        for column in table.columns:
+            kind: str = column.type
+            if column.source_type != "":
+                kind = (kind if kind != "" else "?") + " <" + column.source_type + ">"
+            out.append("  col " + column.name + " " + kind)
+        if len(table.primary) > 0:
+            out.append("  pk " + ", ".join(table.primary))
+        for key in table.foreign:
+            out.append("  fk " + ", ".join(key.columns) + " -> " + key.table + "(" + ", ".join(key.references) + ")")
+        for index in table.indexes:
+            out.append("  " + ("unique " if index.unique else "") + "index " + index.name + "(" + ", ".join(index.columns) + ") " + index.path + ":" + str(index.line))
+        for at in range(len(report.accesses)):
+            if owners[at] == number:
+                access: Access = report.accesses[at]
+                out.append("  " + access.op + " " + access.path + ":" + str(access.line) + " [" + access.via + "]")
+    first: bool = True
+    for at in range(len(report.accesses)):
+        if owners[at] >= 0:
+            continue
+        if first:
+            out.append("")
+            out.append("accesses to tables with no declaration")
+            first = False
+        access: Access = report.accesses[at]
+        out.append("  " + access.table + " " + access.op + " " + access.path + ":" + str(access.line))
+    if len(report.unresolved) > 0:
+        out.append("")
+        out.append("unresolved (not guessed)")
+        for item in report.unresolved:
+            out.append("  " + item.path + ":" + str(item.line) + " " + item.reason)
+    return "\n".join(out)
+
+
+def _table_json(table: Table) -> str:
+    columns: list[str] = []
+    for column in table.columns:
+        columns.append("{\"name\":" + json_string(column.name) + ",\"type\":" + json_string(column.type) + ",\"source_type\":" + json_string(column.source_type) + ",\"file\":" + json_string(column.path) + ",\"line\":" + str(column.line) + "}")
+    foreign: list[str] = []
+    for key in table.foreign:
+        child: str = _strings(key.columns)
+        parent: str = _strings(key.references)
+        foreign.append("{\"columns\":" + child + ",\"table\":" + json_string(key.table) + ",\"references\":" + parent + "}")
+    indexes: list[str] = []
+    for index in table.indexes:
+        names: str = _strings(index.columns)
+        indexes.append("{\"name\":" + json_string(index.name) + ",\"columns\":" + names + ",\"unique\":" + ("true" if index.unique else "false") + ",\"file\":" + json_string(index.path) + ",\"line\":" + str(index.line) + "}")
+    primary: str = _strings(table.primary)
+    declared: str = _strings(table.declared)
+    return "{\"name\":" + json_string(table.name) + ",\"scope\":" + json_string(table.scope) + ",\"via\":" + json_string(table.via) + ",\"file\":" + json_string(table.path) + ",\"line\":" + str(table.line) + ",\"declared\":" + declared + ",\"columns\":[" + ",".join(columns) + "],\"primary_key\":" + primary + ",\"foreign_keys\":[" + ",".join(foreign) + "],\"indexes\":[" + ",".join(indexes) + "]}"
+
+
+def sql_json(report: SqlReport) -> str:
+    tables: list[str] = []
+    for table in report.tables:
+        if table.via != "dropped":
+            item: str = _table_json(table)
+            tables.append(item)
+    accesses: list[str] = []
+    for access in report.accesses:
+        accesses.append("{\"table\":" + json_string(access.table) + ",\"op\":" + json_string(access.op) + ",\"file\":" + json_string(access.path) + ",\"line\":" + str(access.line) + ",\"via\":" + json_string(access.via) + "}")
+    unresolved: list[str] = []
+    for miss in report.unresolved:
+        unresolved.append("{\"file\":" + json_string(miss.path) + ",\"line\":" + str(miss.line) + ",\"reason\":" + json_string(miss.reason) + "}")
+    return "{\"files\":" + str(report.files) + ",\"tests_skipped\":" + str(report.tests_skipped) + ",\"tables\":[" + ",".join(tables) + "],\"accesses\":[" + ",".join(accesses) + "],\"unresolved\":[" + ",".join(unresolved) + "]}"

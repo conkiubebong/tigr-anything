@@ -1,0 +1,159 @@
+"""`tigr-anything/progress@1`: one JSON line per step of a graph build, appended while it runs,
+so a viewer can draw the project as it is read. Paths, languages and counts only; never source
+text, and secret files are left out.
+
+Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`)."""
+
+from scan_host import FsError, append_file, create_dir_all, exists, is_dir, read_range, write_atomic
+from anything.index.model import ProjectGraph
+from anything.scan.classify import is_sensitive, names_secret
+from anything.wire.json_wire import append_utf8, json_string, utf8_line
+
+_BATCH_FILES: int = 200
+_BATCH_EDGES: int = 1000
+_HEAD: str = "{\"schema\":\"tigr-anything/progress@1\""
+
+
+class Progress:
+    """Nothing is written until `open`, so a build without `--progress` costs one test."""
+    path: str
+    active: bool
+    step: str
+    folder: str
+    rows: list[str]
+    done: int
+    total: int
+
+    def __init__(self) -> None:
+        self.path = ""
+        self.active = False
+        self.step = ""
+        self.folder = ""
+        self.rows = []
+        self.done = 0
+        self.total = 0
+
+    def open(self, path: str) -> None:
+        """Start an empty file at `path`. Raise ValueError for a secret name, a directory or
+        a file that holds something else than progress, and FsError when it cannot be made."""
+        full: str = path.replace("\\", "/")
+        if names_secret(full):
+            raise ValueError("refused: " + path + " names a secret file; progress is not written there")
+        if is_dir(full):
+            raise ValueError("progress must be a file: " + path)
+        if exists(full):
+            head: list[int] = read_range(full, 0, len(_HEAD))
+            if len(head) > 0 and utf8_line(head) != _HEAD:
+                raise ValueError("refused: " + path + " exists and is not a progress file")
+        cut: int = full.rfind("/")
+        if cut > 0:
+            create_dir_all(full[:cut])
+        empty: list[int] = []
+        write_atomic(full, empty)
+        self.path = full
+        self.active = True
+
+    def _write(self, phase: str, done: int, total: int, extra: str) -> None:
+        """One appended and closed line. A failing write ends the progress, not the build."""
+        text: str = _HEAD + ",\"phase\":" + json_string(phase) + ",\"done\":" + str(done)
+        text += ",\"total\":" + str(total) + extra + "}\n"
+        data: list[int] = []
+        append_utf8(data, text)
+        try:
+            append_file(self.path, data)
+        except FsError as failure:
+            del failure
+            self.active = False
+
+    def flush(self) -> None:
+        """Write the files collected so far."""
+        if not self.active or len(self.rows) == 0:
+            return
+        shown: str = self.folder if self.folder != "" else "."
+        extra: str = ",\"dir\":" + json_string(shown) + ",\"files\":[" + ",".join(self.rows) + "]"
+        self._write(self.step, self.done, self.total, extra)
+        self.rows.clear()
+
+    def phase(self, name: str, done: int, total: int) -> None:
+        """Mark a step, after the files still waiting."""
+        if not self.active:
+            return
+        self.flush()
+        self.step = name
+        self._write(name, done, total, "")
+
+    def file(self, step: str, path: str, language: str, symbols: int, done: int, total: int) -> None:
+        """Collect one file; a line is written per directory or per 200 files."""
+        if not self.active or is_sensitive(path):
+            return
+        cut: int = path.rfind("/")
+        folder: str = path[:cut] if cut >= 0 else ""
+        if folder != self.folder or step != self.step or len(self.rows) >= _BATCH_FILES:
+            self.flush()
+            self.folder = folder
+            self.step = step
+        row: str = "{\"path\":" + json_string(path) + ",\"language\":" + json_string(language)
+        self.rows.append(row + ",\"symbols\":" + str(symbols) + "}")
+        self.done = done
+        self.total = total
+
+    def edges(self, graph: ProjectGraph) -> None:
+        """Each pair of related files once: imports, links and calls. A Go package stands for
+        its files."""
+        if not self.active:
+            return
+        self.flush()
+        members: dict[str, list[str]] = {}
+        for edge in graph.edges:
+            if edge.kind == "CONTAINS" and edge.source.startswith("package:"):
+                if edge.source not in members:
+                    members[edge.source] = []
+                members[edge.source].append(edge.target[5:])
+        paths: dict[str, str] = {}
+        for node in graph.nodes:
+            if node.path != "" and node.kind != "package":
+                paths[node.key] = node.path
+        seen: set[str] = set()
+        pairs: list[str] = []
+        for edge in graph.edges:
+            if edge.kind == "CONTAINS" or edge.source not in paths:
+                continue
+            source: str = paths[edge.source]
+            targets: list[str] = []
+            if edge.target in paths:
+                targets.append(paths[edge.target])
+            elif edge.target in members:
+                for member in members[edge.target]:
+                    targets.append(member)
+            for target in targets:
+                key: str = source + "\n" + target
+                if source == target or key in seen or is_sensitive(source) or is_sensitive(target):
+                    continue
+                seen.add(key)
+                pairs.append("[" + json_string(source) + "," + json_string(target) + "]")
+                if len(pairs) >= _BATCH_EDGES:
+                    extra: str = ",\"edges\":[" + ",".join(pairs) + "]"
+                    self._write("edges", len(seen), 0, extra)
+                    pairs.clear()
+        if len(pairs) > 0:
+            rest: str = ",\"edges\":[" + ",".join(pairs) + "]"
+            self._write("edges", len(seen), 0, rest)
+
+    def finish(self, graph: ProjectGraph) -> None:
+        """The last line of a successful build, with the graph totals."""
+        if not self.active:
+            return
+        self.flush()
+        nodes: int = len(graph.nodes)
+        extra: str = ",\"nodes\":" + str(nodes) + ",\"edgeCount\":" + str(len(graph.edges))
+        self._write("done", nodes, nodes, extra)
+        self.active = False
+
+    def error(self, message: str) -> None:
+        """The last line of a failed build."""
+        if not self.active:
+            return
+        self.flush()
+        extra: str = ",\"message\":" + json_string(message)
+        self._write("error", 0, 0, extra)
+        self.active = False

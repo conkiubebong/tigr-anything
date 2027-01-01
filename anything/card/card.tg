@@ -3,6 +3,7 @@ from names, and what lexical reading cannot see is listed as uncertain."""
 
 from anything.calls.model import CallProject, SourceFile, Unit
 from anything.card.order import Order, source_bytes
+from anything.card.recursion import recursion_of
 from anything.symbols.lexer import Tokens
 from anything.symbols.model import Symbol
 from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
@@ -26,8 +27,10 @@ class Facts:
     unresolved: list[str]
     external: list[str]
     uncertain: list[str]
+    recursion: list[str]
 
     def __init__(self) -> None:
+        self.recursion = []
         self.id = ""
         self.signature = ""
         self.lines = ""
@@ -236,6 +239,7 @@ def render_text(card: Card) -> str:
     head: str = SCHEMA + " L" + str(card.level) + " " + facts.id + " lines " + facts.lines
     lines: list[str] = [head + " " + card.status + " fp=" + card.fingerprint]
     lines.append("sig: " + facts.signature)
+    lines.extend(facts.recursion)
     _list(lines, "reads", facts.reads)
     _list(lines, "writes", facts.writes)
     _list(lines, "io", facts.io)
@@ -302,6 +306,7 @@ def render_json(card: Card) -> str:
         _member(parts, "external", card.facts.external)
     _member(parts, "unresolved", card.facts.unresolved)
     _member(parts, "uncertain", card.facts.uncertain)
+    _member(parts, "recursion", card.facts.recursion)
     parts.append("\"note\":" + json_string(_NOTE))
     if card.source != "":
         parts.append("\"source\":" + json_string(card.source))
@@ -361,6 +366,7 @@ def build_card(project: CallProject, order: Order, number: int, level: int, budg
     card.fingerprint = order.fingerprints[number]
     names: set[str] = _globals_of(project, number, cache)
     card.facts = facts_of(project, number, names)
+    card.facts.recursion = recursion_of(project, order, number)
     if level == 1:
         return card
     card.source = _text(project, number)

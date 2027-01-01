@@ -1,4 +1,4 @@
-"""JNI bindings between Java `native` methods and C/C++/Rust implementations.
+"""JNI bindings between Java `native` methods and C/C++/Rust/cgo implementations.
 
 An exported `Java_...` name that matches one declaration is `static`; overload suffixes and
 `RegisterNatives` tables are `inferred`. Kotlin `external` is not read."""
@@ -98,6 +98,15 @@ def native_symbols(found: list[NativeSymbol], path: str, tokens: list[Token], ru
         elif registers and not rust and is_punct(tokens, number, "{") and is_string(tokens, number + 1) and is_punct(tokens, number + 2, ",") and is_string(tokens, number + 3) and tokens[number + 3].text.startswith("("):
             for owner in classes:
                 found.append(NativeSymbol(path, token.line, tokens[number + 1].text, owner))
+
+
+def go_exports(found: list[NativeSymbol], path: str, source: str) -> None:
+    """cgo exports the function named by a `//export` line."""
+    lines: list[str] = source.split("\n")
+    for number in range(len(lines)):
+        line: str = lines[number].strip()
+        if line.startswith("//export Java_"):
+            found.append(NativeSymbol(path, number + 1, line[9:].strip(), ""))
 
 
 def _mangle(value: str) -> str:

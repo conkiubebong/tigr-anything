@@ -8,6 +8,8 @@ from anything.index.script_imports import add_script_imports, add_tigr_imports
 from anything.index.lang_imports import add_clike_imports
 from anything.index.links import add_link_edges
 from anything.index.calls import add_call_edges
+from anything.index.manifest import add_manifest_edges
+from anything.index.progress import Progress
 
 
 def _code_language(language: str) -> bool:
@@ -22,8 +24,15 @@ def extracts_imports(language: str) -> bool:
 
 
 def build_graph(inventory: ScanInventory) -> ProjectGraph:
+    """`build_graph_progress` without a progress file."""
+    silent: Progress = Progress()
+    return build_graph_progress(inventory, silent)
+
+
+def build_graph_progress(inventory: ScanInventory, progress: Progress) -> ProjectGraph:
     """One `workspace` node that CONTAINS a `file` or `asset` node per inventory file, plus
-    the IMPORTS edges of Go, Python, Rust, Tigr, JavaScript, TypeScript, Dart, Java, Kotlin, C#, C and C++, and the web and
+    the IMPORTS edges of Go, Python, Rust, Tigr, JavaScript, TypeScript, Dart, Java, Kotlin, C#, C and C++, the classes an
+    AndroidManifest.xml declares, and the web and
     cross-language relations of `anything.index.links`, and the symbols and `CALLS` of
     `anything.index.calls`. Build output is counted and left out; vendor
     files are listed with status `vendor` and never analyzed."""
@@ -94,5 +103,6 @@ def build_graph(inventory: ScanInventory) -> ProjectGraph:
     if len(clike_files) > 0:
         add_clike_imports(graph, clike_files, clike_languages, pubspecs, paths)
     add_link_edges(graph, inventory)
-    add_call_edges(graph, inventory)
+    add_manifest_edges(graph, inventory)
+    add_call_edges(graph, inventory, progress)
     return graph

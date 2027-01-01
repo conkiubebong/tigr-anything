@@ -1,0 +1,100 @@
+"""A call cycle too large for one packet is cut at its back edges: the caller is ported against
+a named stub, and the callee's packet owes replacing it."""
+
+from anything.analysis.graph import CondensedGraph, condense_dependencies
+from anything.portplan.model import Debt, Item, Plan
+
+MAX_CYCLE: int = 8
+
+
+def _stub(item: Item, used: set[str]) -> str:
+    cut: int = max(item.id.rfind("."), item.id.rfind(":"))
+    short: str = item.id[cut + 1:]
+    output: list[str] = []
+    for char in short:
+        keep: bool = (char >= "a" and char <= "z") or (char >= "A" and char <= "Z") or (char >= "0" and char <= "9")
+        output.append(char if keep else "_")
+    base: str = "stub_" + "".join(output)
+    name: str = base
+    number: int = 2
+    while name in used:
+        name = base + "_" + str(number)
+        number += 1
+    used.add(name)
+    return name
+
+
+def _neighbours(plan: Plan, position: int, inside: set[int]) -> list[int]:
+    """Types first, so that the back edges tend to be calls."""
+    output: list[int] = []
+    for kind in [True, False]:
+        for other in plan.items[position].deps:
+            if other in inside and (plan.items[other].kind == "type") == kind:
+                output.append(other)
+    return output
+
+
+def _walk(plan: Plan, members: list[int], back: list[int]) -> None:
+    """Append caller, callee pairs of every edge that returns to an item still being visited."""
+    inside: set[int] = set()
+    for position in members:
+        inside.add(position)
+    color: dict[int, int] = {}
+    for start in members:
+        if start in color:
+            continue
+        nodes: list[int] = [start]
+        edges: list[list[int]] = []
+        first: list[int] = _neighbours(plan, start, inside)
+        edges.append(first)
+        offsets: list[int] = [0]
+        color[start] = 1
+        while len(nodes) > 0:
+            top: int = len(nodes) - 1
+            node: int = nodes[top]
+            if offsets[top] == len(edges[top]):
+                color[node] = 2
+                nodes.pop()
+                edges.pop()
+                offsets.pop()
+                continue
+            other: int = edges[top][offsets[top]]
+            offsets[top] += 1
+            if other not in color:
+                color[other] = 1
+                nodes.append(other)
+                following: list[int] = _neighbours(plan, other, inside)
+                edges.append(following)
+                offsets.append(0)
+            elif color[other] == 1 and plan.items[other].kind == "function":
+                back.append(node)
+                back.append(other)
+
+
+def cut_cycles(plan: Plan) -> None:
+    graph_edges: list[list[int]] = []
+    for item in plan.items:
+        graph_edges.append(item.deps)
+    graph: CondensedGraph = condense_dependencies(graph_edges)
+    back: list[int] = []
+    for members in graph.components:
+        size: int = 0
+        for position in members:
+            size += plan.items[position].tokens
+        if len(members) > 1 and (size > plan.budget or len(members) > MAX_CYCLE):
+            ordered: list[int] = []
+            ordered.extend(members)
+            ordered.sort()
+            _walk(plan, ordered, back)
+    used: set[str] = set()
+    stubs: dict[int, str] = {}
+    for index in range(len(back) // 2):
+        caller: int = back[index * 2]
+        callee: int = back[index * 2 + 1]
+        if callee not in stubs:
+            stubs[callee] = _stub(plan.items[callee], used)
+        plan.items[caller].deps.remove(callee)
+        # The callee is ported after its caller, so that it can replace the stub there.
+        if caller not in plan.items[callee].deps:
+            plan.items[callee].deps.append(caller)
+        plan.debts.append(Debt(stubs[callee], caller, callee))

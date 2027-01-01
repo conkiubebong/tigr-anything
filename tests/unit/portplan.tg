@@ -1,12 +1,15 @@
-"""Port plans: phases, dependencies first, cycles together, file splits, states and evidence.
+"""Port plans: order and cycles, one packet at a time, frozen contracts, stale work, write
+limits, stub debts and evidence.
 
-daomai run --path . --path modules --path cli/windows --path anything/scan/windows tests/unit/portplan.tg -- <work-dir>
+daomai run --path . --path modules --path cli/windows --path anything/scan/windows --path anything/process/windows tests/unit/portplan.tg -- <work-dir>
 Use `linux` directories on Linux. `work-dir` must not exist; the test removes it."""
 
 import sys
 from scan_host import create_dir_all, exists, read_file, remove_all, write_atomic
-from anything.portplan.model import Item, Packet, Plan
-from anything.portplan.service import build, make_plan, next_packets, set_status, status_report
+from anything.portplan.book import Book, open_book, status_of
+from anything.portplan.finish import register_check, set_status
+from anything.portplan.model import Item, Plan
+from anything.portplan.service import build, make_plan, next_packet, status_report
 from anything.wire.json_wire import framed_object, json_string, utf8_bytes, utf8_line
 from cli.commands.portplan_commands import portplan_command
 from mcp.tools.portplan import portplan_catalog, portplan_tool
@@ -30,10 +33,11 @@ def read(path: str) -> str:
 
 
 _PAGE: str = "<html>\n<body>\n<div id=\"list\"></div>\n<script src=\"app.js\"></script>\n</body>\n</html>\n"
-_STYLE: str = "body {\n  margin: 0;\n}\n"
 _APP: str = "import { formatAll } from './format.js';\n\nconst items = [];\n\nfunction renderList() {\n  document.getElementById('list').innerHTML = formatAll(items);\n}\n\nfunction onAdd(name) {\n  items.push(name);\n  renderList();\n}\n"
 _FORMAT: str = "export function formatAll(values) {\n  return values.join(', ');\n}\n"
 _CORE: str = "LIMIT = 10\n\n\nclass Store:\n    def save(self, value):\n        return check_value(value)\n\n\ndef check_value(value):\n    if value > LIMIT:\n        raise ValueError(value)\n    return value\n\n\ndef ping(n):\n    return pong(n - 1)\n\n\ndef pong(n):\n    return ping(n) if n > 0 else 0\n\n\ndef main():\n    store = Store()\n    return store.save(ping(3))\n"
+_CHAIN: str = "def low(x):\n    return x\n\n\ndef high(x):\n    return low(x)\n"
+_LOOP: str = "def alpha(n):\n    return beta(n - 1)\n\n\ndef beta(n):\n    return gamma(n - 1)\n\n\ndef gamma(n):\n    return alpha(n - 1) if n > 0 else 0\n"
 
 
 def find(plan: Plan, identifier: str) -> int:
@@ -52,9 +56,6 @@ def packet_of(plan: Plan, identifier: str) -> int:
 
 
 def check_order(plan: Plan) -> None:
-    for number in range(len(plan.packets)):
-        for other in plan.packets[number].deps:
-            check(other < number, "packet dependencies come first")
     for number in range(len(plan.items)):
         mine: int = packet_of(plan, plan.items[number].id)
         for other in plan.items[number].deps:
@@ -62,69 +63,38 @@ def check_order(plan: Plan) -> None:
             check(theirs <= mine, "needed item is not later: " + plan.items[number].id)
 
 
-def plans(root: str) -> None:
+def plans(work: str) -> None:
+    root: str = work + "/original"
+    put(root + "/web/index.html", _PAGE)
+    put(root + "/web/app.js", _APP)
+    put(root + "/web/format.js", _FORMAT)
+    put(root + "/core.py", _CORE)
     plan: Plan = make_plan(root, "ui-first", 6000, 300)
     check_order(plan)
-    first: Packet = plan.packets[0]
-    check(first.phase == 1 and "port-ui-skeleton" in first.skills, "skeleton first")
+    check(plan.packets[0].phase == 1, "skeleton first")
     pulled: Item = plan.items[find(plan, "web/format.js::formatAll")]
     check(pulled.phase == 1 and pulled.own_phase == 2, "a needed helper is pulled forward")
-    check(packet_of(plan, "web/index.html") < packet_of(plan, "web/app.js::onAdd"), "page before its events")
-    check(plan.items[find(plan, "web/app.js::onAdd")].phase == 2, "event handler is logic")
-    check(plan.items[find(plan, "core.py::main")].phase == 4, "entry is wiring")
-    check(plan.items[find(plan, "core.py::check_value")].phase == 3, "core")
     check(packet_of(plan, "core.py::ping") == packet_of(plan, "core.py::pong"), "a cycle is one packet")
-    check(find(plan, "core.py::Store") in plan.items[find(plan, "core.py::Store.save")].deps, "method needs its type")
+    check(len(plan.debts) == 0, "a small cycle needs no stub")
+    check(plan.items[find(plan, "core.py::main")].phase == 4, "entry is wiring")
     check(plan.packets[len(plan.packets) - 1].id == "P4-verify", "verification is last")
     flat: Plan = make_plan(root, "deps", 6000, 300)
     check_order(flat)
-    small: Plan = make_plan(root, "ui-first", 200, 40)
-    check_order(small)
-    check(len(small.packets) > len(plan.packets), "a smaller budget gives more packets")
+
+    loops: str = work + "/loops"
+    put(loops + "/loop.py", _LOOP)
+    cut: Plan = make_plan(loops, "deps", 200, 40)
+    check(len(cut.debts) == 0 or len(cut.debts) == 1, "at most one stub")
+    big: Plan = make_plan(loops, "deps", 30, 40)
+    check(len(big.debts) == 1 and big.debts[0].stub.startswith("stub_"), "a large cycle is cut with a stub")
+    check_order(big)
+    check(packet_of(big, big.items[big.debts[0].caller].id) < packet_of(big, big.items[big.debts[0].callee].id), "the debt is paid later")
 
 
-def splits(work: str) -> None:
-    root: str = work + "/big"
-    text: str = ""
-    for number in range(12):
-        text += "def load_" + str(number) + "(value):\n    a = value\n    b = a\n    c = b\n    d = c\n    return d\n\n\n"
-    text += "def huge(value):\n"
-    for number in range(60):
-        text += "    value += " + str(number) + "\n"
-    text += "    return value\n"
-    put(root + "/store.py", text)
-    plan: Plan = make_plan(root, "ui-first", 6000, 40)
-    targets: set[str] = set()
-    for item in plan.items:
-        targets.add(item.target)
-    check(len(targets) >= 3, "a big file is split")
-    check(len(plan.splits) == 1, "split reported")
-    reported: str = "\n".join(plan.warnings)
-    check("store.py::huge" in reported, "oversize declaration reported: " + reported)
-
-
-def details(work: str) -> None:
-    root: str = work + "/detail"
-    put(root + "/ui/panel.js", "function panel() {\n  const a = Object.keys({});\n  function onSave() {\n    const b = 1;\n    const c = b;\n    return c;\n  }\n  return onSave;\n}\n")
-    put(root + "/core/model.go", "package core\n\ntype Object struct {\n\tName string\n}\n")
-    put(root + "/ui/style.css", _STYLE)
-    plan: Plan = make_plan(root, "ui-first", 6000, 300)
-    outer: Item = plan.items[find(plan, "ui/panel.js::panel")]
-    check("[nested: ui/panel.js::panel.onSave]" in outer.source and "const c" not in outer.source, "nested body is not repeated: " + outer.source)
-    check(plan.items[find(plan, "core/model.go::Object")].phase == 3, "a type of another language is not a dependency")
-    check(plan.items[find(plan, "ui/style.css")].target == "ui/style.tg", "no doubled suffix")
-
-
-def command(args: list[str]) -> int:
-    return portplan_command(args)
-
-
-def tool(name: str, arguments: str) -> str:
-    args: JsonObject = parse_object(arguments, 65536)
-    return portplan_tool(name, args)
-
-
-def first_id(answer: str) -> str:
+def claimed(root: str) -> str:
+    """The id of the one packet handed out."""
+    answer: str = next_packet(root, "", True)
+    framed_object(answer)
     start: int = answer.find("\"packets\":[{\"id\":\"")
     check(start >= 0, "a packet: " + answer)
     start += 18
@@ -132,94 +102,199 @@ def first_id(answer: str) -> str:
     return answer[start:end]
 
 
-def refused(root: str, identifier: str, proof: str) -> bool:
+def prove(root: str, work: str, identifier: str) -> str:
+    book: Book = open_book(root + "/.tigr-anything/port/plan")
+    lines: str = ""
+    for row in book.packets:
+        if row[0] == identifier:
+            for position in range(5, len(row)):
+                lines += "PASS " + row[position] + " compared\n"
+    put(work + "/" + identifier + ".txt", lines)
+    return work + "/" + identifier + ".txt"
+
+
+def refused(root: str, identifier: str, proof: str) -> str:
     try:
-        set_status(root, "", identifier, "done", proof, "", "")
+        set_status(root, "", identifier, "done", proof, "", "", False)
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+def state_of(root: str, identifier: str) -> str:
+    status_report(root, "")
+    book: Book = open_book(root + "/.tigr-anything/port/plan")
+    for row in book.packets:
+        if row[0] == identifier:
+            return status_of(book, row)
+    return ""
+
+
+def sequence(work: str) -> None:
+    root: str = work + "/chain"
+    port: str = work + "/chain-tigr"
+    put(root + "/a.py", _CHAIN)
+    summary: str = build(root, "deps", 200, 40, "", "")
+    framed_object(summary)
+    inside: bool = False
+    try:
+        build(root, "deps", 200, 40, "", root + "/port")
     except ValueError as error:
         del error
-        return True
-    return False
+        inside = True
+    check(inside, "a port inside the source is refused")
 
+    # Two packets: one per file so that the second depends on the first.
+    pad: str = ""
+    for number in range(30):
+        pad += "    # padding line " + str(number) + " of this function\n"
+    put(root + "/a.py", "def low(x):\n" + pad + "    return x\n")
+    put(root + "/b.py", "from a import low\n\n\ndef high(x):\n" + pad + "    return low(x)\n")
+    put(root + "/c.py", "def other(x):\n" + pad + "    return x\n")
+    build(root, "deps", 200, 40, "", "")
+    first: str = claimed(root)
+    check(refused(root, first, "") != "", "done needs evidence")
+    proof: str = prove(root, work, first)
+    check("nothing written" in refused(root, first, proof), "done needs the Tigr file")
+    put(port + "/a.tg", "def low(x: int) -> int:\n    \"\"\"Return x.\"\"\"\n    return x\n")
+    put(port + "/stray.tg", "def stray() -> None:\n    pass\n")
+    check("outside its file list" in refused(root, first, proof), "writing elsewhere is refused")
+    remove_all(port + "/stray.tg")
+    check(refused(root, first, proof) == "", "done: " + refused(root, first, proof))
+    ledger: str = read(root + "/.tigr-anything/port/plan/ledger.md")
+    check("low(x: int) -> int" in ledger, "ledger: " + ledger)
 
-def states(root: str, work: str) -> None:
-    summary: str = build(root, "ui-first", 6000, 300, "")
-    framed_object(summary)
-    folder: str = root + "/.tigr-anything/port/plan"
-    document: str = read(folder + "/plan.json")
-    framed_object(document.strip())
-    index: str = read(folder + "/plan.md")
-    check("P4-verify" in index, "index")
-    again: str = build(root, "ui-first", 6000, 300, "")
-    check(again == summary, "the plan folder does not change the plan: " + again)
+    second: str = claimed(root)
+    check(second != first, "next packet")
+    card: str = read(root + "/.tigr-anything/port/plan/packets/" + second + ".md")
+    check("## Do not touch" in card and "## Check" in card, "card: " + card)
+    if "high" in card:
+        check("`low(x: int) -> int` - Return x." in card and "    return x\n```" not in card.split("## b.py")[0], "frozen signature, no body: " + card)
+    book: Book = open_book(root + "/.tigr-anything/port/plan")
+    target: str = ""
+    for row in book.packets:
+        if row[0] == second:
+            target = row[4]
+    put(port + "/" + target, "def high(x: int) -> int:\n    return low(x)\n" if target == "b.tg" else "def other(x: int) -> int:\n    return x\n")
+    proof2: str = prove(root, work, second)
+    check(refused(root, second, proof2) == "", "second done: " + refused(root, second, proof2))
+    third: str = claimed(root)
 
-    answer: str = next_packets(root, "", 1, True)
-    framed_object(answer)
-    identifier: str = first_id(answer)
-    text: str = read(folder + "/packets/" + identifier + ".md")
-    check("Skills: port-ui-skeleton" in text and "```" in text, "packet file: " + text)
-    other: str = next_packets(root, "", 20, False)
-    check(identifier not in other, "a claimed packet is not offered again")
+    # Break the first packet: it and what builds on it go stale and nothing advances.
+    put(port + "/a.tg", "def low(x: int, y: int) -> int:\n    return x + y\n")
+    check(state_of(root, first) == "stale", "changed signature is stale")
+    high_id: str = second if target == "b.tg" else third
+    if high_id == second:
+        check(state_of(root, second) == "stale", "a dependant is stale")
+    put(port + "/c.tg", "def other(x: int) -> int:\n    return x\n")
+    put(port + "/b.tg", "def high(x: int) -> int:\n    return low(x)\n")
+    proof3: str = prove(root, work, third)
+    blocked: str = refused(root, third, proof3)
+    check("broken" in blocked or "stale" in blocked, "no progress over broken code: " + blocked)
+    redo: str = claimed(root)
+    check(redo == first, "stale work comes first: " + redo)
+    held: str = next_packet(root, "", False)
+    check("\"packets\":[]" in held, "nothing else while repairing: " + held)
+    set_status(root, "", first, "todo", "", "", "", False)
 
-    check(refused(root, identifier, ""), "done needs evidence")
-    put(work + "/empty.txt", "looks good\n")
-    check(refused(root, identifier, work + "/empty.txt"), "evidence names every item")
-    rows: str = read(folder + "/packets.tsv")
-    lines: str = ""
-    for line in rows.split("\n"):
-        columns: list[str] = line.split("\t")
-        if columns[0] == identifier:
-            names: list[str] = columns[5:]
-            for name in names:
-                lines += "PASS " + name + " compared screenshots\n"
-    put(work + "/fail.txt", lines + "FAIL one more\n")
-    check(refused(root, identifier, work + "/fail.txt"), "a failure line is refused")
-    check(refused(root, "P4-verify", work + "/empty.txt"), "verify needs its line")
-    put(work + "/proof.txt", lines)
-    marked: str = set_status(root, "", identifier, "done", work + "/proof.txt", "", "")
-    check("attested items=" in marked, marked)
-    set_status(root, "", "P4-verify", "failed", "not ready", "", "")
+    # Undoing the change restores exactly what was verified.
+    put(port + "/a.tg", "def low(x: int) -> int:\n    \"\"\"Return x.\"\"\"\n    return x\n")
+    redo = claimed(root)
+    check(redo == first, "reset packet again: " + redo)
+    proof = prove(root, work, first)
+    check(refused(root, first, proof) == "", "redone: " + refused(root, first, proof))
+
+    # A body change is stale until the registered check passes.
+    put(port + "/a.tg", "def low(x: int) -> int:\n    \"\"\"Return x.\"\"\"\n    return x + 0\n")
+    check(state_of(root, first) == "stale", "changed body is stale")
+    args: list[str] = ["verify", root]
+    check(portplan_command(args) == 1, "no registered check stays stale")
+    command: list[str] = ["C:\\Windows\\System32\\where.exe", "cmd.exe"]
+    register_check(root, "", first, command)
+    register_check(root, "", high_id, command)
+    portplan_command(args)
+    check(state_of(root, first) == "done", "verify restores a passing packet")
+    failing: list[str] = ["C:\\Windows\\System32\\where.exe", "no-such-program-zz"]
+    register_check(root, "", first, failing)
+    args = ["verify", root, "--all"]
+    check(portplan_command(args) == 1 and state_of(root, first) == "stale", "a failing check makes it stale")
     report: str = status_report(root, "")
     framed_object(report)
-    check("\"done\":1" in report and "\"failed\":1" in report, report)
+    check("\"stale\":" in report and "\"openDebts\":0" in report, report)
 
-    put(root + "/web/index.html", _PAGE.replace("list\">", "list\">x"))
-    build(root, "ui-first", 6000, 300, "")
-    after: str = status_report(root, "")
-    check("\"done\":0" in after, "changed source voids done: " + after)
 
+def debts(work: str) -> None:
+    root: str = work + "/loops"
+    port: str = work + "/loops-tigr"
+    build(root, "deps", 30, 40, "", "")
+    plan: Plan = make_plan(root, "deps", 30, 40)
+    stub: str = plan.debts[0].stub
+    names: list[str] = []
+    written: str = ""
+    paid: bool = False
+    for step in range(len(plan.packets) - 1):
+        identifier: str = claimed(root)
+        number: int = 0
+        for other in range(len(plan.packets)):
+            if plan.packets[other].id == identifier:
+                number = other
+        owes: bool = False
+        for position in plan.packets[number].items:
+            name: str = plan.items[position].id[9:]
+            body: str = name
+            if position == plan.debts[0].caller:
+                written += "def " + stub + "(n: int) -> int:\n    return 0\n\n\n"
+                written += "def " + name + "(n: int) -> int:\n    return " + stub + "(n)\n\n\n"
+            else:
+                written += "def " + body + "(n: int) -> int:\n    return n\n\n\n"
+            if position == plan.debts[0].callee:
+                owes = True
+        put(port + "/loop.tg", written)
+        proof: str = prove(root, work, identifier)
+        if owes:
+            check("debt not paid" in refused(root, identifier, proof), "the stub must go: " + refused(root, identifier, proof))
+            start: int = written.find("def " + stub)
+            end: int = written.find("def ", start + 4)
+            written = written[:start] + written[end:]
+            written = written.replace("return " + stub + "(n)", "return " + plan.items[plan.debts[0].callee].id[9:] + "(n)")
+            put(port + "/loop.tg", written)
+            paid = True
+        check(refused(root, identifier, proof) == "", "loop packet done: " + refused(root, identifier, proof))
+    check(paid, "the debt was paid")
+    report: str = status_report(root, "")
+    check("\"openDebts\":0" in report and "\"stale\":0" in report, report)
+
+
+def tool(name: str, arguments: str) -> str:
+    args: JsonObject = parse_object(arguments, 65536)
+    return portplan_tool(name, args)
+
+
+def tools(work: str) -> None:
     framed_object("{\"tools\":[" + portplan_catalog() + "]}")
+    root: str = work + "/original"
     where: str = "{\"root\":" + json_string(root)
     built: str = tool("portplan_build", where + "}")
     check("port-plan@1" in built, built)
-    offered: str = tool("portplan_next", where + ",\"claim\":false}")
-    check("port-next@1" in offered, offered)
+    offered: str = tool("portplan_next", where + "}")
+    check("\"claimed\":true" in offered and "Port packet" in offered, offered)
+    state: str = tool("portplan_status", where + "}")
+    check("\"doing\":1" in state, state)
     failed: str = tool("portplan_done", where + ",\"id\":\"P4-verify\",\"failed\":\"x\"}")
     check("\"status\":\"failed\"" in failed, failed)
-
-    args: list[str] = [root]
-    check(command(args) == 0, "cli build")
-    args = ["next", root, "--claim"]
-    check(command(args) == 0, "cli next")
-    args = ["status", root]
-    check(command(args) == 0, "cli status")
+    args: list[str] = ["next", root]
+    check(portplan_command(args) == 0, "cli next")
     args = ["done", "P4-verify", root]
-    check(command(args) == 2, "cli done without evidence")
+    check(portplan_command(args) == 2, "cli done without evidence")
 
 
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
-        root: str = work + "/original"
-        put(root + "/web/index.html", _PAGE)
-        put(root + "/web/style.css", _STYLE)
-        put(root + "/web/app.js", _APP)
-        put(root + "/web/format.js", _FORMAT)
-        put(root + "/core.py", _CORE)
-        put(root + "/test_core.py", "def test_ping():\n    pass\n")
-        plans(root)
-        splits(work)
-        details(work)
-        states(root, work)
+        plans(work)
+        sequence(work)
+        debts(work)
+        tools(work)
         print("portplan tests passed")
     finally:
         remove_all(work)

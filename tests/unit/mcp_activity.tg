@@ -1,0 +1,87 @@
+"""The MCP activity log: which files and symbols each tool call touched.
+
+daomai run --path . --path modules --path mcp/windows --path cli/windows --path anything/scan/windows tests/unit/mcp_activity.tg -- <work-dir>
+Use `linux` directories on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from activity_host import write_range
+from scan_host import create_dir_all, exists, read_file, remove_all, write_atomic
+from anything.wire.json_wire import framed_object, json_string, utf8_bytes, utf8_line
+from mcp.session import McpSession
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def put(path: str, text: str) -> None:
+    create_dir_all(path[:path.rfind("/")])
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def read(path: str) -> str:
+    data: list[int] = read_file(path)
+    return utf8_line(data)
+
+
+def call(session: McpSession, tool: str, arguments: str) -> str:
+    return session.handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}")
+
+
+def main(work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    try:
+        root: str = work + "/project"
+        put(root + "/src/a.py", "def helper():\n    return \"SECRET_BODY\"\n\n\ndef top():\n    return helper()\n")
+        put(root + "/.env", "TOKEN=1\n")
+        session: McpSession = McpSession()
+        session.handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"tester\",\"version\":\"1\"}}}")
+        session.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        where: str = "{\"root\":" + json_string(root)
+        log: str = root + "/.tigr-anything/activity.jsonl"
+
+        answer: str = call(session, "symbol_context", where + ",\"id\":\"src/a.py::top\"}")
+        check("helper" in answer, answer)
+        line: str = read(log)
+        framed_object(line.strip())
+        check("\"agent\":\"tester\"" in line and "\"kind\":\"read\"" in line and "\"schema\":\"tigr-anything/activity@1\"" in line, line)
+        check("{\"file\":\"src/a.py\",\"symbol\":\"top\",\"line\":0}" in line, line)
+        check("SECRET_BODY" not in line and work not in line, "no code, no absolute path: " + line)
+        call(session, "project_scan", where + "}")
+        check(".env" not in read(log), "secret files are not named")
+
+        call(session, "portplan_build", where + "}")
+        offered: str = call(session, "portplan_next", where + "}")
+        check("Port packet" in offered, offered)
+        lines: str = read(log)
+        parts: list[str] = lines.strip().split("\n")
+        last: str = parts[len(parts) - 1]
+        framed_object(last)
+        check("\"tool\":\"portplan_next\"" in last and "\"kind\":\"write\"" in last and "\"symbol\":\"helper\"" in last, last)
+
+        broken: str = call(session, "symbol_context", where + ",\"id\":\"src/none.py::x\"}")
+        check("isError" in broken, broken)
+
+        filler: list[int] = []
+        for number in range(2097100):
+            filler.append(32)
+        write_range(log, 0, filler)
+        call(session, "project_summary", where + "}")
+        check(exists(root + "/.tigr-anything/activity.1.jsonl"), "rotated")
+        fresh: str = read(log)
+        framed_object(fresh.strip())
+
+        # A log that cannot be written leaves the call as it was.
+        other: str = work + "/blocked"
+        put(other + "/b.py", "def f():\n    return 1\n")
+        put(other + "/.tigr-anything", "a file, not a directory")
+        answer = call(session, "symbol_context", "{\"root\":" + json_string(other) + ",\"id\":\"b.py::f\"}")
+        check("\"result\"" in answer and "isError" not in answer, answer)
+        print("mcp activity tests passed")
+    finally:
+        remove_all(work)
+
+
+main(sys.argv[len(sys.argv) - 1])

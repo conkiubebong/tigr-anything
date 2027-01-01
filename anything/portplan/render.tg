@@ -2,6 +2,7 @@
 `packets.tsv`, which `next` and `done` read."""
 
 from scan_host import create_dir_all, exists, read_dir, remove_file, write_atomic, DirEntry
+from anything.portplan.book import Book
 from anything.portplan.model import Item, Packet, Plan, phase_name
 from anything.wire.json_wire import json_string, utf8_bytes
 
@@ -35,29 +36,42 @@ def _short(item: Item) -> str:
     return line[5:] if line.startswith("sig: ") else line
 
 
+def _facts(item: Item) -> str:
+    parts: list[str] = []
+    for line in item.card.split("\n"):
+        if line.startswith("writes:") or line.startswith("io:") or line.startswith("raises:"):
+            parts.append(line)
+    return "; ".join(parts)
+
+
 def _packet_text(plan: Plan, packet: Packet) -> str:
+    """The card of one packet: do, do not touch, already there, check, then the sources."""
     deps: list[str] = _ids(plan, packet.deps)
     lines: list[str] = ["# " + packet.id + ": " + phase_name(packet.phase) + ", level " + str(packet.level)]
     lines.append("Skills: " + ", ".join(packet.skills))
     lines.append("Depends on: " + (", ".join(deps) if len(deps) > 0 else "none"))
+    lines.append("")
+    lines.append("## Do")
+    for position in packet.items:
+        item: Item = plan.items[position]
+        lines.append("- port " + item.id + " -> " + item.target)
+    if len(packet.items) == 0:
+        lines.append("- wire the entry points together and run the whole observation checklist")
+    for debt in plan.debts:
+        if debt.caller in packet.items:
+            lines.append("- " + plan.items[debt.callee].id + " is not ported yet: declare `" + debt.stub + "` with the signature `" + _short(plan.items[debt.callee]) + "` in Tigr, raising ValueError(\"" + debt.stub + "\"), and call it")
+        if debt.callee in packet.items:
+            lines.append("- pay the debt: in " + plan.items[debt.caller].target + " replace every `" + debt.stub + "` with your function and delete the stub, keeping all signatures")
+    lines.append("")
+    lines.append("## Do not touch")
     if len(packet.targets) > 0:
-        lines.append("Write: " + ", ".join(packet.targets))
-    lines.append("Check: " + _check(packet.phase))
-    lines.append("Done: `port-plan done " + packet.id + " <root> --evidence FILE`, FILE holding one `PASS <item-id> <how checked>` line per item" + (" (`PASS verify ...`)" if len(packet.items) == 0 else "") + ", or --reference/--candidate recordings.")
-    inside: set[int] = set()
-    for position in packet.items:
-        inside.add(position)
-    needed: list[int] = []
-    for position in packet.items:
-        for other in plan.items[position].deps:
-            if other not in inside and other not in needed:
-                needed.append(other)
-    if len(needed) > 0:
-        lines.append("")
-        lines.append("Already ported, call these:")
-        for other in needed:
-            item: Item = plan.items[other]
-            lines.append("- " + item.target + " `" + _short(item) + "` (from " + item.id + ")")
+        lines.append("Write only " + ", ".join(packet.targets) + " (tests and PORT_DEVIATIONS.md are free).")
+    lines.append("Finished declarations and the signatures below are frozen: add code, never change them.")
+    lines.append("")
+    lines.append("<!-- contracts -->")
+    lines.append("## Already there and how to check: written by `port-plan next`")
+    lines.append("<!-- /contracts -->")
+    lines.append("Done: `port-plan done " + packet.id + " <root> --evidence FILE` with one `PASS <item-id> <how checked>` line per item" + (" (`PASS verify ...`)" if len(packet.items) == 0 else "") + "; add `MAP <item-id> <tigr-name>` when the name differs.")
     for position in packet.items:
         item: Item = plan.items[position]
         lines.append("")
@@ -71,6 +85,44 @@ def _packet_text(plan: Plan, packet: Packet) -> str:
             lines.append(fence)
             lines.append(item.source)
             lines.append(fence)
+    return "\n".join(lines) + "\n"
+
+
+def contracts_section(book: Book, row: list[str], command: list[str]) -> str:
+    """What a packet may call, with the frozen signatures, and how it is checked."""
+    lines: list[str] = ["## Already there, call as written"]
+    inside: set[str] = set()
+    for position in range(5, len(row)):
+        inside.add(row[position])
+    seen: set[str] = set()
+    for identifier in inside:
+        if identifier not in book.items:
+            continue
+        entry: list[str] = book.items[identifier]
+        for number in range(5, len(entry)):
+            need: str = entry[number]
+            if need in inside or need in seen:
+                continue
+            seen.add(need)
+    needed: list[str] = []
+    for need in seen:
+        needed.append(need)
+    needed.sort()
+    for need in needed:
+        if need in book.contracts:
+            frozen: list[str] = book.contracts[need]
+            about: str = " - " + frozen[7] if frozen[7] != "" else ""
+            lines.append("- " + frozen[2] + " `" + frozen[4] + "`" + about + " (was " + need + ")")
+        elif need in book.items:
+            lines.append("- " + book.items[need][2] + " (not frozen yet, was " + need + ")")
+    if len(needed) == 0:
+        lines.append("- nothing")
+    lines.append("")
+    lines.append("## Check")
+    phase: str = row[1]
+    lines.append(_check(int(phase)))
+    if len(command) > 0:
+        lines.append("Registered command, run by `done` and `verify`: `" + " ".join(command) + "`")
     return "\n".join(lines) + "\n"
 
 
@@ -143,7 +195,10 @@ def _json(plan: Plan, folder: str) -> str:
 def _index(plan: Plan) -> str:
     lines: list[str] = ["# Port plan (" + plan.order + ")"]
     lines.append(str(function_count(plan)) + " functions, " + str(len(plan.items)) + " items, " + str(len(plan.packets)) + " packets, about " + str(token_count(plan)) + " source tokens; budget " + str(plan.budget) + " per packet.")
-    lines.append("Packets of one level are independent and may run in parallel when they write different files.")
+    lines.append("Work one packet at a time: `port-plan next <root> --claim`, give its `prompt` to the agent, then `port-plan done`.")
+    lines.append("Port directory: " + plan.port)
+    if len(plan.debts) > 0:
+        lines.append(str(len(plan.debts)) + " stubs cut call cycles too large for one packet; each is a debt in ledger.md.")
     lines.append("Phases and calls come from lexical reading: callbacks passed by name and dynamic calls are not dependencies.")
     lines.append("")
     lines.append("| packet | level | items | tokens | depends | write |")
@@ -188,6 +243,28 @@ def _table(plan: Plan) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _items(plan: Plan) -> str:
+    lines: list[str] = []
+    for item in plan.items:
+        columns: list[str] = [item.id, item.kind, item.target, _short(item), _facts(item)]
+        for other in item.deps:
+            columns.append(plan.items[other].id)
+        lines.append("\t".join(columns))
+    return "\n".join(lines) + "\n"
+
+
+def _debt_table(plan: Plan) -> str:
+    packet_of: dict[int, str] = {}
+    for packet in plan.packets:
+        for position in packet.items:
+            packet_of[position] = packet.id
+    lines: list[str] = []
+    for debt in plan.debts:
+        columns: list[str] = [debt.stub, plan.items[debt.caller].id, plan.items[debt.callee].id, packet_of[debt.caller], packet_of[debt.callee]]
+        lines.append("\t".join(columns))
+    return "\n".join(lines) + "\n"
+
+
 def write_plan(plan: Plan, folder: str) -> None:
     """Replace the plan files in `folder`; recorded packet states are kept."""
     create_dir_all(folder + "/packets")
@@ -204,3 +281,8 @@ def write_plan(plan: Plan, folder: str) -> None:
     _put(folder + "/plan.json", document)
     table: str = _table(plan)
     _put(folder + "/packets.tsv", table)
+    items: str = _items(plan)
+    _put(folder + "/items.tsv", items)
+    debts: str = _debt_table(plan)
+    _put(folder + "/debts.tsv", debts)
+    _put(folder + "/config.tsv", "port\t" + plan.port + "\n")

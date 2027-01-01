@@ -1,0 +1,168 @@
+"""The fields of a Java class or the properties of a Kotlin class, with their annotations."""
+
+from anything.analysis.link.lexer import Token, IDENT, PUNCT, is_ident, is_punct, closing
+from anything.sql.classes import Annotation, ClassInfo, angle_end, split_list, annotation_at
+from anything.sql.model import SqlFile
+
+_INTEGERS: list[str] = ["int", "long", "short", "byte", "boolean", "char", "Integer", "Long", "Short", "Byte", "Boolean", "Character", "Int"]
+
+
+class Field:
+    name: str
+    type: str
+    line: int
+    annotations: list[Annotation]
+
+    def __init__(self, name: str, type: str, line: int) -> None:
+        self.name = name
+        self.type = type
+        self.line = line
+        self.annotations = []
+
+
+def sql_type(source: str) -> str:
+    """The SQLite affinity Room gives a field type, or "" when a converter decides."""
+    bare: str = source.replace("?", "")
+    if bare == "String":
+        return "TEXT"
+    if bare in _INTEGERS:
+        return "INTEGER"
+    if bare in ["float", "double", "Float", "Double"]:
+        return "REAL"
+    if bare in ["byte[]", "ByteArray"]:
+        return "BLOB"
+    return ""
+
+
+def _type_text(tokens: list[Token], start: int, end: int) -> str:
+    parts: list[str] = []
+    for number in range(start, end):
+        parts.append(tokens[number].text)
+    return "".join(parts)
+
+
+def _java_fields(tokens: list[Token], body: int) -> list[Field]:
+    fields: list[Field] = []
+    end: int = closing(tokens, body)
+    cursor: int = body + 1
+    annotations: list[Annotation] = []
+    while cursor < end:
+        if is_punct(tokens, cursor, "@"):
+            cursor = annotation_at(tokens, cursor, annotations)
+            continue
+        # one member: up to `;` or its block
+        start: int = cursor
+        call: bool = False
+        assigned: int = -1
+        while cursor < end and not is_punct(tokens, cursor, ";"):
+            if is_punct(tokens, cursor, "{"):
+                cursor = closing(tokens, cursor)
+                if assigned < 0:
+                    break
+            elif is_punct(tokens, cursor, "("):
+                call = call or assigned < 0
+                cursor = closing(tokens, cursor)
+            elif is_punct(tokens, cursor, "=") and assigned < 0:
+                assigned = cursor
+            cursor += 1
+        stop: int = assigned if assigned >= 0 else cursor
+        skip: bool = call or is_punct(tokens, cursor, "}")
+        first: int = start
+        while first < stop and tokens[first].kind == IDENT and tokens[first].text in ["public", "private", "protected", "final", "volatile", "static", "transient"]:
+            skip = skip or tokens[first].text == "static" or tokens[first].text == "transient"
+            first += 1
+        if not skip and stop - first >= 2:
+            name_at: int = first + 1
+            while name_at < stop and not (tokens[name_at].kind == IDENT and (name_at + 1 >= stop or is_punct(tokens, name_at + 1, ",") or is_punct(tokens, name_at + 1, "["))):
+                name_at += 1
+            if name_at < stop:
+                kind: str = _type_text(tokens, first, name_at)
+                field: Field = Field(tokens[name_at].text, kind, tokens[name_at].line)
+                field.annotations = annotations
+                fields.append(field)
+                more: int = name_at + 1
+                while more + 1 < stop and is_punct(tokens, more, ","):
+                    extra: Field = Field(tokens[more + 1].text, kind, tokens[more + 1].line)
+                    fields.append(extra)
+                    more += 2
+        annotations = []
+        cursor += 1
+    return fields
+
+
+def _kotlin_property(tokens: list[Token], number: int, end: int, annotations: list[Annotation], fields: list[Field]) -> None:
+    """`number` is at val/var; `name : Type` follows."""
+    at: int = number + 1
+    if at >= end or tokens[at].kind != IDENT:
+        return
+    kind: str = ""
+    cursor: int = at + 1
+    if is_punct(tokens, cursor, ":"):
+        cursor += 1
+        first: int = cursor
+        while cursor < end and (tokens[cursor].kind == IDENT or is_punct(tokens, cursor, ".")):
+            cursor += 1
+            if is_punct(tokens, cursor, "<"):
+                cursor = angle_end(tokens, cursor) + 1
+            if not is_punct(tokens, cursor, "."):
+                break
+        if is_punct(tokens, cursor, "?"):
+            cursor += 1
+        kind = _type_text(tokens, first, cursor)
+    if is_ident(tokens, cursor, "get") or is_ident(tokens, cursor, "by"):
+        return
+    field: Field = Field(tokens[at].text, kind, tokens[at].line)
+    field.annotations = annotations
+    fields.append(field)
+
+
+def _kotlin_fields(tokens: list[Token], info: ClassInfo) -> list[Field]:
+    fields: list[Field] = []
+    if info.constructor >= 0:
+        end: int = closing(tokens, info.constructor)
+        starts: list[int] = split_list(tokens, info.constructor + 1, end)
+        for start in starts:
+            annotations: list[Annotation] = []
+            cursor: int = start
+            while cursor < end:
+                if is_punct(tokens, cursor, "@"):
+                    cursor = annotation_at(tokens, cursor, annotations)
+                    continue
+                if is_ident(tokens, cursor, "val") or is_ident(tokens, cursor, "var"):
+                    _kotlin_property(tokens, cursor, end, annotations, fields)
+                    break
+                if is_punct(tokens, cursor, ",") or is_punct(tokens, cursor, ":"):
+                    break
+                cursor += 1
+    if info.body >= 0:
+        end: int = closing(tokens, info.body)
+        cursor: int = info.body + 1
+        annotations: list[Annotation] = []
+        override: bool = False
+        while cursor < end:
+            if is_punct(tokens, cursor, "@"):
+                cursor = annotation_at(tokens, cursor, annotations)
+                continue
+            if is_punct(tokens, cursor, "{") or is_punct(tokens, cursor, "("):
+                cursor = closing(tokens, cursor) + 1
+                annotations = []
+                continue
+            if is_ident(tokens, cursor, "override"):
+                override = True
+            elif is_ident(tokens, cursor, "val") or is_ident(tokens, cursor, "var"):
+                if not override or len(annotations) > 0:
+                    _kotlin_property(tokens, cursor, end, annotations, fields)
+                annotations = []
+                override = False
+            cursor += 1
+    return fields
+
+
+def fields_of(source: SqlFile, info: ClassInfo) -> list[Field]:
+    tokens: list[Token] = source.tokens
+    if source.language == "kotlin":
+        return _kotlin_fields(tokens, info)
+    empty: list[Field] = []
+    if info.body < 0:
+        return empty
+    return _java_fields(tokens, info.body)

@@ -32,6 +32,8 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Call graph, port cards, port order, status and original-to-port match | CLI `card`, MCP `port_card`, `port_next` | `anything/calls/`, `anything/card/`, `cli/commands/card_commands.tg` |
 | Web layout capture, DaoMaiUI generation and layout diff (Windows) | CLI `ui` | `anything/ui/`, `cli/commands/ui_commands.tg`, `cli/*/ui_host.tg` |
 | Entry files by kind, project map with Mermaid diagram and "where is X" table | CLI `entries`, `map`; MCP `project_entries`, `project_map` | `anything/entry/`, `anything/map/`, `cli/commands/entry_commands.tg` |
+| Android layout/resource port cards with code bindings and coverage (no Compose) | CLI `ui spec --android` | `anything/android/` |
+| SQL schema and the code that queries each table | CLI `sql` | `anything/sql/`, `cli/commands/sql_commands.tg` |
 | Phased port plan: work packets per function group, target file split, claim/done state | CLI `port-plan`; MCP tools | `anything/portplan/`, `cli/commands/portplan_commands.tg` |
 | Links between projects through listen/connect ports and HTTP routes | CLI `workspace`; MCP `workspace_links` | `anything/workspace/`, `cli/commands/workspace_commands.tg` |
 | Secret files known by name (`secrets/`, keys, `.env*`): scan lists them and never opens them; every other reader skips them, and one asked for by name is refused | `anything.scan.classify.is_sensitive`, `require_readable` | `anything/scan/classify.tg` |

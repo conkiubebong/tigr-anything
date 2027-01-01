@@ -1,0 +1,221 @@
+"""res/values, drawables and colour lists of a project, and reference resolution."""
+
+from anything.android.xml import XmlDoc, XmlNode, xml_parse
+
+
+class ResStyle:
+    parent: str
+    names: list[str]
+    values: list[str]
+    where: str
+
+    def __init__(self, parent: str, where: str) -> None:
+        self.parent = parent
+        self.names = []
+        self.values = []
+        self.where = where
+
+
+class Resources:
+    """`values` is keyed `type/name`; `night` holds the values-night overrides."""
+    values: dict[str, str]
+    night: dict[str, str]
+    styles: dict[str, ResStyle]
+    drawables: dict[str, str]
+    theme: str                  # style named by the manifest's application
+    refs: int                   # app references asked for
+    resolved: int
+    unresolved: dict[str, int]
+    framework: int              # @android: and library attributes, not in the project
+
+    def __init__(self) -> None:
+        self.values = {}
+        self.night = {}
+        self.styles = {}
+        self.drawables = {}
+        self.theme = ""
+        self.refs = 0
+        self.resolved = 0
+        self.unresolved = {}
+        self.framework = 0
+
+
+def res_name(path: str) -> str:
+    """`a/res/layout/x.xml` -> `x`."""
+    name: str = path[path.rfind("/") + 1:]
+    dot: int = name.find(".")
+    return name[:dot] if dot > 0 else name
+
+
+def res_folder(path: str) -> str:
+    parts: list[str] = path.split("/")
+    return parts[len(parts) - 2] if len(parts) > 1 else ""
+
+
+def _string_value(text: str) -> str:
+    value: str = text.strip()
+    if len(value) > 1 and value.startswith("\"") and value.endswith("\""):
+        value = value[1:len(value) - 1]
+    return value.replace("\\'", "'").replace("\\\"", "\"").replace("\n", " ")
+
+
+def add_values(res: Resources, path: str, text: str) -> None:
+    folder: str = res_folder(path)
+    night: bool = folder.find("-night") >= 0
+    # other qualifiers (languages, sizes) are variants; the base value is the port input
+    if folder != "values" and not night:
+        return
+    doc: XmlDoc = xml_parse(text)
+    if len(doc.nodes) == 0 or doc.nodes[0].tag != "resources":
+        return
+    for at in doc.nodes[0].children:
+        node: XmlNode = doc.nodes[at]
+        name: str = node.attr("name")
+        kind: str = node.tag
+        if kind == "item":
+            kind = node.attr("type")
+        if name == "" or kind == "":
+            continue
+        if kind == "style":
+            if not night:
+                parent: str = node.attr("parent")
+                if parent == "" and name.rfind(".") > 0:
+                    parent = name[:name.rfind(".")]
+                style: ResStyle = ResStyle(parent.replace("@style/", ""), path + ":" + str(node.line))
+                for child in node.children:
+                    item: str = doc.nodes[child].attr("name")
+                    style.names.append(item)
+                    value: str = doc.nodes[child].text.strip()
+                    style.values.append(value)
+                res.styles[name] = style
+            continue
+        value: str = _string_value(node.text)
+        if kind in ["string-array", "integer-array", "array", "plurals"]:
+            items: list[str] = []
+            for child in node.children:
+                item: str = _string_value(doc.nodes[child].text)
+                items.append(item)
+            value = "[" + ", ".join(items) + "]"
+            kind = "plurals" if kind == "plurals" else "array"
+        key: str = kind + "/" + name
+        if night:
+            res.night[key] = value
+        elif key not in res.values:
+            res.values[key] = value
+
+
+def _attrs(node: XmlNode) -> str:
+    out: list[str] = []
+    for at in range(len(node.names)):
+        name: str = node.names[at]
+        if not name.startswith("xmlns") and not name.startswith("tools:"):
+            out.append(name.replace("android:", "") + "=" + node.values[at])
+    return " ".join(out)
+
+
+def add_drawable(res: Resources, path: str, text: str) -> None:
+    """One line per drawable or colour list: shape, selector states or vector size."""
+    name: str = res_name(path)
+    folder: str = res_folder(path)
+    key: str = ("color/" if folder.startswith("color") else "drawable/") + name
+    if folder != "drawable" and folder != "color":
+        return
+    doc: XmlDoc = xml_parse(text)
+    if len(doc.nodes) == 0:
+        return
+    root: XmlNode = doc.nodes[0]
+    parts: list[str] = [root.tag]
+    if root.tag == "vector":
+        paths: int = 0
+        for node in doc.nodes:
+            if node.tag == "path":
+                paths += 1
+        parts.append(root.attr("android:width") + "x" + root.attr("android:height") + " paths=" + str(paths))
+    else:
+        if root.tag == "shape" and root.attr("android:shape") != "":
+            parts.append(root.attr("android:shape"))
+        for at in range(1, len(doc.nodes)):
+            node: XmlNode = doc.nodes[at]
+            detail: str = _attrs(node)
+            if detail != "" and len(parts) < 12:
+                parts.append("{" + node.tag + " " + detail + "}")
+    res.drawables[key] = " ".join(parts) + " (" + path + ")"
+
+
+def add_image(res: Resources, path: str) -> None:
+    """A bitmap: only its name and place; the pixels are copied by the porter."""
+    folder: str = res_folder(path)
+    kind: str = "mipmap/" if folder.startswith("mipmap") else "drawable/"
+    key: str = kind + res_name(path)
+    if key not in res.drawables:
+        res.drawables[key] = "image file (" + path + ")"
+
+
+def _attr_value(res: Resources, style: str, attr: str) -> str:
+    depth: int = 0
+    while style in res.styles and depth < 12:
+        found: ResStyle = res.styles[style]
+        for at in range(len(found.names)):
+            if found.names[at] == attr or found.names[at] == "android:" + attr:
+                return found.values[at]
+        style = found.parent
+        depth += 1
+    return ""
+
+
+def _miss(res: Resources, key: str) -> None:
+    res.unresolved[key] = res.unresolved[key] + 1 if key in res.unresolved else 1
+
+
+def resolve(res: Resources, raw: str) -> str:
+    """The literal a value stands for, followed by `<- reference`; a literal is returned as is."""
+    if not (raw.startswith("@") or raw.startswith("?")) or raw.startswith("@+id/") or raw.startswith("@id/") or raw == "@null":
+        return raw
+    value: str = raw
+    depth: int = 0
+    night: str = ""
+    counted: bool = False
+    while depth < 8 and (value.startswith("@") or value.startswith("?")):
+        depth += 1
+        if value.startswith("?"):
+            attr: str = value[1:].replace("attr/", "")
+            found: str = _attr_value(res, res.theme, attr)
+            if found == "":
+                res.framework += 1
+                return raw + " (theme attribute not defined by the app)"
+            value = found
+            continue
+        if value.startswith("@android:"):
+            res.framework += 1
+            if value == "@android:color/white":
+                return "#FFFFFF <- " + raw
+            if value == "@android:color/black":
+                return "#000000 <- " + raw
+            if value == "@android:color/transparent":
+                return "#00000000 <- " + raw
+            return raw + " (framework)"
+        key: str = value[1:]
+        if key.startswith("style/"):
+            return raw
+        # files such as layouts and fonts are not values to resolve
+        if key.startswith("layout/") or key.startswith("menu/") or key.startswith("font/") or key.startswith("xml/") or key.startswith("anim/") or key.startswith("raw/") or key.startswith("navigation/"):
+            return raw
+        if not counted:
+            counted = True
+            res.refs += 1
+        if key.startswith("drawable/") or key.startswith("mipmap/") or (key.startswith("color/") and key not in res.values):
+            if key in res.drawables:
+                res.resolved += 1
+                return res.drawables[key] + " <- " + raw
+            if key not in res.values:
+                _miss(res, key)
+                return raw + " (not found)"
+        if key not in res.values:
+            _miss(res, key)
+            return raw + " (not found)"
+        if key in res.night:
+            night = " (night " + res.night[key] + ")"
+        value = res.values[key]
+    if counted:
+        res.resolved += 1
+    return value + night + " <- " + raw

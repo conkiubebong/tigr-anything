@@ -1,0 +1,207 @@
+"""The saved plan with its states and frozen contracts, and the detection of packets that no
+longer hold: `stale` is a finished packet whose code, source or dependency changed."""
+
+from scan_host import absolute, exists, is_dir, read_file
+from anything.card.state import read_table, write_table
+from anything.portplan.ledger import Decl, declarations, find_decl, line_hashes, lines_kept, present
+from anything.wire.json_wire import utf8_bytes, utf8_line
+from scan_host import write_atomic
+
+
+class Book:
+    """`packets`: id, phase, fingerprint, deps, targets, item ids. `items`: id, kind, target,
+    source signature, facts, needed ids. `debts`: stub, caller, callee, caller packet, callee
+    packet. `states`: id, status, fingerprint, note. `contracts`: item, packet, target, Tigr
+    name, signature, hash, source fingerprint, summary."""
+    folder: str
+    port: str
+    packets: list[list[str]]
+    items: dict[str, list[str]]
+    debts: list[list[str]]
+    states: dict[str, list[str]]
+    contracts: dict[str, list[str]]
+
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
+        self.port = ""
+        self.packets = []
+        self.items = {}
+        self.debts = []
+        self.states = {}
+        self.contracts = {}
+
+
+def plan_folder(root: str, out: str) -> str:
+    if out != "":
+        return absolute(out).replace("\\", "/")
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    full: str = absolute(root).replace("\\", "/")
+    return full + "/.tigr-anything/port/plan"
+
+
+def _rows(path: str, width: int) -> list[list[str]]:
+    output: list[list[str]] = []
+    if not exists(path):
+        return output
+    data: list[int] = read_file(path)
+    for line in utf8_line(data).split("\n"):
+        columns: list[str] = line.split("\t")
+        if len(columns) >= width:
+            output.append(columns)
+    return output
+
+
+def open_book(folder: str) -> Book:
+    if not exists(folder + "/packets.tsv"):
+        raise ValueError("no plan in " + folder + "; run port-plan first")
+    book: Book = Book(folder)
+    book.packets = _rows(folder + "/packets.tsv", 6)
+    for row in _rows(folder + "/items.tsv", 5):
+        book.items[row[0]] = row
+    book.debts = _rows(folder + "/debts.tsv", 5)
+    for row in _rows(folder + "/config.tsv", 2):
+        if row[0] == "port":
+            book.port = row[1]
+    if book.port == "":
+        raise ValueError("the plan names no port directory; run port-plan again")
+    book.states = read_table(folder, "state.tsv")
+    book.contracts = read_table(folder, "contracts.tsv")
+    return book
+
+
+def packet_index(book: Book, identifier: str) -> int:
+    for number in range(len(book.packets)):
+        if book.packets[number][0] == identifier:
+            return number
+    raise ValueError("no packet " + identifier + " in this plan")
+
+
+def status_of(book: Book, row: list[str]) -> str:
+    """A record of unfinished work made for other source counts as todo."""
+    if row[0] not in book.states:
+        return "todo"
+    status: str = book.states[row[0]][1]
+    if book.states[row[0]][2] != row[2]:
+        return "stale" if status == "done" or status == "stale" else "todo"
+    return status
+
+
+def note_of(book: Book, identifier: str) -> str:
+    if identifier not in book.states or len(book.states[identifier]) < 4:
+        return ""
+    return book.states[identifier][3]
+
+
+def set_state(book: Book, row: list[str], status: str, note: str) -> None:
+    clean: str = note.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    entry: list[str] = [row[0], status, row[2], clean]
+    book.states[row[0]] = entry
+
+
+def item_ids(row: list[str]) -> list[str]:
+    ids: list[str] = []
+    if row[5] != "verify":
+        ids = row[5:]
+    return ids
+
+
+def save_book(book: Book) -> None:
+    """Write states, contracts and the readable ledger."""
+    write_table(book.folder, "state.tsv", book.states)
+    write_table(book.folder, "contracts.tsv", book.contracts)
+    lines: list[str] = ["# Ledger: original -> Tigr (frozen by `port-plan done`)", "", "| original | Tigr file | signature | hash | packet |", "|---|---|---|---|---|"]
+    keys: list[str] = []
+    for key in book.contracts:
+        keys.append(key)
+    keys.sort()
+    for key in keys:
+        row: list[str] = book.contracts[key]
+        shown: str = row[5][:16] if row[3] != "-" else "lines"
+        lines.append("| " + row[0] + " | " + row[2] + " | " + row[4].replace("|", "\\|") + " | " + shown + " | " + row[1] + " |")
+    for debt in book.debts:
+        owed: str = "open"
+        for packet in book.packets:
+            if packet[0] == debt[4] and status_of(book, packet) == "done":
+                owed = "paid"
+        lines.append("")
+        lines.append("Stub debt `" + debt[0] + "` in " + debt[1] + ", owed by " + debt[4] + " (" + debt[2] + "): " + owed)
+    data: list[int] = utf8_bytes("\n".join(lines) + "\n")
+    write_atomic(book.folder + "/ledger.md", data)
+
+
+def _owed(book: Book) -> set[str]:
+    """Callers whose body may change now: the packet paying their stub is in progress."""
+    output: set[str] = set()
+    for debt in book.debts:
+        for packet in book.packets:
+            if packet[0] == debt[4] and status_of(book, packet) == "doing":
+                output.add(debt[1])
+    return output
+
+
+def _declared(book: Book, target: str, cache: dict[str, list[Decl]]) -> None:
+    if target not in cache:
+        cache[target] = declarations(book.port, target)
+
+
+def drift(book: Book, row: list[str], owed: set[str], cache: dict[str, list[Decl]]) -> str:
+    """Why the finished code of a packet no longer matches what was frozen, or ""."""
+    for identifier in item_ids(row):
+        if identifier not in book.contracts:
+            return "no contract for " + identifier
+        frozen: list[str] = book.contracts[identifier]
+        target: str = frozen[2]
+        if frozen[3] == "skip":
+            continue
+        if not present(book.port, target):
+            return "file removed: " + target
+        if frozen[3] == "-":
+            current: str = line_hashes(book.port, target)
+            if identifier not in owed and not lines_kept(frozen[5], current):
+                return "lines changed in " + target
+            continue
+        _declared(book, target, cache)
+        position: int = find_decl(cache[target], identifier, frozen[3])
+        if position < 0:
+            return "declaration gone: " + frozen[3] + " in " + target
+        if cache[target][position].signature != frozen[4]:
+            return "signature changed: " + frozen[3] + " in " + target
+        if cache[target][position].hash != frozen[5] and identifier not in owed:
+            return "body changed: " + frozen[3] + " in " + target
+    return ""
+
+
+def refresh(book: Book) -> int:
+    """Mark finished packets that drifted, and everything built on them, `stale`. Return the
+    number of stale packets."""
+    owed: set[str] = _owed(book)
+    good: set[str] = set()
+    cache: dict[str, list[Decl]] = {}
+    stale: int = 0
+    for row in book.packets:
+        status: str = status_of(book, row)
+        if status != "done" and status != "stale":
+            continue
+        note: str = note_of(book, row[0])
+        reason: str = drift(book, row, owed, cache)
+        if row[0] in book.states and book.states[row[0]][2] != row[2]:
+            reason = "source changed"
+        broken: str = ""
+        for need in row[3].split(","):
+            if need != "" and need not in good:
+                broken = need
+        if reason != "":
+            if not note.startswith("recheck:") and not note.startswith("check:"):
+                set_state(book, row, "stale", "own: " + reason)
+        elif broken != "":
+            if status == "done":
+                set_state(book, row, "stale", "dep: " + broken)
+        elif status == "stale" and (note.startswith("own:") or note.startswith("dep:")):
+            # Exactly what was verified again: nothing to redo.
+            set_state(book, row, "done", "restored")
+        if status_of(book, row) == "done":
+            good.add(row[0])
+        else:
+            stale += 1
+    return stale

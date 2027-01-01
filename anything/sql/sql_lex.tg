@@ -1,0 +1,147 @@
+"""SQL tokens. A word that touches an unresolved part, `%s` or `{}` is kind UNKNOWN."""
+
+from anything.sql.values import Value
+
+WORD: int = 0
+QUOTED: int = 1
+TEXT: int = 2
+SYMBOL: int = 3
+NUMBER: int = 4
+UNKNOWN: int = 5
+
+
+class SqlToken:
+    kind: int
+    text: str
+    low: str
+    line: int
+
+    def __init__(self, kind: int, text: str, line: int) -> None:
+        self.kind = kind
+        self.text = text
+        self.low = text.lower() if kind == WORD else ""
+        self.line = line
+
+
+def _word_char(char: str) -> bool:
+    if char >= "a" and char <= "z":
+        return True
+    if char >= "A" and char <= "Z":
+        return True
+    if char >= "0" and char <= "9":
+        return True
+    return char == "_" or char == chr(1) or ord(char) >= 128
+
+
+def sql_tokens(value: Value) -> list[SqlToken]:
+    text: str = value.text()
+    chars: list[str] = []
+    for char in text:
+        chars.append(char)
+    size: int = len(chars)
+    tokens: list[SqlToken] = []
+    cursor: int = 0
+    segment: int = 0
+    line: int = value.lines[0] if len(value.lines) > 0 else 1
+    while cursor < size:
+        while segment < len(value.starts) and value.starts[segment] <= cursor:
+            line = value.lines[segment]
+            # newlines already passed inside this segment
+            for number in range(value.starts[segment], cursor):
+                if chars[number] == "\n":
+                    line += 1
+            segment += 1
+        char: str = chars[cursor]
+        if char == "\n":
+            line += 1
+            cursor += 1
+            continue
+        if char == " " or char == "\t" or char == "\r":
+            cursor += 1
+            continue
+        following: str = chars[cursor + 1] if cursor + 1 < size else ""
+        if char == "-" and following == "-":
+            while cursor < size and chars[cursor] != "\n":
+                cursor += 1
+            continue
+        if char == "/" and following == "*":
+            cursor += 2
+            while cursor < size and not (chars[cursor] == "*" and cursor + 1 < size and chars[cursor + 1] == "/"):
+                if chars[cursor] == "\n":
+                    line += 1
+                cursor += 1
+            cursor += 2
+            continue
+        if char == "'" or char == '"' or char == "`" or char == "[":
+            close: str = "]" if char == "[" else char
+            end: int = cursor + 1
+            parts: list[str] = []
+            while end < size and chars[end] != close:
+                parts.append(chars[end])
+                end += 1
+            body: str = "".join(parts)
+            kind: int = TEXT if char == "'" else QUOTED
+            if kind == QUOTED and body.find(chr(1)) >= 0:
+                kind = UNKNOWN
+            tokens.append(SqlToken(kind, body, line))
+            line += body.count("\n")
+            cursor = end + 1
+            continue
+        if char == "%" and (following == "s" or following == "d"):
+            tokens.append(SqlToken(UNKNOWN, "%s", line))
+            cursor += 2
+            continue
+        if char == "{":
+            end: int = cursor + 1
+            while end < size and chars[end] != "}" and chars[end] != " ":
+                end += 1
+            if end < size and chars[end] == "}":
+                tokens.append(SqlToken(UNKNOWN, "{}", line))
+                cursor = end + 1
+                continue
+        if _word_char(char):
+            end: int = cursor + 1
+            while end < size and _word_char(chars[end]):
+                end += 1
+            parts: list[str] = []
+            for number in range(cursor, end):
+                parts.append(chars[number])
+            word: str = "".join(parts)
+            kind: int = WORD
+            if word.find(chr(1)) >= 0:
+                kind = UNKNOWN
+            elif char >= "0" and char <= "9":
+                kind = NUMBER
+            tokens.append(SqlToken(kind, word, line))
+            cursor = end
+            continue
+        tokens.append(SqlToken(SYMBOL, char, line))
+        cursor += 1
+    return tokens
+
+
+def symbol(tokens: list[SqlToken], number: int, text: str) -> bool:
+    return number >= 0 and number < len(tokens) and tokens[number].kind == SYMBOL and tokens[number].text == text
+
+
+def word(tokens: list[SqlToken], number: int, low: str) -> bool:
+    return number >= 0 and number < len(tokens) and tokens[number].kind == WORD and tokens[number].low == low
+
+
+def is_name(tokens: list[SqlToken], number: int) -> bool:
+    return number >= 0 and number < len(tokens) and (tokens[number].kind == WORD or tokens[number].kind == QUOTED)
+
+
+def group_end(tokens: list[SqlToken], start: int) -> int:
+    """Index of the `)` closing the `(` at `start`, or the token count."""
+    depth: int = 0
+    for number in range(start, len(tokens)):
+        if tokens[number].kind != SYMBOL:
+            continue
+        if tokens[number].text == "(":
+            depth += 1
+        elif tokens[number].text == ")":
+            depth -= 1
+            if depth == 0:
+                return number
+    return len(tokens)

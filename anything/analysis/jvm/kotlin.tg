@@ -1,5 +1,6 @@
 """Kotlin declarations. Statements need no `;`, so reading follows the `fun`, `class`,
-`interface`, `object` and `constructor` words; every other bracket group is skipped."""
+`interface`, `object` and `constructor` words; bodies and other bracket groups are searched for
+local declarations and `object :` expressions."""
 
 from anything.symbols.model import Symbol
 from anything.symbols.lexer import Tokens
@@ -90,8 +91,47 @@ def _visibility(tokens: Tokens, first: int, stop: int) -> str:
     return "public"
 
 
-def _function(reader: Reader, first: int, at: int, limit: int, scope: str) -> int:
-    """`at` is the `fun` or `constructor` word; return the position after the declaration."""
+def _anonymous(tokens: Tokens, index: int) -> bool:
+    """`object : Base {` or `object {` written as an expression."""
+    return tokens.text[index] == "object" and tokens.at(index - 1) != "." and tokens.at(index - 1) != "companion" and (tokens.at(index + 1) == ":" or tokens.at(index + 1) == "{")
+
+
+def _object_expression(reader: Reader, at: int, limit: int, scope: str, depth: int) -> int:
+    """Read the members of the anonymous object at `at` into `<scope>.object`."""
+    tokens: Tokens = reader.tokens
+    body: int = _body(reader, at + 1, limit)
+    if body <= 0 or tokens.text[body] != "{":
+        return at + 1
+    owner: str = scope + ".object" if scope != "" else "object"
+    walk_kotlin(reader, body + 1, reader.partner[body], owner, depth + 1)
+    return reader.partner[body] + 1
+
+
+def _nested(reader: Reader, index: int, limit: int, scope: str, depth: int) -> None:
+    """The local declarations and anonymous objects inside the code of `scope`."""
+    if depth > 24:
+        reader.found.notes.append("declarations nested over 24 levels are not read")
+        return
+    tokens: Tokens = reader.tokens
+    while index < limit:
+        word: str = tokens.text[index]
+        before: str = tokens.at(index - 1)
+        first: int = index
+        while " " + tokens.at(first - 1) + " " in _MODIFIERS:
+            first -= 1
+        if word == "fun" and before != "." and tokens.at(index + 1) != "interface":
+            index = _function(reader, first, index, limit, scope, depth, True)
+        elif _anonymous(tokens, index):
+            index = _object_expression(reader, index, limit, scope, depth)
+        elif (word == "class" or word == "interface" or word == "object") and before != ":" and before != ".":
+            index = _type(reader, first, index, limit, scope, depth)
+        else:
+            index += 1
+
+
+def _function(reader: Reader, first: int, at: int, limit: int, scope: str, depth: int, local: bool) -> int:
+    """`at` is the `fun` or `constructor` word; return the position after the declaration.
+    `local` marks a function written inside the code of `scope`."""
     tokens: Tokens = reader.tokens
     constructor: bool = tokens.text[at] == "constructor"
     index: int = at + 1
@@ -121,13 +161,13 @@ def _function(reader: Reader, first: int, at: int, limit: int, scope: str) -> in
     if not constructor and tokens.text[name_at] == ">":
         return at + 1
     name: str = "constructor" if constructor else tokens.text[name_at]
-    symbol: Symbol = named(reader, name, "method" if scope != "" else "function", scope)
+    symbol: Symbol = named(reader, name, "method" if scope != "" and not local else "function", scope)
     if not constructor and name_at - 1 > begin and tokens.text[name_at - 1] == ".":
         symbol.receiver = tokens.between(begin, name_at - 1)
     close: int = reader.partner[open]
     symbol.params = tokens.between(open + 1, close)
     symbol.generics = generics
-    symbol.visibility = _visibility(tokens, first, at)
+    symbol.visibility = "private" if local else _visibility(tokens, first, at)
     for position in range(first, at):
         if tokens.text[position] == "suspend":
             symbol.is_async = True
@@ -141,6 +181,8 @@ def _function(reader: Reader, first: int, at: int, limit: int, scope: str) -> in
     elif body > 0:
         last = _expression_end(reader, body + 1, limit)
     emit(reader, symbol, first, body if body > 0 else -1, last)
+    if body > 0:
+        _nested(reader, body + 1, last + 1, symbol.qualified, depth + 1)
     return max(last + 1, at + 1)
 
 
@@ -229,12 +271,15 @@ def walk_kotlin(reader: Reader, index: int, limit: int, scope: str, depth: int) 
         first = -1
         before: str = tokens.at(index - 1)
         if word == "fun" and tokens.at(index + 1) != "interface":
-            index = _function(reader, start, index, limit, scope)
+            index = _function(reader, start, index, limit, scope, depth, False)
         elif word == "constructor" and scope != "" and before != "." and tokens.bol[start]:
-            index = _function(reader, start, index, limit, scope)
+            index = _function(reader, start, index, limit, scope, depth, False)
+        elif _anonymous(tokens, index):
+            index = _object_expression(reader, index, limit, scope, depth)
         elif (word == "class" or word == "interface" or word == "object") and before != ":" and before != ".":
             index = _type(reader, start, index, limit, scope, depth)
         elif word == "{" or word == "(" or word == "[":
+            _nested(reader, index + 1, reader.partner[index], scope, depth + 1)
             index = reader.partner[index] + 1
         else:
             index += 1

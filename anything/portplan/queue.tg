@@ -1,0 +1,39 @@
+"""A binary heap of strings, smallest first."""
+
+
+def push(heap: list[str], key: str) -> None:
+    heap.append(key)
+    at: int = len(heap) - 1
+    while at > 0:
+        up: int = (at - 1) // 2
+        if heap[up] <= heap[at]:
+            break
+        held: str = heap[up]
+        heap[up] = heap[at]
+        heap[at] = held
+        at = up
+
+
+def pop(heap: list[str]) -> str:
+    """The smallest key of a heap that is not empty."""
+    top: str = heap[0]
+    last: str = heap.pop()
+    size: int = len(heap)
+    if size == 0:
+        return top
+    heap[0] = last
+    at: int = 0
+    while True:
+        least: int = at
+        left: int = at * 2 + 1
+        if left < size and heap[left] < heap[least]:
+            least = left
+        if left + 1 < size and heap[left + 1] < heap[least]:
+            least = left + 1
+        if least == at:
+            return top
+        held: str = heap[at]
+        heap[at] = heap[least]
+        heap[least] = held
+        at = least
+    return top

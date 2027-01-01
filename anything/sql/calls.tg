@@ -1,0 +1,195 @@
+"""SQL in code: string expressions that are statements, SQLiteDatabase calls and SQL calls
+whose text cannot be read."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, is_ident, is_punct, closing, argument_end
+from anything.sql.model import SqlFile, SqlReport
+from anything.sql.sql_lex import SqlToken, sql_tokens
+from anything.sql.statement import starts_statement, read_statements, read_fragment
+from anything.sql.values import Constants, Value, evaluate, chain_at, resolve
+
+_SQL_CALLS: list[str] = ["execSQL", "rawQuery", "execute", "executescript", "executemany", "executeQuery", "executeUpdate", "prepareStatement", "compileStatement", "Query"]
+_RAW_CALLS: list[str] = ["execSQL", "rawQuery", "rawQueryWithFactory", "compileStatement", "execute", "executescript", "executemany"]
+
+
+def _trusted(tokens: list[Token], number: int) -> bool:
+    """The expression at `number` is the first argument of an SQL call."""
+    back: int = number - 1
+    if is_punct(tokens, back, "=") and is_ident(tokens, back - 1, "value"):
+        back -= 2
+    # through String.format(
+    if is_punct(tokens, back, "(") and is_ident(tokens, back - 1, "format"):
+        back -= 4
+    if is_punct(tokens, back, "(") and back > 0 and tokens[back - 1].kind == IDENT:
+        return tokens[back - 1].text in _SQL_CALLS
+    return False
+
+
+def _starts_chain(constants: Constants, file: int, number: int) -> bool:
+    """A literal, or a constant that is joined to something."""
+    tokens: list[Token] = constants.files[file].tokens
+    token: Token = tokens[number]
+    if is_punct(tokens, number - 1, "+"):
+        return False
+    if token.kind == STRING:
+        return str(file) + " " + str(number) not in constants.consumed
+    if token.kind == IDENT and token.text == "String" and is_ident(tokens, number + 2, "format") and is_punct(tokens, number + 3, "(") and number + 4 < len(tokens) and tokens[number + 4].kind == STRING:
+        return True
+    if token.kind != IDENT or is_punct(tokens, number - 1, ".") or token.text not in constants.defs and not is_punct(tokens, number + 1, "."):
+        return False
+    chain: list[str] = []
+    after: int = chain_at(tokens, number, chain)
+    if not is_punct(tokens, after, "+"):
+        return False
+    text: str = resolve(constants, file, chain, 0)
+    return text != chr(1)
+
+
+def read_strings(constants: Constants, file: int, report: SqlReport) -> None:
+    """Every SQL statement written as a string expression in one file."""
+    source: SqlFile = constants.files[file]
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if not _starts_chain(constants, file, number):
+            continue
+        value: Value = Value()
+        evaluate(constants, file, number, value, 0, True)
+        # cheap filter before the SQL tokenizer
+        text: str = value.text()
+        head: str = text.lstrip()
+        if len(head) < 6:
+            continue
+        # a schema script may open with an SQL comment
+        if head[:2] != "--" and head[:2] != "/*" and head[:4].lower() not in ["sele", "inse", "repl", "upda", "dele", "crea", "alte", "drop", "with"]:
+            read_fragment(value, source.path, report)
+            continue
+        words: list[SqlToken] = sql_tokens(value)
+        if not starts_statement(words, _trusted(tokens, number)):
+            read_fragment(value, source.path, report)
+            continue
+        read_statements(words, source.path, report, "sql")
+
+
+def _assigned(tokens: list[Token], name: str) -> bool:
+    """`name = "..."` or `name += "..."` somewhere in the file, so its text was read."""
+    for number in range(len(tokens) - 2):
+        if tokens[number].kind != IDENT or tokens[number].text != name:
+            continue
+        at: int = number + 1
+        if is_punct(tokens, at, ":"):
+            at += 2
+        if is_punct(tokens, at, "=") or is_punct(tokens, at, "+="):
+            if at + 1 < len(tokens) and tokens[at + 1].kind == STRING:
+                return True
+    return False
+
+
+def _arguments(tokens: list[Token], open: int) -> list[int]:
+    """Start index of each argument of the call whose `(` is at `open`."""
+    starts: list[int] = []
+    end: int = closing(tokens, open)
+    cursor: int = open + 1
+    while cursor < end:
+        starts.append(cursor)
+        cursor = argument_end(tokens, cursor) + 1
+    return starts
+
+
+def _database_call(method: str, count: int) -> str:
+    """The operation of a SQLiteDatabase method with this many arguments, else ""."""
+    if method == "query" and count >= 7:
+        return "select"
+    if (method == "insert" or method == "insertOrThrow") and count == 3:
+        return "insert"
+    if method == "insertWithOnConflict" and count == 4:
+        return "insert"
+    if method == "replace" and count == 3:
+        return "insert"
+    if method == "replaceOrThrow" and count == 3:
+        return "insert"
+    if method == "update" and (count == 4 or count == 5):
+        return "update"
+    if method == "updateWithOnConflict" and count == 5:
+        return "update"
+    if method == "delete" and count == 3:
+        return "delete"
+    return ""
+
+
+def _plain_name(text: str) -> bool:
+    if text == "":
+        return False
+    for char in text:
+        if not (char >= "a" and char <= "z" or char >= "A" and char <= "Z" or char >= "0" and char <= "9" or char == "_"):
+            return False
+    return True
+
+
+def _table_call(constants: Constants, file: int, number: int, report: SqlReport, database: bool) -> None:
+    source: SqlFile = constants.files[file]
+    tokens: list[Token] = source.tokens
+    method: str = tokens[number].text
+    starts: list[int] = _arguments(tokens, number + 1)
+    op: str = _database_call(method, len(starts))
+    if method == "setTables" and len(starts) == 1:
+        op = "select"
+    if op == "":
+        return
+    first: int = starts[0]
+    # query(distinct, table, ...)
+    if method == "query" and (is_ident(tokens, first, "true") or is_ident(tokens, first, "false")):
+        first = starts[1]
+    value: Value = Value()
+    evaluate(constants, file, first, value, 0, False)
+    name: str = value.text()
+    line: int = tokens[number].line
+    if _plain_name(name):
+        report.add_access(name, op, source.path, line, "call")
+        return
+    if name.find(" JOIN ") >= 0 or name.find(" join ") >= 0 or name.find(",") >= 0:
+        joined: Value = Value()
+        joined.add("SELECT * FROM " + name, line)
+        words: list[SqlToken] = sql_tokens(joined)
+        read_statements(words, source.path, report, "call")
+        return
+    receiver: str = tokens[number - 2].text.lower() if number >= 2 else ""
+    if database and (receiver.endswith("db") or receiver.endswith("database")):
+        report.add_unresolved(source.path, line, "table argument of " + method + "() is dynamic")
+
+
+def read_calls(constants: Constants, file: int, report: SqlReport) -> None:
+    source: SqlFile = constants.files[file]
+    tokens: list[Token] = source.tokens
+    python: bool = source.language == "python"
+    database: bool = False
+    if python:
+        for name in ["sqlite", "psycopg", "sqlalchemy", "pymysql", "asyncpg", "executescript"]:
+            database = database or source.text.find(name) >= 0
+    else:
+        database = source.text.find("SQLite") >= 0 or source.text.find("androidx.sqlite") >= 0
+    if not database:
+        return
+    for number in range(1, len(tokens) - 1):
+        if tokens[number].kind != IDENT or not is_punct(tokens, number + 1, "(") or not is_punct(tokens, number - 1, "."):
+            continue
+        method: str = tokens[number].text
+        if method in _RAW_CALLS:
+            start: int = number + 2
+            if is_punct(tokens, start, ")") or start >= len(tokens) or tokens[start].kind != IDENT:
+                continue
+            chain: list[str] = []
+            after: int = chain_at(tokens, start, chain)
+            # a call such as String.format("...") keeps its literal, which was read
+            if is_punct(tokens, after, "("):
+                end: int = closing(tokens, after)
+                literal: bool = False
+                for inner in range(after, min(end, len(tokens))):
+                    literal = literal or tokens[inner].kind == STRING
+                if not literal:
+                    report.add_unresolved(source.path, tokens[number].line, "dynamic SQL in " + method + "()")
+                continue
+            text: str = resolve(constants, file, chain, 0)
+            last: str = chain[len(chain) - 1]
+            if text == chr(1) and not _assigned(tokens, last):
+                report.add_unresolved(source.path, tokens[number].line, "dynamic SQL in " + method + "()")
+        elif not python:
+            _table_call(constants, file, number, report, database)

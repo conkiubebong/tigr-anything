@@ -2,6 +2,7 @@
 
 from tigr_json import JsonObject
 from anything.wire.json_wire import framed_object, json_text
+from anything.entry.android_components import ClassFile, Component, class_file, manifest_components, manifest_package
 from anything.entry.model import EntryPoint, clip
 from anything.entry.roles import build_name, stem_of
 
@@ -116,35 +117,18 @@ def _pyproject(found: list[EntryPoint], path: str, raw: list[str], files: set[st
         _entry(found, "app" if "gui" in raw[number] else "cli", path, raw, number, "high" if target != "" else "medium", target)
 
 
-def _component(path: str, line: str, files: set[str]) -> str:
-    """The source file of the class `android:name` names, below the manifest's module."""
-    at: int = line.find("android:name=\"")
-    if at < 0:
-        return ""
-    name: str = line[at + 14:]
-    name = name[:name.find("\"")] if "\"" in name else ""
-    short: str = name[name.rfind(".") + 1:]
-    base: str = _folder(path)
-    matches: list[str] = []
-    for file in files:
-        if file.startswith(base) and (file.endswith("/" + short + ".kt") or file.endswith("/" + short + ".java")):
-            matches.append(file)
-    matches.sort()
-    return matches[0] if len(matches) > 0 and short != "" else ""
-
-
 def _android(found: list[EntryPoint], path: str, raw: list[str], files: set[str]) -> None:
-    component: int = -1
-    for number in range(len(raw)):
-        line: str = raw[number]
-        if "<activity" in line or "<service" in line:
-            component = number
-            if "<service" in line:
-                _entry(found, "worker", path, raw, _line_of(raw, "android:name", number), "medium", "")
-        if "android.intent.action.MAIN" in line:
-            at: int = _line_of(raw, "android:name", component) if component >= 0 else number
-            _entry(found, "app", path, raw, at, "high", _component(path, raw[at], files))
-
+    """Every activity, service and receiver; the launcher is certain, the others are started
+    by the system or by other code."""
+    package: str = manifest_package(raw)
+    components: list[Component] = manifest_components(raw)
+    for item in components:
+        # The application object and content providers are set up for the others, not started.
+        if item.tag == "application" or item.tag == "provider":
+            continue
+        kind: str = "worker" if item.tag == "service" or item.tag == "receiver" else "app"
+        target: ClassFile = class_file(path, package, item.target, files)
+        _entry(found, kind, path, raw, item.line, "high" if item.launcher else "medium", target.path)
 
 def _first(found: list[EntryPoint], path: str, raw: list[str], starts: list[str]) -> None:
     """One build entry at the first line beginning with one of `starts`."""
@@ -178,6 +162,9 @@ def manifest_entries(path: str, raw: list[str], files: set[str]) -> list[EntryPo
         _first(found, path, raw, ["all:", "build:", ".PHONY", "default:"])
     elif name == "cmakelists.txt":
         _first(found, path, raw, ["add_executable"])
+    elif name in ["gradlew.bat", "mvnw.cmd"]:
+        # Build tool wrappers are generated, not a start of the project.
+        return found
     elif name.endswith(".ps1") or name.endswith(".sh") or name.endswith(".bat") or name.endswith(".cmd"):
         stem: str = stem_of(path)
         kind: str = "script"
