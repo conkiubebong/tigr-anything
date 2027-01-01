@@ -1,0 +1,24 @@
+from anything.symbols.model import Symbol
+
+LIMIT: int = 3
+
+
+class Counter:
+    """class Ghost:"""
+    total: int
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def add(self, values: list[int]) -> int:
+        for value in values:
+            self.total += value
+        return self.total
+
+
+@extern("C", dll="kernel32.dll")
+def GetTickCount() -> int: ...
+
+
+def _hidden() -> str:
+    return "def ghost(): #"

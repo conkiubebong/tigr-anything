@@ -1,0 +1,29 @@
+"""Build a `LinkProject` from a scan inventory.
+
+Reading needs the host module of the scanner: run with `--path anything/scan/windows` or
+`--path anything/scan/linux`."""
+
+from scan_host import FsError, read_file
+from anything.analysis.link.engine import wants_text
+from anything.analysis.link.model import LinkProject
+from anything.scan.model import ScanInventory
+from anything.wire.json_wire import utf8_line
+
+_MAX_BYTES: int = 1048576
+
+
+def load_project(inventory: ScanInventory, errors: list[str]) -> LinkProject:
+    """Every inventory path can be a target. Vendor, build output, binary, large and
+    unreadable files are not analyzed; a decoding or read failure is reported in `errors`."""
+    project: LinkProject = LinkProject()
+    for file in inventory.files:
+        project.add_path(file.path)
+        if file.note != "" or file.binary_content or file.size > _MAX_BYTES or not wants_text(file.path):
+            continue
+        try:
+            project.add_text(file.path, utf8_line(read_file(inventory.root + "/" + file.path)))
+        except ValueError as error:
+            errors.append(file.path + ": " + str(error))
+        except FsError as failure:
+            errors.append(file.path + ": " + failure.text)
+    return project

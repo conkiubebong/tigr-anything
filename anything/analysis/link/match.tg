@@ -1,0 +1,175 @@
+"""Match a client URL pattern against the declared endpoints."""
+
+from anything.analysis.link.model import LinkEndpoint, LinkResult
+from anything.analysis.web.paths import parent
+
+
+class ClientUrl:
+    """A normalized client path. Unknown segments are `{}`. `exact` is False once anything
+    was substituted or stripped."""
+    path: str
+    exact: bool
+    status: str
+
+    def __init__(self, path: str, exact: bool, status: str) -> None:
+        self.path = path
+        self.exact = exact
+        self.status = status
+
+
+def normalize_url(raw: str, exact: bool) -> ClientUrl:
+    """`status` is "", `external` or `dynamic`."""
+    path: str = raw
+    for scheme in ["ws://", "wss://", "http://", "https://"]:
+        if path.startswith(scheme):
+            rest: str = path[len(scheme):]
+            slash: int = rest.find("/")
+            host: str = rest if slash < 0 else rest[:slash]
+            if host.find("{}") < 0 and not host.startswith("localhost") and not host.startswith("127.0.0.1"):
+                return ClientUrl(raw, False, "external")
+            path = "/" if slash < 0 else rest[slash:]
+            exact = False
+    if path.startswith("{}/"):
+        path = path[2:]
+        exact = False
+    for mark in ["?", "#"]:
+        cut: int = path.find(mark)
+        if cut >= 0:
+            path = path[:cut]
+    if not path.startswith("/"):
+        return ClientUrl(raw, False, "dynamic")
+    segments: list[str] = path.split("/")
+    for number in range(len(segments)):
+        segment: str = segments[number]
+        if segment != "{}" and segment.find("{}") >= 0:
+            if segment.endswith("{}") and number == len(segments) - 1 and segment.find("{}") == len(segment) - 2:
+                # a glued suffix such as an optional query string
+                segments[number] = segment[:len(segment) - 2]
+            else:
+                segments[number] = "{}"
+            exact = False
+        if segments[number] == "{}":
+            exact = False
+    return ClientUrl("/".join(segments), exact, "")
+
+
+def _is_param(segment: str) -> bool:
+    return segment.startswith(":") or segment.startswith("{") or segment.startswith("<")
+
+
+def _is_wildcard(segment: str) -> bool:
+    return segment.startswith("{*") or segment.startswith("*") or segment.endswith("...}")
+
+
+def _score(route: str, client: str) -> int:
+    """-1 for no match. Literal matches outrank parameters, which outrank wildcards."""
+    wanted: list[str] = route.split("/")
+    got: list[str] = client.split("/")
+    score: int = 10000
+    for number in range(len(wanted)):
+        segment: str = wanted[number]
+        if _is_wildcard(segment):
+            if number > len(got):
+                return -1
+            return score - 5000
+        if number >= len(got):
+            return -1
+        if segment == got[number]:
+            score += 10
+        elif _is_param(segment) and got[number] != "":
+            score += 1
+        else:
+            return -1
+    if len(wanted) != len(got):
+        return -1
+    return score
+
+
+def _common(left: str, right: str) -> int:
+    first: list[str] = left.split("/")
+    second: list[str] = right.split("/")
+    total: int = 0
+    while total < len(first) - 1 and total < len(second) - 1 and first[total] == second[total]:
+        total += 1
+    return total
+
+
+class RouteMatch:
+    """`status` is "", `none`, `method` or `ambiguous`."""
+    status: str
+    target_path: str
+    others: list[str]
+    endpoint: str
+    protocol: str
+    exact: bool
+
+    def __init__(self, status: str) -> None:
+        self.status = status
+        self.target_path = ""
+        self.others = []
+        self.endpoint = ""
+        self.protocol = "http"
+        self.exact = False
+
+
+def match_route(result: LinkResult, client_path: str, url: ClientUrl, method: str) -> RouteMatch:
+    """`method` is "" when the client does not say which one it uses."""
+    best: int = -1
+    numbers: list[int] = []
+    for number in range(len(result.endpoints)):
+        score: int = _score(result.endpoints[number].path, url.path)
+        if score < 0 or score < best:
+            continue
+        if score > best:
+            best = score
+            numbers = []
+        numbers.append(number)
+    if len(numbers) == 0:
+        return RouteMatch("none")
+    if method != "" and method != "WS":
+        kept: list[int] = []
+        for number in numbers:
+            if result.endpoints[number].method == method or result.endpoints[number].method == "*":
+                kept.append(number)
+        if len(kept) == 0:
+            return RouteMatch("method")
+        numbers = kept
+    near: int = -1
+    chosen: list[int] = []
+    files: set[str] = set()
+    for number in numbers:
+        files.add(result.endpoints[number].source_path)
+    narrowed: bool = False
+    others: list[str] = []
+    for number in numbers:
+        shared: int = _common(client_path, result.endpoints[number].source_path)
+        if shared > near:
+            near = shared
+            chosen = []
+        if shared == near:
+            chosen.append(number)
+    if len(files) > 1:
+        kept_files: set[str] = set()
+        for number in chosen:
+            kept_files.add(result.endpoints[number].source_path)
+        if near < 1:
+            return RouteMatch("ambiguous")
+        # files of one directory are one server (a Go package, Rust sibling modules)
+        home: str = parent(result.endpoints[chosen[0]].source_path)
+        for path in kept_files:
+            if parent(path) != home:
+                return RouteMatch("ambiguous")
+            if path != result.endpoints[chosen[0]].source_path:
+                others.append(path)
+        others.sort()
+        numbers = chosen
+        narrowed = True
+    first: LinkEndpoint = result.endpoints[numbers[0]]
+    found: RouteMatch = RouteMatch("")
+    found.target_path = first.source_path
+    found.others = others
+    found.protocol = first.protocol
+    found.endpoint = first.key if len(numbers) == 1 else "* " + first.path
+    known: bool = method != "" or first.method == "*"
+    found.exact = url.exact and not narrowed and len(numbers) == 1 and known and first.path == url.path and first.provenance == "static"
+    return found

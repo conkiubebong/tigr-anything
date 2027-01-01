@@ -1,0 +1,152 @@
+"""HTML and SVG: resource attributes, inline scripts, inline styles and class attributes."""
+
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.web.css import scan_css
+from anything.analysis.web.paths import add_reference, extension, is_external, strip_query
+
+
+class InlineScript:
+    """A `<script>` body and its first line."""
+    path: str
+    text: str
+    line: int
+
+    def __init__(self, path: str, text: str, line: int) -> None:
+        self.path = path
+        self.text = text
+        self.line = line
+
+
+def _space(char: str) -> bool:
+    return char == " " or char == "\t" or char == "\r" or char == "\n"
+
+
+def _lines(text: str, start: int, end: int) -> int:
+    total: int = 0
+    for number in range(start, end):
+        if text[number] == "\n":
+            total += 1
+    return total
+
+
+def _references(project: LinkProject, result: LinkResult, source: str, tag: str, attributes: dict[str, str], line: int) -> None:
+    rel: str = attributes["rel"].lower() if "rel" in attributes else ""
+    for name in attributes:
+        value: str = attributes[name]
+        evidence: str = "<" + tag + " " + name + "=" + value[:80] + ">"
+        kind: str = "USES_ASSET"
+        if name == "src":
+            if tag == "script":
+                kind = "IMPORTS"
+        elif name == "href" or name == "xlink:href":
+            if tag == "link":
+                if rel.find("stylesheet") >= 0 or rel.find("modulepreload") >= 0:
+                    kind = "IMPORTS"
+                elif rel.find("preconnect") >= 0 or rel.find("canonical") >= 0:
+                    continue
+            elif tag == "a" or tag == "area" or tag == "base":
+                # Navigation counts only when it names a file.
+                if is_external(value) or extension(strip_query(value)) == "":
+                    continue
+        elif name == "poster" or (name == "data" and tag == "object"):
+            kind = "USES_ASSET"
+        elif name == "srcset":
+            for item in value.split(","):
+                pieces: list[str] = item.strip().split(" ")
+                if not value.startswith("data:"):
+                    add_reference(project, result, source, pieces[0], "USES_ASSET", line, evidence)
+            continue
+        else:
+            continue
+        add_reference(project, result, source, value, kind, line, evidence)
+
+
+def scan_html(project: LinkProject, result: LinkResult, source: str, text: str, scripts: list[InlineScript], used: list[str], used_lines: list[int]) -> None:
+    """Add the references of one document. Inline scripts go to `scripts`, class attribute
+    words to `used`."""
+    cursor: int = 0
+    size: int = len(text)
+    line: int = 1
+    while cursor < size:
+        opening: int = text.find("<", cursor)
+        if opening < 0:
+            break
+        line += _lines(text, cursor, opening)
+        cursor = opening
+        if text[cursor:cursor + 4] == "<!--":
+            end: int = text.find("-->", cursor + 4)
+            if end < 0:
+                break
+            line += _lines(text, cursor, end)
+            cursor = end + 3
+            continue
+        position: int = cursor + 1
+        while position < size and not _space(text[position]) and text[position] != ">" and text[position] != "/":
+            position += 1
+        tag: str = text[cursor + 1:position].lower()
+        if tag == "" or tag.startswith("!") or tag.startswith("?"):
+            cursor += 1
+            continue
+        attributes: dict[str, str] = {}
+        tag_line: int = line
+        while position < size and text[position] != ">":
+            if _space(text[position]) or text[position] == "/":
+                position += 1
+                continue
+            start: int = position
+            while position < size and not _space(text[position]) and text[position] != "=" and text[position] != ">" and text[position] != "/":
+                position += 1
+            name: str = text[start:position].lower()
+            value: str = ""
+            while position < size and _space(text[position]):
+                position += 1
+            if position < size and text[position] == "=":
+                position += 1
+                while position < size and _space(text[position]):
+                    position += 1
+                if position < size and (text[position] == '"' or text[position] == "'"):
+                    end: int = text.find(text[position], position + 1)
+                    if end < 0:
+                        end = size
+                    value = text[position + 1:end]
+                    position = end + 1
+                else:
+                    start = position
+                    while position < size and not _space(text[position]) and text[position] != ">":
+                        position += 1
+                    value = text[start:position]
+            if name == "":
+                position += 1
+            elif name not in attributes:
+                attributes[name] = value
+        line += _lines(text, cursor, position if position < size else size)
+        cursor = position + 1
+        _references(project, result, source, tag, attributes, tag_line)
+        if "class" in attributes:
+            for word in attributes["class"].split(" "):
+                if word != "":
+                    used.append(word)
+                    used_lines.append(tag_line)
+        if "style" in attributes and attributes["style"].find("url(") >= 0:
+            ignored: list[str] = []
+            scan_css(project, result, source, attributes["style"], tag_line, ignored)
+        if tag == "script" or tag == "style":
+            end: int = cursor
+            while True:
+                end = text.find("</", end)
+                if end < 0:
+                    end = size
+                    break
+                if text[end + 2:end + 2 + len(tag)].lower() == tag:
+                    break
+                end += 2
+            body: str = text[cursor:end]
+            if tag == "style":
+                ignored: list[str] = []
+                scan_css(project, result, source, body, line, ignored)
+            elif body.strip() != "":
+                kind: str = attributes["type"].lower() if "type" in attributes else ""
+                if kind.find("json") < 0:
+                    scripts.append(InlineScript(source, body, line))
+            line += _lines(text, cursor, end)
+            cursor = end

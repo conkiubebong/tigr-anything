@@ -1,0 +1,140 @@
+"""Declarations and imports of Python and Tigr, read from logical lines and indentation."""
+
+from xxhash import u64_hex, xxh64
+from anything.symbols.model import FileSymbols, Symbol, SymbolImport
+from anything.symbols.lexer import Tokens, match_brackets
+
+
+class _Open:
+    """The `def` and `class` declarations whose bodies are still being read, innermost last.
+    Parallel columns: a stack of small objects leaks under daomai 0.2.71."""
+    symbol: list[int]
+    indent: list[int]
+    body: list[int]
+
+    def __init__(self) -> None:
+        self.symbol = []
+        self.indent = []
+        self.body = []
+
+
+def _close(tokens: Tokens, found: FileSymbols, opened: _Open, stop: int) -> None:
+    """End the innermost open declaration before token `stop`."""
+    symbol: Symbol = found.symbols[opened.symbol.pop()]
+    opened.indent.pop()
+    first: int = opened.body.pop()
+    last: int = stop - 1
+    symbol.end = tokens.end[last]
+    symbol.end_line = tokens.last[last]
+    if first < stop:
+        body: list[int] = tokens.data[tokens.start[first]:symbol.end]
+        symbol.body_hash = u64_hex(xxh64(body, 0))
+
+
+def _visibility(name: str) -> str:
+    """The underscore convention: dunder names are public, other `_` names are not."""
+    if not name.startswith("_") or (name.startswith("__") and name.endswith("__")):
+        return "public"
+    return "private"
+
+
+def _bases(tokens: Tokens, partner: list[int], opening: int) -> str:
+    """Kind of a class from the last name of each written base."""
+    kind: str = "class"
+    index: int = opening + 1
+    while index < partner[opening]:
+        word: str = tokens.text[index]
+        if word == "Enum" or word == "IntEnum" or word == "StrEnum" or word == "Flag" or word == "IntFlag":
+            kind = "enum"
+        elif word == "Protocol":
+            kind = "interface"
+        if partner[index] > index:
+            index = partner[index]
+        index += 1
+    return kind
+
+
+def read_indented(tokens: Tokens, language: str) -> FileSymbols:
+    """Read every `def` and `class`, at any depth, and every import statement."""
+    partner: list[int] = match_brackets(tokens)
+    found: FileSymbols = FileSymbols()
+    opened: _Open = _Open()
+    decorated: int = -1
+    index: int = 0
+    while index < tokens.count:
+        if not tokens.bol[index]:
+            index += 1
+            continue
+        indent: int = tokens.column[index]
+        while len(opened.indent) > 0 and opened.indent[len(opened.indent) - 1] >= indent:
+            _close(tokens, found, opened, decorated if decorated >= 0 else index)
+        word: str = tokens.text[index]
+        if word == "@":
+            if decorated < 0:
+                decorated = index
+            index += 1
+            continue
+        first: int = decorated if decorated >= 0 else index
+        decorated = -1
+        if word == "import" or word == "from":
+            stop: int = index + 1
+            while stop < tokens.count and not tokens.bol[stop] and tokens.text[stop] != ";":
+                stop += 1
+            found.imports.append(SymbolImport(tokens.line[index], tokens.between(index, stop)))
+            index = stop
+            continue
+        cursor: int = index
+        is_async: bool = False
+        if word == "async" and tokens.at(cursor + 1) == "def":
+            is_async = True
+            cursor += 1
+        keyword: str = tokens.at(cursor)
+        if (keyword != "def" and keyword != "class") or not tokens.is_word(cursor + 1):
+            index += 1
+            continue
+        name: str = tokens.at(cursor + 1)
+        symbol: Symbol = Symbol(language, name, "function" if keyword == "def" else "class")
+        symbol.is_async = is_async
+        symbol.start = tokens.start[first]
+        symbol.line = tokens.line[first]
+        symbol.visibility = _visibility(name)
+        if len(opened.symbol) > 0:
+            outer: Symbol = found.symbols[opened.symbol[len(opened.symbol) - 1]]
+            symbol.parent = outer.qualified
+            symbol.qualified = outer.qualified + "." + name
+            if outer.kind == "function" or outer.kind == "method":
+                symbol.visibility = "private"
+            elif keyword == "def":
+                symbol.kind = "method"
+        cursor += 2
+        if tokens.at(cursor) == "[":
+            symbol.generics = tokens.between(cursor, partner[cursor] + 1)
+            cursor = partner[cursor] + 1
+        if tokens.at(cursor) == "(":
+            if keyword == "def":
+                symbol.params = tokens.between(cursor + 1, partner[cursor])
+            else:
+                symbol.params = ""
+                symbol.receiver = tokens.between(cursor + 1, partner[cursor])
+                symbol.kind = _bases(tokens, partner, cursor)
+            cursor = partner[cursor] + 1
+        arrow: int = -1
+        if tokens.at(cursor) == "-" and tokens.at(cursor + 1) == ">":
+            cursor += 2
+            arrow = cursor
+        while cursor < tokens.count and tokens.text[cursor] != ":" and not tokens.bol[cursor]:
+            if partner[cursor] > cursor:
+                cursor = partner[cursor]
+            cursor += 1
+        if tokens.at(cursor) != ":" or tokens.bol[cursor]:
+            raise ValueError("incomplete declaration of " + name + " at line " + str(symbol.line))
+        if arrow >= 0:
+            symbol.returns = tokens.between(arrow, cursor)
+        found.symbols.append(symbol)
+        opened.symbol.append(len(found.symbols) - 1)
+        opened.indent.append(indent)
+        opened.body.append(cursor + 1)
+        index = cursor + 1
+    while len(opened.symbol) > 0:
+        _close(tokens, found, opened, decorated if decorated >= 0 else tokens.count)
+    return found

@@ -1,0 +1,123 @@
+"""Web and cross-language relations.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/links.tg -- <tests/fixtures/links>
+Use `anything/scan/linux` on Linux. Nothing is written."""
+
+import sys
+from anything.analysis.link.engine import analyze_links
+from anything.analysis.link.load import load_project
+from anything.analysis.link.model import LinkEdge, LinkProject, LinkResult
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def has(result: LinkResult, source: str, target: str, endpoint: str, kind: str, provenance: str) -> None:
+    for edge in result.edges:
+        if edge.source_path == source and edge.target_path == target and edge.endpoint == endpoint and edge.kind == kind:
+            check(edge.provenance == provenance, source + " " + target + " " + endpoint + " is " + edge.provenance)
+            return
+    check(False, "missing " + kind + " " + source + " -> " + target + " " + endpoint)
+
+
+def open_item(result: LinkResult, source: str, part: str, reason: str) -> None:
+    for item in result.unresolved:
+        if item.source_path == source and item.evidence.find(part) >= 0 and item.reason == reason:
+            return
+    check(False, "missing unresolved " + source + " " + part + " " + reason)
+
+
+def absent(result: LinkResult, part: str) -> None:
+    for edge in result.edges:
+        check(edge.evidence.find(part) < 0 and edge.endpoint.find(part) < 0 and edge.target_path.find(part) < 0, "edge for " + part)
+    for endpoint in result.endpoints:
+        check(endpoint.path.find(part) < 0, "endpoint for " + part)
+    for item in result.unresolved:
+        check(item.evidence.find(part) < 0, "unresolved for " + part)
+
+
+def pages(result: LinkResult) -> None:
+    has(result, "web/index.html", "web/src/style.css", "", "IMPORTS", "static")
+    has(result, "web/index.html", "web/public/logo.svg", "", "USES_ASSET", "static")
+    has(result, "web/index.html", "web/src/app.tsx", "", "IMPORTS", "inferred")
+    has(result, "web/src/style.css", "web/src/theme.css", "", "IMPORTS", "static")
+    has(result, "web/src/style.css", "web/public/logo.svg", "", "USES_ASSET", "static")
+    has(result, "web/src/app.tsx", "web/src/worker.ts", "", "USES_ASSET", "static")
+    has(result, "web/src/app.tsx", "web/src/style.css", "", "USES_ASSET", "inferred")
+    has(result, "web/src/app.tsx", "web/src/theme.css", "", "USES_ASSET", "inferred")
+    open_item(result, "web/index.html", "missing.png", "no such file")
+    open_item(result, "web/src/style.css", "gone.png", "no such file")
+
+
+def calls(result: LinkResult) -> None:
+    app: str = "web/src/app.tsx"
+    main: str = "server/src/main.rs"
+    has(result, app, main, "GET /api/items", "CALLS_API", "static")
+    has(result, app, main, "DELETE /api/items", "CALLS_API", "static")
+    has(result, app, main, "GET /api/items/{id}", "CALLS_API", "inferred")
+    has(result, app, main, "POST /api/items/{id}/tags", "CALLS_API", "inferred")
+    has(result, app, main, "POST /api/login", "CALLS_API", "inferred")
+    has(result, app, main, "PUT /api/profile", "CALLS_API", "static")
+    has(result, app, main, "GET /api/download", "CALLS_API", "inferred")
+    has(result, app, main, "WS /ws/feed", "USES_PROTOCOL", "inferred")
+    has(result, app, main, "GET /v1/status", "CALLS_API", "inferred")
+    has(result, "web/index.html", main, "GET /api/items", "CALLS_API", "static")
+    open_item(result, app, "/api/nowhere", "no server route or file")
+    open_item(result, app, "fetch(dynamic)", "URL is built at run time")
+    open_item(result, app, "fetch /", "the root page does not identify a server")
+    has(result, "gosvc/page.html", "gosvc/main.go", "POST /save", "CALLS_API", "static")
+    has(result, "gosvc/page.html", "gosvc/main.go", "GET /users/{id}", "CALLS_API", "inferred")
+    has(result, "gosvc/page.html", "gosvc/main.go", "* /public/{*}", "CALLS_API", "inferred")
+    keys: set[str] = set()
+    for endpoint in result.endpoints:
+        keys.add(endpoint.key)
+    for key in ["* /list", "* /count", "* /health", "GET /g/ping", "WS /ws/feed"]:
+        check(key in keys, "endpoint " + key)
+    for part in ["commented", "in-a-string", "in-a-regex", "in-raw", "example.com", "/never"]:
+        absent(result, part)
+
+
+def natives(result: LinkResult) -> None:
+    java: str = "native/java/org/sample/Engine.java"
+    has(result, java, "native/jni/engine.c", "", "BINDS_FFI", "static")
+    has(result, java, "native/rs/inner.rs", "", "BINDS_FFI", "static")
+    open_item(result, java, "Engine.missing", "no native implementation")
+    open_item(result, "native/rs/inner.rs", "Orphan_run", "no Java native declaration")
+    for item in result.unresolved:
+        for name in ["Engine.start", "reset_all", "Inner.ping", "Engine.registered", "fake"]:
+            check(item.evidence.find(name) < 0, "unresolved " + name)
+
+
+def embeds(result: LinkResult) -> None:
+    main: str = "server/src/main.rs"
+    has(result, main, "server/assets/hello.txt", "", "USES_ASSET", "static")
+    has(result, main, "server/assets/page.bin", "", "USES_ASSET", "inferred")
+    open_item(result, main, "built.bin", "path is generated at build time")
+    has(result, "gosvc/main.go", "gosvc/static/a.txt", "", "USES_ASSET", "static")
+    open_item(result, "gosvc/main.go", "nothing/*.css", "no matching file")
+    absent(result, "_draft")
+
+
+def main() -> None:
+    inventory: ScanInventory = scan_project(sys.argv[1], ScanOptions())
+    errors: list[str] = []
+    project: LinkProject = load_project(inventory, errors)
+    check(len(errors) == 0, "read errors")
+    result: LinkResult = analyze_links(project)
+    for edge in result.edges:
+        print(edge.kind, edge.provenance, edge.source_path, "->", edge.target_path, edge.endpoint)
+        check(edge.provenance == "static" or edge.provenance == "inferred", "provenance " + edge.provenance)
+    for item in result.unresolved:
+        print("?", item.source_path + ":" + str(item.line), item.evidence, "|", item.reason)
+    pages(result)
+    calls(result)
+    natives(result)
+    embeds(result)
+    print("links ok")
+
+
+main()

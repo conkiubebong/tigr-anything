@@ -3,6 +3,8 @@
 from anything.scan.model import ScanFile, ScanInventory
 from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
 from anything.index.imports import add_go_imports, add_python_imports, add_rust_imports
+from anything.index.script_imports import add_script_imports, add_tigr_imports
+from anything.index.links import add_link_edges
 
 
 def _code_language(language: str) -> bool:
@@ -13,12 +15,13 @@ def _code_language(language: str) -> bool:
 
 def extracts_imports(language: str) -> bool:
     """True for the languages whose imports become edges."""
-    return language in ["go", "python", "rust"]
+    return language in ["go", "python", "rust", "tigr", "javascript", "typescript", "jsx", "tsx"]
 
 
 def build_graph(inventory: ScanInventory) -> ProjectGraph:
     """One `workspace` node that CONTAINS a `file` or `asset` node per inventory file, plus
-    the IMPORTS edges of Go, Python and Rust. Build output is counted and left out; vendor
+    the IMPORTS edges of Go, Python, Rust, Tigr, JavaScript and TypeScript, and the web and
+    cross-language relations of `anything.index.links`. Build output is counted and left out; vendor
     files are listed with status `vendor` and never analyzed."""
     graph: ProjectGraph = ProjectGraph(inventory.root)
     trimmed: str = inventory.root.rstrip("/")
@@ -27,6 +30,11 @@ def build_graph(inventory: ScanInventory) -> ProjectGraph:
     go_modules: list[str] = []
     python_files: list[str] = []
     rust_files: list[str] = []
+    tigr_files: list[str] = []
+    script_files: list[str] = []
+    script_languages: list[str] = []
+    script_configs: list[str] = []
+    paths: list[str] = []
     for file in inventory.files:
         if file.kind == "build-output":
             graph.omitted_build_output += 1
@@ -35,10 +43,13 @@ def build_graph(inventory: ScanInventory) -> ProjectGraph:
         kind: str = "asset" if file.kind in ["asset", "binary"] else "file"
         graph.add_node(GraphNode("file:" + file.path, kind, name, file.path, file.hash, file.kind))
         graph.add_edge("workspace", "file:" + file.path, "CONTAINS", "static")
+        paths.append(file.path)
         if file.kind == "vendor":
             continue
         if name == "go.mod":
             go_modules.append(file.path)
+        if name.endswith(".json") and (name.startswith("tsconfig") or name.startswith("jsconfig")):
+            script_configs.append(file.path)
         if not _code_language(file.language):
             continue
         if file.language not in graph.coverage:
@@ -52,10 +63,20 @@ def build_graph(inventory: ScanInventory) -> ProjectGraph:
             python_files.append(file.path)
         elif file.language == "rust":
             rust_files.append(file.path)
+        elif file.language == "tigr" and file.path.endswith(".tg"):
+            tigr_files.append(file.path)
+        elif file.language in ["javascript", "typescript", "jsx", "tsx"]:
+            script_files.append(file.path)
+            script_languages.append(file.language)
     if len(go_files) > 0:
         add_go_imports(graph, go_files, go_modules)
     if len(python_files) > 0:
         add_python_imports(graph, python_files)
     if len(rust_files) > 0:
         add_rust_imports(graph, rust_files)
+    if len(tigr_files) > 0:
+        add_tigr_imports(graph, tigr_files, paths)
+    if len(script_files) > 0:
+        add_script_imports(graph, script_files, script_languages, script_configs, paths)
+    add_link_edges(graph, inventory)
     return graph

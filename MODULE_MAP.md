@@ -11,12 +11,22 @@ Where each capability and file lives. What the toolkit is, how to install it and
 - `anything/index/` builds the project graph from the scan inventory and needs the `scan_host` directory. `cli/{linux,windows}/graph_host.tg` runs `tigrgraph`.
 - `anything/process/windows/` and `cli/windows/` declare kernel32 imports as `dll="kernel32"`: `tigr_win32` declares the same symbols with other parameter types, and DaoMai rejects two signatures for one library spelling.
 
+## Compiler notes (DaoMai 0.2.71)
+
+Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
+
+- A list literal passed to a function that compares with a chain such as `a <= x <= b`: use `and`.
+- A call result passed straight to `fs.write_bytes`: bind it to a local first.
+- A list built by a call or literal and passed on to code that reads `args[i]` inside a call argument of `mem.write_i64`: iterate the values instead. `cli/main.tg` and `cli/native.tg` also name the argument list before calling `main`.
+
 ## Capabilities
 
 | Capability | Entry point | Source owner |
 | --- | --- | --- |
 | Project inventory, hashes, image sizes and incremental index | CLI `scan`, `anything.scan.engine.scan_project` | `anything/scan/`, `cli/commands/scan_commands.tg` |
 | Project graph and impact queries through `tigrgraph` | CLI `graph` | `anything/index/`, `cli/commands/graph_commands.tg`, `cli/{linux,windows}/graph_host.tg` |
+| Functions and types of Tigr, Python, Rust and Go source | CLI `symbols` | `anything/symbols/`, `cli/commands/symbol_commands.tg` |
+| Tigr and JavaScript/TypeScript imports, web and cross-language links | CLI `graph build` | `anything/analysis/{tigr,javascript,web,link}/` |
 | Rust crate discovery, module references, cycle grouping and port waves | CLI `analyze-rust`, `anything.analyze_rust_project` | `anything/analysis/rust/`, `anything/analysis/graph.tg` |
 | Cargo workspace inventory and ranked dependency waves | Native CLI `analyze-rust-workspace` | `cli/commands/cargo_analysis.tg`, `anything/analysis/rust/cargo_*.tg` |
 | C and C++ include scan, owner cycles and port starters | Native CLI `analyze-c` | `cli/commands/c_analysis.tg`, `anything/analysis/c/` |
@@ -76,6 +86,11 @@ Where each capability and file lives. What the toolkit is, how to install it and
 | `anything/index/imports.tg` | `IMPORTS` edges from the Go, Python and Rust analyzers. | built-in `fs`, `anything.analysis.*`, `anything.plan.port_plan`, `anything.index.model` |
 | `anything/index/jsonl.tg` | `tigrgraph` JSON Lines and the build report. | `anything.index.*`, `anything.wire.json_wire` |
 | `anything/index/model.tg` | Graph records and coverage. | None |
+| `anything/index/links.tg` | Endpoint nodes and cross-language edges. | `anything.analysis.link`, `anything.index.model` |
+| `anything/index/script_imports.tg` | Tigr and JavaScript/TypeScript `IMPORTS` edges. | built-in `fs`, `anything.analysis.{tigr,javascript}`, `anything.index.model` |
+| `anything/analysis/{tigr,javascript}/` | Import scanners and loader-like resolution. | See source |
+| `anything/analysis/{web,link}/` | HTML and CSS references, HTTP and WebSocket routes, JNI and embedded assets. | See source |
+| `anything/symbols/` | Lexer and symbol extraction; `engine` needs `scan_host`. | See source |
 | `anything/library/call.tg` | Separate unit-call metadata from the byte streams observed by a process runner. | `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/recording.tg` | Versioned reference suites for signed-integer library calls. | built-in `fs`, `anything.library.call`, `anything.library.verify`, `anything.process.core.result`, `anything.record.recording` |
 | `anything/library/verify.tg` | Compare observed signed-integer calls at a library API boundary. | `anything.record.comparison`, `anything.record.replay` |

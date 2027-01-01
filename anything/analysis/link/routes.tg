@@ -1,0 +1,209 @@
+"""HTTP and WebSocket routes declared by Rust and Go servers.
+
+Rust: axum `.route` and `.nest` of a function in the same file, actix/rocket method
+attributes, and `(&Method::GET, "/x")` match arms. Go: `HandleFunc`/`Handle`, router methods
+`GET`/`Get`, `Group` prefixes, and comparisons or `switch` cases on `URL.Path`."""
+
+from anything.analysis.link.lexer import Token, STRING, IDENT, argument_end, closing, is_ident, is_punct, is_string
+from anything.analysis.link.model import LinkEndpoint, LinkResult
+
+
+def _verb(name: str) -> str:
+    if name in ["get", "post", "put", "delete", "patch", "head", "options"]:
+        return name.upper()
+    if name == "any":
+        return "*"
+    return ""
+
+
+def _protocol(path: str, handlers: list[str]) -> str:
+    if path == "/ws" or path.startswith("/ws/"):
+        return "ws"
+    for name in handlers:
+        if name == "ws" or name.startswith("ws_") or name.endswith("_ws"):
+            return "ws"
+    return "http"
+
+
+def _add(result: LinkResult, source: str, method: str, path: str, handlers: list[str], line: int, provenance: str) -> None:
+    if path.startswith("/"):
+        result.add_endpoint(LinkEndpoint(method, path, _protocol(path, handlers), source, line, provenance))
+
+
+def _test_ranges(tokens: list[Token]) -> list[int]:
+    """Start and end token pairs of `#[cfg(test)]` items."""
+    ranges: list[int] = []
+    for number in range(len(tokens)):
+        if is_ident(tokens, number, "cfg") and is_punct(tokens, number + 1, "(") and is_ident(tokens, number + 2, "test"):
+            cursor: int = number + 3
+            while cursor < len(tokens) and not is_punct(tokens, cursor, "{") and not is_punct(tokens, cursor, ";"):
+                cursor += 1
+            if is_punct(tokens, cursor, "{"):
+                ranges.append(number)
+                ranges.append(closing(tokens, cursor))
+    return ranges
+
+
+def _inside(ranges: list[int], number: int) -> bool:
+    for pair in range(len(ranges) // 2):
+        if number >= ranges[pair * 2] and number <= ranges[pair * 2 + 1]:
+            return True
+    return False
+
+
+def _nest_prefixes(tokens: list[Token]) -> dict[str, str]:
+    """Function name to the prefix it is nested under with `.nest("/p", name())`."""
+    prefixes: dict[str, str] = {}
+    for number in range(len(tokens)):
+        if is_ident(tokens, number, "nest") and is_punct(tokens, number + 1, "(") and is_string(tokens, number + 2) and is_punct(tokens, number + 3, ","):
+            end: int = argument_end(tokens, number + 4)
+            for inner in range(number + 4, end):
+                if tokens[inner].kind == IDENT and is_punct(tokens, inner + 1, "("):
+                    prefixes[tokens[inner].text] = tokens[number + 2].text
+                    break
+    return prefixes
+
+
+def rust_routes(result: LinkResult, source: str, tokens: list[Token]) -> None:
+    tests: list[int] = _test_ranges(tokens)
+    nests: dict[str, str] = _nest_prefixes(tokens)
+    prefix: str = ""
+    prefix_end: int = -1
+    for number in range(len(tokens)):
+        if _inside(tests, number):
+            continue
+        token: Token = tokens[number]
+        if number > prefix_end:
+            prefix = ""
+        if is_ident(tokens, number, "fn") and number + 1 < len(tokens) and tokens[number + 1].text in nests:
+            cursor: int = number + 2
+            while cursor < len(tokens) and not is_punct(tokens, cursor, "{"):
+                cursor += 1
+            prefix = nests[tokens[number + 1].text]
+            prefix_end = closing(tokens, cursor)
+        if is_ident(tokens, number, "route") and is_punct(tokens, number - 1, ".") and is_punct(tokens, number + 1, "(") and is_string(tokens, number + 2):
+            end: int = closing(tokens, number + 1)
+            path: str = prefix + tokens[number + 2].text
+            provenance: str = "static" if prefix == "" else "inferred"
+            methods: list[str] = []
+            handlers: list[str] = []
+            for inner in range(number + 3, end):
+                if tokens[inner].kind != IDENT:
+                    continue
+                name: str = tokens[inner].text
+                verb: str = _verb(name)
+                if verb != "" and is_punct(tokens, inner + 1, "("):
+                    methods.append(verb)
+                    last: int = argument_end(tokens, inner + 2) - 1
+                    if last > inner and tokens[last].kind == IDENT:
+                        handlers.append(tokens[last].text)
+            if len(methods) == 0:
+                methods.append("*")
+            for method in methods:
+                _add(result, source, method, path, handlers, token.line, provenance)
+        elif is_punct(tokens, number, "#") and is_punct(tokens, number + 1, "["):
+            cursor: int = number + 2
+            while is_punct(tokens, cursor + 1, "::"):
+                cursor += 2
+            if cursor < len(tokens) and _verb(tokens[cursor].text) != "" and is_punct(tokens, cursor + 1, "(") and is_string(tokens, cursor + 2):
+                none: list[str] = []
+                _add(result, source, _verb(tokens[cursor].text), tokens[cursor + 2].text, none, token.line, "static")
+        elif is_ident(tokens, number, "Method") and is_punct(tokens, number + 1, "::") and is_punct(tokens, number + 3, ",") and is_string(tokens, number + 4) and is_punct(tokens, number + 5, ")"):
+            if is_punct(tokens, number + 6, "=>") or is_punct(tokens, number + 6, "|"):
+                none: list[str] = []
+                _add(result, source, tokens[number + 2].text, tokens[number + 4].text, none, token.line, "static")
+
+
+def _go_path_value(tokens: list[Token], number: int, names: set[str]) -> int:
+    """Token count of a request path expression starting at `number`, or 0."""
+    if number < 0 or number >= len(tokens) or tokens[number].kind != IDENT:
+        return 0
+    if is_punct(tokens, number + 1, ".") and is_ident(tokens, number + 2, "URL") and is_punct(tokens, number + 3, ".") and is_ident(tokens, number + 4, "Path"):
+        return 5
+    if tokens[number].text in names and not is_punct(tokens, number - 1, "."):
+        return 1
+    return 0
+
+
+def _go_method(tokens: list[Token], number: int) -> str:
+    """The method compared earlier in the same condition, or `*`."""
+    line: int = tokens[number].line
+    cursor: int = number - 1
+    while cursor >= 2 and tokens[cursor].line == line:
+        if is_string(tokens, cursor) and is_punct(tokens, cursor - 1, "==") and is_ident(tokens, cursor - 2, "Method"):
+            return tokens[cursor].text
+        if is_punct(tokens, cursor, "||"):
+            break
+        cursor -= 1
+    return "*"
+
+
+def go_routes(result: LinkResult, source: str, tokens: list[Token]) -> None:
+    if source.endswith("_test.go"):
+        return
+    names: set[str] = set()
+    groups: dict[str, str] = {}
+    for number in range(len(tokens)):
+        # `path := r.URL.Path` and `api := r.Group("/api")`
+        if number + 3 < len(tokens) and tokens[number].kind == IDENT and is_punct(tokens, number + 1, ":") and is_punct(tokens, number + 2, "="):
+            empty: set[str] = set()
+            if _go_path_value(tokens, number + 3, empty) == 5:
+                names.add(tokens[number].text)
+            if is_punct(tokens, number + 4, ".") and is_ident(tokens, number + 5, "Group") and is_string(tokens, number + 7):
+                base: str = tokens[number + 3].text
+                groups[tokens[number].text] = (groups[base] if base in groups else "") + tokens[number + 7].text
+    none: list[str] = []
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if token.kind == IDENT and is_punct(tokens, number - 1, ".") and is_punct(tokens, number + 1, "(") and is_string(tokens, number + 2):
+            name: str = token.text
+            first: str = tokens[number + 2].text
+            owner: str = tokens[number - 2].text if number >= 2 else ""
+            if name == "HandleFunc" or name == "Handle":
+                method: str = "*"
+                space: int = first.find(" ")
+                if space > 0:
+                    method = first[:space]
+                    first = first[space + 1:]
+                end: int = closing(tokens, number + 1)
+                if is_punct(tokens, end + 1, ".") and is_ident(tokens, end + 2, "Methods") and is_string(tokens, end + 4):
+                    method = tokens[end + 4].text
+                if first.endswith("/") and len(first) > 1:
+                    first = first + "{*}"
+                if is_punct(tokens, number + 3, ","):
+                    _add(result, source, method, (groups[owner] if owner in groups else "") + first, none, token.line, "static")
+            elif (name in ["GET", "POST", "PUT", "DELETE", "PATCH"] or name in ["Get", "Post", "Put", "Delete", "Patch"]) and is_punct(tokens, number + 3, ",") and first.startswith("/"):
+                prefix: str = groups[owner] if owner in groups else ""
+                _add(result, source, name.upper(), prefix + first, none, token.line, "static" if prefix == "" else "inferred")
+        # comparisons with the request path
+        width: int = _go_path_value(tokens, number, names)
+        if width > 0 and is_punct(tokens, number + width, "==") and is_string(tokens, number + width + 1):
+            _add(result, source, _go_method(tokens, number), tokens[number + width + 1].text, none, token.line, "static")
+        if is_ident(tokens, number, "HasPrefix") and is_punct(tokens, number + 1, "("):
+            width = _go_path_value(tokens, number + 2, names)
+            if width > 0 and is_punct(tokens, number + 2 + width, ",") and is_string(tokens, number + 3 + width):
+                value: str = tokens[number + 3 + width].text
+                if value.endswith("/") and not is_punct(tokens, number - 3, "!") and not is_punct(tokens, number - 1, "!"):
+                    _add(result, source, "*", value + "{*}", none, token.line, "inferred")
+        if is_ident(tokens, number, "switch"):
+            width = _go_path_value(tokens, number + 1, names)
+            if width > 0 and is_punct(tokens, number + 1 + width, "{"):
+                _go_cases(result, source, tokens, number + 1 + width)
+
+
+def _go_cases(result: LinkResult, source: str, tokens: list[Token], opening: int) -> None:
+    end: int = closing(tokens, opening)
+    depth: int = 0
+    listing: bool = False
+    none: list[str] = []
+    for number in range(opening, end):
+        if is_punct(tokens, number, "{"):
+            depth += 1
+        elif is_punct(tokens, number, "}"):
+            depth -= 1
+        elif depth == 1 and is_ident(tokens, number, "case"):
+            listing = True
+        elif listing and is_punct(tokens, number, ":"):
+            listing = False
+        elif listing and tokens[number].kind == STRING:
+            _add(result, source, "*", tokens[number].text, none, tokens[number].line, "static")

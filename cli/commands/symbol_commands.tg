@@ -1,0 +1,69 @@
+"""The `symbols` commands: list the declarations of a project, or read one with its imports."""
+
+from anything.symbols.engine import list_symbols, symbol_context
+from anything.symbols.report import context_report, list_report
+from scan_host import FsError
+
+SYMBOL_USAGE: str = "       tigr-anything symbols list <project-root> [--file F] [--name S] [--offset N] [--limit N]\n       tigr-anything symbols context <project-root> <symbol-id> [--max-bytes N]"
+
+
+def _count(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 10:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def symbol_command(args: list[str]) -> int:
+    """Run `symbols` with the arguments after the command name: 0 on success, 2 for invalid
+    input, an unknown ID or a file that cannot be analyzed."""
+    file: str = ""
+    name: str = ""
+    offset: int = 0
+    limit: int = 100
+    max_bytes: int = 16384
+    plain: list[str] = []
+    try:
+        action: str = args[0] if len(args) > 0 else ""
+        position: int = 1
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if not item.startswith("--"):
+                plain.append(item)
+                continue
+            if position == len(args) or args[position] == "" or args[position].startswith("--"):
+                raise ValueError("missing value after " + item)
+            value: str = args[position]
+            position += 1
+            if item == "--file" and action == "list":
+                file = value
+            elif item == "--name" and action == "list":
+                name = value
+            elif item == "--offset" and action == "list":
+                offset = _count(value, 0, 2147483647, "offset")
+            elif item == "--limit" and action == "list":
+                limit = _count(value, 0, 5000, "limit (0 to 5000)")
+            elif item == "--max-bytes" and action == "context":
+                max_bytes = _count(value, 1, 1048576, "max-bytes (1 to 1048576)")
+            else:
+                raise ValueError("unknown option " + item)
+        if action == "list" and len(plain) == 1:
+            print(list_report(list_symbols(plain[0], file, name), offset, limit))
+            return 0
+        if action == "context" and len(plain) == 2:
+            print(context_report(symbol_context(plain[0], plain[1], max_bytes)))
+            return 0
+        print("Usage: " + SYMBOL_USAGE.strip())
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

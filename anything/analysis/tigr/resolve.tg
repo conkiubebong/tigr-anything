@@ -1,0 +1,129 @@
+"""Find the project file a Tigr import names, following the DaoMai loader.
+
+The loader looks beside the importing file first, then beside the program's entry file,
+then in the `--path` folders and the `module/` and `modules/` folders. The entry file and
+`--path` are build settings that sources do not state, so anything past the first step is a
+match on the path's tail."""
+
+
+class TigrTarget:
+    """The files an import can mean. `provenance` is `static` for a single certain one."""
+    paths: list[str]
+    provenance: str
+
+    def __init__(self, paths: list[str], provenance: str) -> None:
+        self.paths = paths
+        self.provenance = provenance
+
+
+def _parent(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def _join(left: str, right: str) -> str:
+    if left == "":
+        return right
+    if right == "":
+        return left
+    return left + "/" + right
+
+
+def _external(name: str) -> bool:
+    """A module the compiler implements itself, so no file is read."""
+    return name in ["sys", "fs", "math", "mem", "net", "lock", "typing"]
+
+
+def _above(base: str, folder: str) -> bool:
+    return base == "" or base == folder or folder.startswith(base + "/")
+
+
+def _module_root(base: str, folder: str) -> bool:
+    """True for `module/`, `modules/` and `modules/<package>/` at or above `folder`."""
+    name: str = base[base.rfind("/") + 1:]
+    if name == "module" or name == "modules":
+        return _above(_parent(base), folder)
+    outer: str = _parent(base)
+    return outer[outer.rfind("/") + 1:] == "modules" and _above(_parent(outer), folder)
+
+
+class TigrIndex:
+    """Every `.tg` and `.py` file of a project, looked up by the dotted tail of its path."""
+    files: set[str]
+    tails: dict[str, list[str]]
+
+    def __init__(self, files: list[str]) -> None:
+        self.files = set()
+        self.tails = {}
+        for path in files:
+            self.files.add(path)
+        for path in files:
+            if not path.endswith(".tg"):
+                continue
+            stem: str = path[:len(path) - 3]
+            if stem.endswith("/__init__"):
+                stem = stem[:len(stem) - 9]
+                # The flat file wins over the package in one folder.
+                if stem + ".tg" in self.files:
+                    continue
+            parts: list[str] = stem.split("/")
+            tail: str = ""
+            for index in range(len(parts) - 1, -1, -1):
+                tail = _join(parts[index], tail)
+                if tail not in self.tails:
+                    self.tails[tail] = []
+                self.tails[tail].append(path)
+
+    def find_in(self, base: str, stem: str) -> str:
+        """The file or package initializer for `stem` below `base`, or ""."""
+        flat: str = _join(base, stem)
+        for suffix in [".tg", ".py"]:
+            if flat + suffix in self.files:
+                return flat + suffix
+            if flat + "/__init__" + suffix in self.files:
+                return flat + "/__init__" + suffix
+        return ""
+
+    def resolve(self, importer: str, module: str) -> TigrTarget:
+        """The target of `module` as written in `importer`; no paths when it is not a file
+        of this project."""
+        folder: str = _parent(importer)
+        dots: int = 0
+        while dots < len(module) and module[dots] == ".":
+            dots += 1
+        stem: str = module[dots:].replace(".", "/")
+        if dots > 0:
+            base: str = folder
+            for step in range(dots - 1):
+                if base == "":
+                    return TigrTarget([], "")
+                base = _parent(base)
+            found: str = self.find_in(base, stem) if stem != "" else ""
+            return TigrTarget([found] if found != "" else [], "static")
+        if _external(module):
+            return TigrTarget([], "")
+        near: str = self.find_in(folder, stem)
+        if near != "":
+            return TigrTarget([near], "static")
+        if stem not in self.tails:
+            return TigrTarget([], "")
+        above: list[str] = []
+        installed: list[str] = []
+        elsewhere: list[str] = []
+        for path in self.tails[stem]:
+            tail: int = len(stem) + (12 if path.endswith("/__init__.tg") else 3)
+            base: str = path[:len(path) - tail].rstrip("/")
+            if _above(base, folder):
+                above.append(path)
+            elif _module_root(base, folder):
+                installed.append(path)
+            else:
+                elsewhere.append(path)
+        certain: str = "static" if len(self.tails[stem]) == 1 else "inferred"
+        if len(above) > 0:
+            return TigrTarget(above, certain)
+        if len(installed) > 0:
+            return TigrTarget(installed, certain)
+        return TigrTarget(elsewhere, "inferred")

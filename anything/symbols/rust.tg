@@ -1,0 +1,329 @@
+"""Declarations and imports of Rust. Lexical: macros are not expanded, `cfg` is not evaluated."""
+
+from xxhash import u64_hex, xxh64
+from anything.symbols.model import FileSymbols, Symbol, SymbolImport
+from anything.symbols.lexer import Tokens, STRING, match_brackets
+
+
+class _Scope:
+    """An enclosing block. `kind` is mod, impl, trait, fn or macro."""
+    kind: str
+    stop: int
+    qualified: str
+    parent: str
+    visibility: str
+
+    def __init__(self, kind: str, stop: int, qualified: str, parent: str, visibility: str) -> None:
+        self.kind = kind
+        self.stop = stop
+        self.qualified = qualified
+        self.parent = parent
+        self.visibility = visibility
+
+
+class _Modifiers:
+    first: int
+    visibility: str
+    is_async: bool
+    is_unsafe: bool
+    conditional: bool
+
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.visibility = "private"
+        self.is_async = False
+        self.is_unsafe = False
+        self.conditional = False
+
+
+_NOT_MACRO: list[str] = ["if", "while", "return", "match", "in", "else", "break", "let"]
+
+
+def _modifiers(tokens: Tokens, partner: list[int], keyword: int) -> _Modifiers:
+    """Walk back over `pub(..)`, `async`, `unsafe`, `const`, `extern "C"` and attributes."""
+    result: _Modifiers = _Modifiers(keyword)
+    index: int = keyword - 1
+    while index >= 0:
+        word: str = tokens.text[index]
+        if word == "async":
+            result.is_async = True
+        elif word == "unsafe":
+            result.is_unsafe = True
+        elif word == "pub":
+            result.visibility = "public"
+        elif word == ")" and tokens.at(partner[index] - 1) == "pub":
+            result.visibility = "pub(" + tokens.between(partner[index] + 1, index) + ")"
+            index = partner[index] - 1
+        elif word == "]" and tokens.at(partner[index] - 1) == "#":
+            if tokens.at(partner[index] + 1) == "cfg" or tokens.at(partner[index] + 1) == "cfg_attr":
+                result.conditional = True
+            index = partner[index] - 1
+        elif word != "const" and word != "extern" and word != "default" and not (tokens.kind[index] == STRING and tokens.at(index - 1) == "extern"):
+            break
+        result.first = index
+        index -= 1
+    return result
+
+
+def _angles(tokens: Tokens, partner: list[int], opening: int) -> int:
+    """The index after the `>` that closes the `<` at `opening`."""
+    depth: int = 0
+    index: int = opening
+    while index < tokens.count:
+        word: str = tokens.text[index]
+        if word == "<":
+            depth += 1
+        elif word == ">":
+            before: str = tokens.at(index - 1)
+            arrow: bool = (before == "-" or before == "=") and tokens.end[index - 1] == tokens.start[index]
+            if not arrow:
+                depth -= 1
+                if depth == 0:
+                    return index + 1
+        elif partner[index] > index:
+            index = partner[index]
+        index += 1
+    raise ValueError("unbalanced \"<\" at line " + str(tokens.line[opening]))
+
+
+def _header(tokens: Tokens, partner: list[int], index: int) -> int:
+    """The `{`, `;` or `where` that ends a type written at `index`."""
+    while index < tokens.count:
+        word: str = tokens.text[index]
+        if word == ";" or word == "where":
+            return index
+        if word == "{":
+            before: str = tokens.at(index - 1)
+            if before != "<" and before != "=":
+                return index
+            index = partner[index]
+        elif partner[index] > index:
+            index = partner[index]
+        elif word == "}" or word == ")" or word == "]":
+            return index
+        index += 1
+    return index
+
+
+def _base(tokens: Tokens, partner: list[int], first: int, stop: int) -> str:
+    """The last path segment of a written type, without generic arguments."""
+    name: str = ""
+    index: int = first
+    while index < stop:
+        word: str = tokens.text[index]
+        if word == "<":
+            index = _angles(tokens, partner, index)
+            continue
+        if tokens.is_word(index) and word != "dyn" and word != "mut":
+            name = word
+        elif partner[index] > index:
+            index = partner[index]
+        index += 1
+    return name if name != "" else tokens.between(first, stop)
+
+
+def _finish(tokens: Tokens, symbol: Symbol, first: int, body: int, last: int) -> None:
+    symbol.start = tokens.start[first]
+    symbol.line = tokens.line[first]
+    symbol.end = tokens.end[last]
+    symbol.end_line = tokens.last[last]
+    if body >= 0:
+        content: list[int] = tokens.data[tokens.start[body]:symbol.end]
+        symbol.body_hash = u64_hex(xxh64(content, 0))
+
+
+def _place(symbol: Symbol, scopes: list[_Scope], modifiers: _Modifiers) -> None:
+    """Parent, qualified name, visibility and doubts that follow from the enclosing blocks."""
+    symbol.visibility = modifiers.visibility
+    symbol.is_async = modifiers.is_async
+    symbol.is_unsafe = modifiers.is_unsafe
+    if modifiers.conditional:
+        symbol.uncertain.append("conditional-compilation")
+    for scope in scopes:
+        if scope.kind == "macro" and "inside-macro" not in symbol.uncertain:
+            symbol.uncertain.append("inside-macro")
+    number: int = len(scopes) - 1
+    while number >= 0 and scopes[number].kind == "macro":
+        number -= 1
+    if number < 0:
+        return
+    if scopes[number].qualified != "":
+        symbol.qualified = scopes[number].qualified + "::" + symbol.name
+    symbol.parent = scopes[number].parent
+    if scopes[number].kind == "trait":
+        symbol.visibility = scopes[number].visibility
+    elif scopes[number].kind == "impl" and scopes[number].visibility == "trait":
+        # Visibility of a trait implementation is that of the trait, possibly in another file.
+        symbol.visibility = "public"
+        symbol.uncertain.append("visibility-follows-trait")
+
+
+def _within(scopes: list[_Scope]) -> str:
+    number: int = len(scopes) - 1
+    while number >= 0 and scopes[number].kind == "macro":
+        number -= 1
+    return scopes[number].kind if number >= 0 else ""
+
+
+def _prefix(scopes: list[_Scope]) -> str:
+    number: int = len(scopes) - 1
+    while number >= 0 and scopes[number].kind == "macro":
+        number -= 1
+    if number < 0 or scopes[number].qualified == "":
+        return ""
+    return scopes[number].qualified + "::"
+
+
+def _impl(tokens: Tokens, partner: list[int], keyword: int, scopes: list[_Scope]) -> int:
+    """Open the scope of an `impl` block; return the index after its `{`."""
+    index: int = keyword + 1
+    if tokens.at(index) == "<":
+        index = _angles(tokens, partner, index)
+    first: int = index
+    split: int = -1
+    while index < tokens.count and tokens.text[index] != "{" and tokens.text[index] != "where" and tokens.text[index] != ";":
+        if tokens.text[index] == "for" and tokens.at(index + 1) != "<":
+            split = index
+        if tokens.text[index] == "<":
+            index = _angles(tokens, partner, index)
+            continue
+        if partner[index] > index:
+            index = partner[index]
+        index += 1
+    stop: int = index
+    while index < tokens.count and tokens.text[index] != "{" and tokens.text[index] != ";":
+        index = _header(tokens, partner, index + 1)
+    if tokens.at(index) != "{":
+        return keyword + 1
+    prefix: str = _prefix(scopes)
+    name: str = _base(tokens, partner, split + 1 if split >= 0 else first, stop)
+    qualified: str = prefix + name
+    visibility: str = ""
+    if split >= 0:
+        qualified = prefix + "<" + name + " as " + tokens.between(first, split) + ">"
+        visibility = "trait"
+    scopes.append(_Scope("impl", partner[index], qualified, prefix + name, visibility))
+    return index + 1
+
+
+def _function(tokens: Tokens, partner: list[int], keyword: int, scopes: list[_Scope], found: FileSymbols) -> int:
+    """Read one `fn`; return the index to continue at (inside the body, for nested items)."""
+    name: str = tokens.at(keyword + 1)
+    within: str = _within(scopes)
+    symbol: Symbol = Symbol("rust", name, "method" if within == "impl" or within == "trait" else "function")
+    modifiers: _Modifiers = _modifiers(tokens, partner, keyword)
+    _place(symbol, scopes, modifiers)
+    index: int = keyword + 2
+    if tokens.at(index) == "<":
+        after: int = _angles(tokens, partner, index)
+        symbol.generics = tokens.between(index, after)
+        index = after
+    if tokens.at(index) != "(":
+        symbol.uncertain.append("unread-signature")
+        return keyword + 2
+    symbol.params = tokens.between(index + 1, partner[index])
+    if symbol.kind == "method":
+        receiver: int = index + 1
+        while receiver < partner[index] and tokens.text[receiver] != "," and tokens.text[receiver] != ":":
+            if tokens.text[receiver] == "self":
+                symbol.receiver = tokens.between(index + 1, receiver + 1)
+            receiver += 1
+    index = partner[index] + 1
+    if tokens.at(index) == "-" and tokens.at(index + 1) == ">":
+        stop: int = _header(tokens, partner, index + 2)
+        symbol.returns = tokens.between(index + 2, stop)
+        index = stop
+    while index < tokens.count and tokens.text[index] != "{" and tokens.text[index] != ";":
+        index = _header(tokens, partner, index + 1)
+    if index >= tokens.count:
+        raise ValueError("incomplete function " + name + " at line " + str(tokens.line[keyword]))
+    if tokens.text[index] == ";":
+        _finish(tokens, symbol, modifiers.first, -1, index)
+        found.symbols.append(symbol)
+        return index + 1
+    _finish(tokens, symbol, modifiers.first, index, partner[index])
+    found.symbols.append(symbol)
+    scopes.append(_Scope("fn", partner[index], symbol.qualified, symbol.qualified, ""))
+    return index + 1
+
+
+def _type(tokens: Tokens, partner: list[int], keyword: int, scopes: list[_Scope], found: FileSymbols) -> int:
+    """Read one `struct`, `enum`, `union` or `trait`."""
+    word: str = tokens.text[keyword]
+    name: str = tokens.at(keyword + 1)
+    symbol: Symbol = Symbol("rust", name, "struct" if word == "union" else word)
+    if word == "union":
+        symbol.uncertain.append("union")
+    modifiers: _Modifiers = _modifiers(tokens, partner, keyword)
+    _place(symbol, scopes, modifiers)
+    index: int = keyword + 2
+    if tokens.at(index) == "<":
+        after: int = _angles(tokens, partner, index)
+        symbol.generics = tokens.between(index, after)
+        index = after
+    if tokens.at(index) == "(":
+        index = partner[index] + 1
+    while index < tokens.count and tokens.text[index] != "{" and tokens.text[index] != ";":
+        index = _header(tokens, partner, index + 1)
+    if index >= tokens.count:
+        raise ValueError("incomplete " + word + " " + name + " at line " + str(tokens.line[keyword]))
+    if tokens.text[index] == ";":
+        body: int = keyword + 2 if tokens.at(keyword + 2) != ";" else -1
+        _finish(tokens, symbol, modifiers.first, body, index)
+        found.symbols.append(symbol)
+        return index + 1
+    _finish(tokens, symbol, modifiers.first, index, partner[index])
+    found.symbols.append(symbol)
+    if word != "trait":
+        return partner[index] + 1
+    scopes.append(_Scope("trait", partner[index], symbol.qualified, symbol.qualified, symbol.visibility))
+    return index + 1
+
+
+def read_rust(tokens: Tokens) -> FileSymbols:
+    """Read functions, methods, structs, enums, traits and `use` statements."""
+    partner: list[int] = match_brackets(tokens)
+    found: FileSymbols = FileSymbols()
+    scopes: list[_Scope] = []
+    index: int = 0
+    while index < tokens.count:
+        while len(scopes) > 0 and scopes[len(scopes) - 1].stop <= index:
+            scopes.pop()
+        word: str = tokens.text[index]
+        if word == "#" and (tokens.at(index + 1) == "[" or (tokens.at(index + 1) == "!" and tokens.at(index + 2) == "[")):
+            opening: int = index + 1 if tokens.at(index + 1) == "[" else index + 2
+            index = partner[opening] + 1
+        elif word == "macro_rules" and tokens.at(index + 1) == "!" and partner[index + 3 if index + 3 < tokens.count else index] > index:
+            found.notes.append("macro_rules " + tokens.at(index + 2) + " at line " + str(tokens.line[index]) + " is not read")
+            index = partner[index + 3] + 1
+        elif word == "!" and tokens.is_word(index - 1) and tokens.at(index - 1) not in _NOT_MACRO and index + 1 < tokens.count and partner[index + 1] > index + 1:
+            scopes.append(_Scope("macro", partner[index + 1], "", "", ""))
+            index += 2
+        elif word == "use" or (word == "extern" and tokens.at(index + 1) == "crate"):
+            stop: int = index + 1
+            while stop < tokens.count and tokens.text[stop] != ";":
+                if partner[stop] > stop:
+                    stop = partner[stop]
+                stop += 1
+            first: int = _modifiers(tokens, partner, index).first
+            found.imports.append(SymbolImport(tokens.line[first], tokens.between(first, min(stop + 1, tokens.count))))
+            index = stop + 1
+        elif word == "mod" and tokens.is_word(index + 1) and tokens.at(index + 2) == "{":
+            name: str = _prefix(scopes) + tokens.at(index + 1)
+            scopes.append(_Scope("mod", partner[index + 2], name, name, ""))
+            index += 3
+        elif word == "mod" and tokens.is_word(index + 1) and tokens.at(index + 2) == ";":
+            first: int = _modifiers(tokens, partner, index).first
+            found.imports.append(SymbolImport(tokens.line[first], tokens.between(first, index + 3)))
+            index += 3
+        elif word == "impl" and tokens.at(index - 1) in ["", "{", "}", ";", "]", "unsafe", "default", ")"]:
+            index = _impl(tokens, partner, index, scopes)
+        elif word == "fn" and tokens.is_word(index + 1):
+            index = _function(tokens, partner, index, scopes, found)
+        elif (word == "struct" or word == "enum" or word == "trait") and tokens.is_word(index + 1):
+            index = _type(tokens, partner, index, scopes, found)
+        elif word == "union" and tokens.is_word(index + 1) and (tokens.at(index + 2) == "{" or tokens.at(index + 2) == "<"):
+            index = _type(tokens, partner, index, scopes, found)
+        else:
+            index += 1
+    return found

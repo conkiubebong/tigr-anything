@@ -1,0 +1,134 @@
+"""JNI bindings between Java `native` methods and C/C++/Rust implementations.
+
+An exported `Java_...` name that matches one declaration is `static`; overload suffixes and
+`RegisterNatives` tables are `inferred`. Kotlin `external` is not read."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, closing, is_ident, is_punct, is_string
+from anything.analysis.link.model import LinkResult
+
+
+class NativeMethod:
+    """A Java `native` declaration."""
+    path: str
+    line: int
+    owner: str
+    name: str
+
+    def __init__(self, path: str, line: int, owner: str, name: str) -> None:
+        self.path = path
+        self.line = line
+        self.owner = owner
+        self.name = name
+
+
+class NativeSymbol:
+    """A native function (`Java_...`), or a registration table entry of class `owner`."""
+    path: str
+    line: int
+    symbol: str
+    owner: str
+
+    def __init__(self, path: str, line: int, symbol: str, owner: str) -> None:
+        self.path = path
+        self.line = line
+        self.symbol = symbol
+        self.owner = owner
+
+
+def java_natives(found: list[NativeMethod], path: str, tokens: list[Token]) -> None:
+    """`owner` is the dotted package and class, nested classes joined with `$`."""
+    package: str = ""
+    names: list[str] = []
+    depths: list[int] = []
+    depth: int = 0
+    pending: str = ""
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if is_ident(tokens, number, "package") and package == "" and len(names) == 0:
+            cursor: int = number + 1
+            parts: list[str] = []
+            while cursor < len(tokens) and not is_punct(tokens, cursor, ";"):
+                parts.append(tokens[cursor].text)
+                cursor += 1
+            package = "".join(parts)
+        elif token.kind == IDENT and token.text in ["class", "interface", "enum", "record"] and not is_punct(tokens, number - 1, "."):
+            if number + 1 < len(tokens) and tokens[number + 1].kind == IDENT:
+                pending = tokens[number + 1].text
+        elif is_punct(tokens, number, "{"):
+            depth += 1
+            if pending != "":
+                names.append(pending)
+                depths.append(depth)
+                pending = ""
+        elif is_punct(tokens, number, "}"):
+            if len(depths) > 0 and depths[len(depths) - 1] == depth:
+                depths.pop()
+                names.pop()
+            depth -= 1
+        elif is_ident(tokens, number, "native") and len(names) > 0:
+            cursor: int = number + 1
+            while cursor < len(tokens) and not is_punct(tokens, cursor, "(") and not is_punct(tokens, cursor, ";"):
+                cursor += 1
+            if is_punct(tokens, cursor, "("):
+                owner: str = "$".join(names)
+                if package != "":
+                    owner = package + "." + owner
+                found.append(NativeMethod(path, token.line, owner, tokens[cursor - 1].text))
+
+
+def native_symbols(found: list[NativeSymbol], path: str, tokens: list[Token], rust: bool) -> None:
+    """Exported definitions and `{"name", "signature", function}` registration entries."""
+    classes: list[str] = []
+    registers: bool = False
+    for item in tokens:
+        if item.kind == STRING and item.text.find("/") > 0 and item.text.find(" ") < 0 and not item.text.startswith("(") and not item.text.startswith("/"):
+            classes.append(item.text.replace("/", "."))
+        if item.kind == IDENT and (item.text == "RegisterNatives" or item.text == "register_native_methods"):
+            registers = True
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if token.kind == IDENT and token.text.startswith("Java_") and is_punct(tokens, number + 1, "("):
+            if rust:
+                if is_ident(tokens, number - 1, "fn"):
+                    found.append(NativeSymbol(path, token.line, token.text, ""))
+            else:
+                end: int = closing(tokens, number + 1)
+                if is_punct(tokens, end + 1, "{"):
+                    found.append(NativeSymbol(path, token.line, token.text, ""))
+        elif registers and not rust and is_punct(tokens, number, "{") and is_string(tokens, number + 1) and is_punct(tokens, number + 2, ",") and is_string(tokens, number + 3) and tokens[number + 3].text.startswith("("):
+            for owner in classes:
+                found.append(NativeSymbol(path, token.line, tokens[number + 1].text, owner))
+
+
+def _mangle(value: str) -> str:
+    result: str = value.replace("_", "_1").replace("$", "_00024")
+    return result.replace(".", "_")
+
+
+def add_jni_edges(result: LinkResult, methods: list[NativeMethod], symbols: list[NativeSymbol]) -> None:
+    used: set[int] = set()
+    for method in methods:
+        wanted: str = "Java_" + _mangle(method.owner) + "_" + _mangle(method.name)
+        matches: list[int] = []
+        provenance: str = "static"
+        for number in range(len(symbols)):
+            symbol: NativeSymbol = symbols[number]
+            if symbol.owner == "":
+                if symbol.symbol == wanted:
+                    matches.append(number)
+                elif symbol.symbol.startswith(wanted + "__"):
+                    matches.append(number)
+                    provenance = "inferred"
+            elif symbol.symbol == method.name and symbol.owner == method.owner:
+                matches.append(number)
+                provenance = "inferred"
+        evidence: str = "native " + method.owner + "." + method.name
+        if len(matches) == 0:
+            result.add_unresolved(method.path, method.line, evidence, "no native implementation")
+            continue
+        for number in matches:
+            used.add(number)
+            result.add_edge(method.path, symbols[number].path, "", "BINDS_FFI", provenance if len(matches) == 1 else "inferred", method.line, evidence)
+    for number in range(len(symbols)):
+        if number not in used and symbols[number].owner == "":
+            result.add_unresolved(symbols[number].path, symbols[number].line, symbols[number].symbol, "no Java native declaration")

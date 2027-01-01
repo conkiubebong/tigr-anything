@@ -1,0 +1,240 @@
+"""Find the project file a JavaScript or TypeScript specifier names.
+
+Relative specifiers and the `baseUrl` and `paths` of the nearest `tsconfig.json` or
+`jsconfig.json` are resolved. Package names are outside the project."""
+
+from anything.analysis.javascript.scan import script_tokens
+
+
+class ScriptTarget:
+    """The files a specifier can mean. `provenance` is `static` for a single certain one."""
+    paths: list[str]
+    provenance: str
+
+    def __init__(self, paths: list[str], provenance: str) -> None:
+        self.paths = paths
+        self.provenance = provenance
+
+
+class ScriptConfig:
+    """The alias settings of one configuration file. `base` is "?" when it sets none;
+    folders are relative to the project root."""
+    extends: list[str]
+    base: str
+    has_base: bool
+    paths: dict[str, list[str]]
+
+    def __init__(self) -> None:
+        self.extends = []
+        self.base = ""
+        self.has_base = False
+        self.paths = {}
+
+
+def _parent(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def _normalize(folder: str, relative: str) -> str:
+    """`relative` seen from `folder`, or "?" when it leaves the project."""
+    parts: list[str] = []
+    if folder != "":
+        parts = folder.split("/")
+    for part in relative.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if len(parts) == 0:
+                return "?"
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+def _skip_value(tokens: list[str], start: int) -> int:
+    """The position after the JSON value at `start`."""
+    depth: int = 0
+    position: int = start
+    while position < len(tokens):
+        token: str = tokens[position]
+        if token == "{" or token == "[":
+            depth += 1
+        elif token == "}" or token == "]":
+            depth -= 1
+        position += 1
+        if depth <= 0:
+            break
+    return position
+
+
+def _strings(tokens: list[str], start: int) -> list[str]:
+    """The string at `start`, or the strings of the array there."""
+    values: list[str] = []
+    for position in range(start, _skip_value(tokens, start)):
+        if tokens[position][0] == "\"":
+            values.append(tokens[position][1:])
+    return values
+
+
+def read_script_config(source: str, folder: str) -> ScriptConfig:
+    """Read `extends`, `compilerOptions.baseUrl` and `compilerOptions.paths` of a JSON file
+    with comments that lies in `folder`."""
+    config: ScriptConfig = ScriptConfig()
+    tokens: list[str] = script_tokens(source)
+    size: int = len(tokens)
+    position: int = 1
+    options: bool = False
+    targets: str = ""
+    while position + 2 < size:
+        token: str = tokens[position]
+        if token[0] != "\"" or tokens[position + 1] != ":":
+            if token == "}" and options:
+                options = False
+            position += 1
+            continue
+        key: str = token[1:]
+        value: int = position + 2
+        if not options and key == "compilerOptions" and tokens[value] == "{":
+            options = True
+            position = value + 1
+            continue
+        if not options and key == "extends":
+            config.extends = _strings(tokens, value)
+        elif options and key == "baseUrl" and tokens[value][0] == "\"":
+            config.base = _normalize(folder, tokens[value][1:])
+            config.has_base = True
+        elif options and key == "paths" and tokens[value] == "{":
+            entry: int = value + 1
+            while entry + 2 < size and tokens[entry] != "}":
+                if tokens[entry][0] == "\"" and tokens[entry + 1] == ":":
+                    config.paths[tokens[entry][1:]] = _strings(tokens, entry + 2)
+                    entry = _skip_value(tokens, entry + 2)
+                else:
+                    entry += 1
+        position = _skip_value(tokens, value)
+    if len(config.paths) > 0:
+        targets = config.base if config.has_base else folder
+        for pattern in config.paths:
+            resolved: list[str] = []
+            for target in config.paths[pattern]:
+                resolved.append(_normalize(targets, target))
+            config.paths[pattern] = resolved
+    return config
+
+
+class ScriptIndex:
+    """Every file of a project plus the alias settings found in it."""
+    files: set[str]
+    configs: dict[str, ScriptConfig]
+
+    def __init__(self, files: list[str]) -> None:
+        self.files = set()
+        for path in files:
+            self.files.add(path)
+        self.configs = {}
+
+    def _complete(self, path: str) -> ScriptTarget:
+        """`path` itself, else with an extension, else the folder's index file."""
+        if path == "?":
+            return ScriptTarget([], "")
+        if path in self.files:
+            return ScriptTarget([path], "static")
+        # TypeScript lets `./x.js` name the source `x.ts`.
+        for pair in [".js=.ts,.tsx,.d.ts", ".jsx=.tsx", ".mjs=.mts", ".cjs=.cts"]:
+            cut: int = pair.find("=")
+            written: str = pair[:cut]
+            if path.endswith(written):
+                stem: str = path[:len(path) - len(written)]
+                sources: list[str] = []
+                for suffix in pair[cut + 1:].split(","):
+                    if stem + suffix in self.files:
+                        sources.append(stem + suffix)
+                if len(sources) > 0:
+                    return ScriptTarget(sources, "inferred")
+        prefix: str = path + "." if path != "" else ""
+        for start in [prefix, path + "/index." if path != "" else "index."]:
+            if start == "":
+                continue
+            found: list[str] = []
+            for suffix in ["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "json"]:
+                if start + suffix in self.files:
+                    found.append(start + suffix)
+            if len(found) > 0:
+                return ScriptTarget(found, "static" if len(found) == 1 else "inferred")
+        return ScriptTarget([], "")
+
+    def _config(self, folder: str) -> ScriptConfig:
+        """The settings that apply to `folder`, or empty ones."""
+        current: str = folder
+        while True:
+            for name in ["tsconfig.json", "jsconfig.json"]:
+                key: str = name if current == "" else current + "/" + name
+                if key in self.configs:
+                    return self.configs[key]
+            if current == "":
+                return ScriptConfig()
+            current = _parent(current)
+
+    def add_config(self, path: str, config: ScriptConfig) -> None:
+        self.configs[path] = config
+
+    def inherit(self) -> None:
+        """Copy the aliases a configuration takes from the files it `extends`."""
+        for path in self.configs:
+            config: ScriptConfig = self.configs[path]
+            pending: list[str] = []
+            for name in config.extends:
+                pending.append(_normalize(_parent(path), name))
+            for step in range(8):
+                if step >= len(pending):
+                    break
+                parent: str = pending[step]
+                if parent not in self.configs:
+                    parent += ".json"
+                if parent not in self.configs:
+                    continue
+                other: ScriptConfig = self.configs[parent]
+                if not config.has_base and other.has_base:
+                    config.base = other.base
+                    config.has_base = True
+                if len(config.paths) == 0:
+                    for pattern in other.paths:
+                        config.paths[pattern] = other.paths[pattern]
+                for name in other.extends:
+                    pending.append(_normalize(_parent(parent), name))
+
+    def resolve(self, importer: str, specifier: str) -> ScriptTarget:
+        """The target of `specifier` as written in `importer`; no paths when it is not a
+        file of this project."""
+        cut: int = specifier.find("?")
+        name: str = specifier if cut < 0 else specifier[:cut]
+        if name == "." or name == ".." or name.startswith("./") or name.startswith("../"):
+            target: ScriptTarget = self._complete(_normalize(_parent(importer), name))
+            return target
+        config: ScriptConfig = self._config(_parent(importer))
+        best: str = ""
+        middle: str = ""
+        length: int = -1
+        for pattern in config.paths:
+            star: int = pattern.find("*")
+            if star < 0:
+                if pattern == name:
+                    best = pattern
+                    middle = ""
+                    break
+            elif len(name) >= len(pattern) - 1 and name.startswith(pattern[:star]) and name.endswith(pattern[star + 1:]) and star > length:
+                best = pattern
+                length = star
+                middle = name[star:len(name) - (len(pattern) - star - 1)]
+        if best != "":
+            for candidate in config.paths[best]:
+                found: ScriptTarget = self._complete(candidate.replace("*", middle))
+                if len(found.paths) > 0:
+                    return found
+        if config.has_base and not name.startswith("/") and name != "":
+            return self._complete(_normalize(config.base, name))
+        return ScriptTarget([], "")

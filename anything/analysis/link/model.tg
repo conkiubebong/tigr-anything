@@ -1,0 +1,128 @@
+"""Records of web and cross-language relations. Pure data with no file access.
+
+An edge is `static` only when one literal names one target; every relation reached through a
+guess (web root, concatenation, route parameter, wrapper, name convention) is `inferred`.
+Nothing here is ever `verified`."""
+
+
+class LinkEdge:
+    """A relation from one file. `target_path` is the file that is used or that declares the
+    called route; `endpoint` is the route key (`GET /api/x`, `WS /ws/x`) or "". `kind` is
+    IMPORTS, USES_ASSET, CALLS_API, BINDS_FFI or USES_PROTOCOL."""
+    source_path: str
+    target_path: str
+    endpoint: str
+    kind: str
+    provenance: str
+    line: int
+    evidence: str
+
+    def __init__(self, source_path: str, target_path: str, endpoint: str, kind: str, provenance: str, line: int, evidence: str) -> None:
+        self.source_path = source_path
+        self.target_path = target_path
+        self.endpoint = endpoint
+        self.kind = kind
+        self.provenance = provenance
+        self.line = line
+        self.evidence = evidence
+
+
+class LinkEndpoint:
+    """A route declared by server source."""
+    key: str
+    method: str
+    path: str
+    protocol: str
+    source_path: str
+    line: int
+    provenance: str
+
+    def __init__(self, method: str, path: str, protocol: str, source_path: str, line: int, provenance: str) -> None:
+        shown: str = "WS" if protocol == "ws" else method
+        self.key = shown + " " + path
+        self.method = method
+        self.path = path
+        self.protocol = protocol
+        self.source_path = source_path
+        self.line = line
+        self.provenance = provenance
+
+
+class LinkUnresolved:
+    """A reference that no edge was made for, and why."""
+    source_path: str
+    line: int
+    evidence: str
+    reason: str
+
+    def __init__(self, source_path: str, line: int, evidence: str, reason: str) -> None:
+        self.source_path = source_path
+        self.line = line
+        self.evidence = evidence
+        self.reason = reason
+
+
+class LinkResult:
+    """Edges without duplicates (one per source, target, endpoint and kind; `static` wins),
+    the declared endpoints, and what could not be resolved."""
+    edges: list[LinkEdge]
+    endpoints: list[LinkEndpoint]
+    unresolved: list[LinkUnresolved]
+    edge_index: dict[str, int]
+    unresolved_keys: set[str]
+    endpoint_keys: set[str]
+
+    def __init__(self) -> None:
+        self.edges = []
+        self.endpoints = []
+        self.unresolved = []
+        self.edge_index = {}
+        self.unresolved_keys = set()
+        self.endpoint_keys = set()
+
+    def add_edge(self, source: str, target: str, endpoint: str, kind: str, provenance: str, line: int, evidence: str) -> None:
+        if source == target:
+            return
+        identity: str = source + "\n" + target + "\n" + endpoint + "\n" + kind
+        if identity in self.edge_index:
+            number: int = self.edge_index[identity]
+            if provenance == "static" and self.edges[number].provenance != "static":
+                self.edges[number] = LinkEdge(source, target, endpoint, kind, provenance, line, evidence)
+            return
+        self.edge_index[identity] = len(self.edges)
+        self.edges.append(LinkEdge(source, target, endpoint, kind, provenance, line, evidence))
+
+    def add_unresolved(self, source: str, line: int, evidence: str, reason: str) -> None:
+        identity: str = source + "\n" + str(line) + "\n" + evidence
+        if identity not in self.unresolved_keys:
+            self.unresolved_keys.add(identity)
+            self.unresolved.append(LinkUnresolved(source, line, evidence, reason))
+
+    def add_endpoint(self, endpoint: LinkEndpoint) -> None:
+        """Keep the first declaration of a key in one file."""
+        identity: str = endpoint.source_path + "\n" + endpoint.key
+        if identity not in self.endpoint_keys:
+            self.endpoint_keys.add(identity)
+            self.endpoints.append(endpoint)
+
+
+class LinkProject:
+    """Every file path of a project (relative, `/` separated) and the text of the files that
+    can be read. A path without text can be a target but is never analyzed."""
+    paths: list[str]
+    texts: dict[str, str]
+    known: set[str]
+
+    def __init__(self) -> None:
+        self.paths = []
+        self.texts = {}
+        self.known = set()
+
+    def add_path(self, path: str) -> None:
+        if path not in self.known:
+            self.known.add(path)
+            self.paths.append(path)
+
+    def add_text(self, path: str, text: str) -> None:
+        self.add_path(path)
+        self.texts[path] = text

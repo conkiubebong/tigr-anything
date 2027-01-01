@@ -1,0 +1,362 @@
+"""One token scanner for JavaScript/TypeScript, Rust, Go, Java and C/C++.
+
+Comments are dropped and string contents never become code tokens. In a template literal each
+`${expression}` is kept as chr(1) + expression + chr(2). A quote that does not close on its
+line (JSX text, a lifetime) stays punctuation, so scanning never fails."""
+
+IDENT: int = 0
+STRING: int = 1
+PUNCT: int = 2
+NUMBER: int = 3
+TEMPLATE: int = 4
+DIRECTIVE: int = 5
+
+
+class Token:
+    kind: int
+    text: str
+    line: int
+
+    def __init__(self, kind: int, text: str, line: int) -> None:
+        self.kind = kind
+        self.text = text
+        self.line = line
+
+
+def _letter(char: str) -> bool:
+    if char >= "a" and char <= "z":
+        return True
+    if char >= "A" and char <= "Z":
+        return True
+    return char == "_" or char == "$" or ord(char) >= 128
+
+
+def _digit(char: str) -> bool:
+    return char >= "0" and char <= "9"
+
+
+def _word(char: str) -> bool:
+    return _letter(char) or _digit(char)
+
+
+def _quoted_end(chars: list[str], start: int, multiline: bool) -> int:
+    """Index after the closing quote, or -1."""
+    quote: str = chars[start]
+    cursor: int = start + 1
+    while cursor < len(chars):
+        char: str = chars[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == quote:
+            return cursor + 1
+        if char == "\n" and not multiline:
+            return -1
+        cursor += 1
+    return -1
+
+
+def _unescape(chars: list[str], start: int, end: int) -> str:
+    parts: list[str] = []
+    cursor: int = start
+    while cursor < end:
+        char: str = chars[cursor]
+        if char == "\\" and cursor + 1 < end:
+            cursor += 1
+            char = chars[cursor]
+            if char == "n":
+                char = "\n"
+            elif char == "t":
+                char = "\t"
+            elif char == "r":
+                char = "\r"
+        parts.append(char)
+        cursor += 1
+    return "".join(parts)
+
+
+def _slice(chars: list[str], start: int, end: int) -> str:
+    parts: list[str] = []
+    for number in range(start, end):
+        parts.append(chars[number])
+    return "".join(parts)
+
+
+def _template(chars: list[str], start: int, parts: list[str]) -> int:
+    """Read the template that opens at `start`. Return the index after it, or -1."""
+    cursor: int = start + 1
+    size: int = len(chars)
+    while cursor < size:
+        char: str = chars[cursor]
+        if char == "\\" and cursor + 1 < size:
+            parts.append(chars[cursor + 1])
+            cursor += 2
+            continue
+        if char == "`":
+            return cursor + 1
+        if char == "$" and cursor + 1 < size and chars[cursor + 1] == "{":
+            depth: int = 1
+            inner: int = cursor + 2
+            while inner < size and depth > 0:
+                part: str = chars[inner]
+                if part == "{":
+                    depth += 1
+                elif part == "}":
+                    depth -= 1
+                elif part == '"' or part == "'":
+                    skip: int = _quoted_end(chars, inner, False)
+                    if skip > 0:
+                        inner = skip - 1
+                elif part == "`":
+                    ignored: list[str] = []
+                    nested: int = _template(chars, inner, ignored)
+                    if nested > 0:
+                        inner = nested - 1
+                inner += 1
+            if depth != 0:
+                return -1
+            parts.append(chr(1))
+            parts.append(_slice(chars, cursor + 2, inner - 1).strip())
+            parts.append(chr(2))
+            cursor = inner
+            continue
+        parts.append(char)
+        cursor += 1
+    return -1
+
+
+def _regex_allowed(tokens: list[Token]) -> bool:
+    if len(tokens) == 0:
+        return True
+    last: Token = tokens[len(tokens) - 1]
+    if last.kind == IDENT:
+        return last.text in ["return", "typeof", "case", "in", "of", "delete", "void", "throw", "else", "do"]
+    if last.kind != PUNCT:
+        return False
+    return last.text not in [")", "]", "}", "<", "."]
+
+
+def _regex_end(chars: list[str], start: int) -> int:
+    cursor: int = start + 1
+    inside: bool = False
+    while cursor < len(chars):
+        char: str = chars[cursor]
+        if char == "\n":
+            return -1
+        if char == "\\":
+            cursor += 2
+            continue
+        if inside:
+            if char == "]":
+                inside = False
+        elif char == "[":
+            inside = True
+        elif char == "/":
+            return cursor + 1
+        cursor += 1
+    return -1
+
+
+def _raw_string(chars: list[str], start: int, tokens: list[Token], line: int) -> int:
+    """Rust `r"..."` / `r#"..."#` with `start` at the first `#` or quote. Return end or -1."""
+    size: int = len(chars)
+    hashes: int = 0
+    cursor: int = start
+    while cursor < size and chars[cursor] == "#":
+        hashes += 1
+        cursor += 1
+    if cursor >= size or chars[cursor] != '"':
+        return -1
+    first: int = cursor + 1
+    cursor = first
+    while cursor < size:
+        if chars[cursor] == '"':
+            closing: int = 0
+            while closing < hashes and cursor + 1 + closing < size and chars[cursor + 1 + closing] == "#":
+                closing += 1
+            if closing == hashes:
+                tokens.append(Token(STRING, _slice(chars, first, cursor), line))
+                return cursor + 1 + hashes
+        cursor += 1
+    return -1
+
+
+def scan_tokens(source: str, language: str, first_line: int) -> list[Token]:
+    """`language` is js, rust, go, java or c. `first_line` is the line number of the start."""
+    chars: list[str] = []
+    for char in source:
+        chars.append(char)
+    size: int = len(chars)
+    tokens: list[Token] = []
+    cursor: int = 0
+    line: int = first_line
+    line_start: bool = True
+    while cursor < size:
+        char: str = chars[cursor]
+        if char == "\n":
+            line += 1
+            cursor += 1
+            line_start = True
+            continue
+        if char == " " or char == "\t" or char == "\r":
+            cursor += 1
+            continue
+        at_start: bool = line_start
+        line_start = False
+        following: str = chars[cursor + 1] if cursor + 1 < size else ""
+        if char == "/" and following == "/":
+            end: int = cursor
+            while end < size and chars[end] != "\n":
+                end += 1
+            if language == "go" and at_start:
+                comment: str = _slice(chars, cursor, end).strip()
+                if comment.startswith("//go:embed "):
+                    tokens.append(Token(DIRECTIVE, comment[11:], line))
+            cursor = end
+            continue
+        if char == "/" and following == "*":
+            depth: int = 1
+            cursor += 2
+            while cursor < size and depth > 0:
+                if chars[cursor] == "\n":
+                    line += 1
+                elif chars[cursor] == "*" and cursor + 1 < size and chars[cursor + 1] == "/":
+                    depth -= 1
+                    cursor += 1
+                elif language == "rust" and chars[cursor] == "/" and cursor + 1 < size and chars[cursor + 1] == "*":
+                    depth += 1
+                    cursor += 1
+                cursor += 1
+            continue
+        if language == "rust" and (char == "r" or char == "b"):
+            prefix: int = 0
+            if char == "r" and (following == '"' or following == "#"):
+                prefix = 1
+            elif char == "b" and following == "r":
+                prefix = 2
+            if prefix > 0:
+                after: int = _raw_string(chars, cursor + prefix, tokens, line)
+                if after > 0:
+                    for number in range(cursor, after):
+                        if chars[number] == "\n":
+                            line += 1
+                    cursor = after
+                    continue
+        if _letter(char):
+            end: int = cursor + 1
+            while end < size and _word(chars[end]):
+                end += 1
+            tokens.append(Token(IDENT, _slice(chars, cursor, end), line))
+            cursor = end
+            continue
+        if _digit(char):
+            end: int = cursor + 1
+            while end < size and (_word(chars[end]) or chars[end] == "."):
+                end += 1
+            tokens.append(Token(NUMBER, _slice(chars, cursor, end), line))
+            cursor = end
+            continue
+        if char == "`" and language == "js":
+            parts: list[str] = []
+            end: int = _template(chars, cursor, parts)
+            if end > 0:
+                tokens.append(Token(TEMPLATE, "".join(parts), line))
+                for number in range(cursor, end):
+                    if chars[number] == "\n":
+                        line += 1
+                cursor = end
+                continue
+        elif char == "`" and language == "go":
+            end: int = cursor + 1
+            while end < size and chars[end] != "`":
+                end += 1
+            tokens.append(Token(STRING, _slice(chars, cursor + 1, end), line))
+            for number in range(cursor, end):
+                if chars[number] == "\n":
+                    line += 1
+            cursor = end + 1
+            continue
+        if char == '"' and language == "java" and following == '"' and cursor + 2 < size and chars[cursor + 2] == '"':
+            end: int = cursor + 3
+            while end + 2 < size and not (chars[end] == '"' and chars[end + 1] == '"' and chars[end + 2] == '"'):
+                if chars[end] == "\n":
+                    line += 1
+                end += 1
+            tokens.append(Token(STRING, _slice(chars, cursor + 3, end), line))
+            cursor = end + 3
+            continue
+        if char == '"' or char == "'":
+            lifetime: bool = False
+            if language == "rust" and char == "'":
+                lifetime = not (following == "\\" or (cursor + 2 < size and chars[cursor + 2] == "'"))
+            if not lifetime:
+                end: int = _quoted_end(chars, cursor, language == "rust")
+                if end > 0:
+                    tokens.append(Token(STRING, _unescape(chars, cursor + 1, end - 1), line))
+                    for number in range(cursor, end):
+                        if chars[number] == "\n":
+                            line += 1
+                    cursor = end
+                    continue
+        if char == "/" and language == "js" and following != ">" and _regex_allowed(tokens):
+            end: int = _regex_end(chars, cursor)
+            if end > 0:
+                tokens.append(Token(PUNCT, "/re/", line))
+                cursor = end
+                continue
+        symbol: str = char
+        width: int = 1
+        if (char == "=" and (following == "=" or following == ">")) or (char == "!" and following == "=") or (char == ":" and following == ":"):
+            symbol = char + following
+            width = 2
+            if following == "=" and cursor + 2 < size and chars[cursor + 2] == "=":
+                width = 3
+        tokens.append(Token(PUNCT, symbol, line))
+        cursor += width
+    return tokens
+
+
+def is_punct(tokens: list[Token], number: int, text: str) -> bool:
+    return number >= 0 and number < len(tokens) and tokens[number].kind == PUNCT and tokens[number].text == text
+
+
+def is_ident(tokens: list[Token], number: int, text: str) -> bool:
+    return number >= 0 and number < len(tokens) and tokens[number].kind == IDENT and tokens[number].text == text
+
+
+def is_string(tokens: list[Token], number: int) -> bool:
+    return number >= 0 and number < len(tokens) and tokens[number].kind == STRING
+
+
+def closing(tokens: list[Token], start: int) -> int:
+    """Index of the bracket that closes the one at `start`, or the token count."""
+    depth: int = 0
+    for number in range(start, len(tokens)):
+        if tokens[number].kind != PUNCT:
+            continue
+        text: str = tokens[number].text
+        if text == "(" or text == "[" or text == "{":
+            depth += 1
+        elif text == ")" or text == "]" or text == "}":
+            depth -= 1
+            if depth == 0:
+                return number
+    return len(tokens)
+
+
+def argument_end(tokens: list[Token], start: int) -> int:
+    """Index of the `,` or closing bracket that ends the argument beginning at `start`."""
+    depth: int = 0
+    for number in range(start, len(tokens)):
+        if tokens[number].kind != PUNCT:
+            continue
+        text: str = tokens[number].text
+        if text == "(" or text == "[" or text == "{":
+            depth += 1
+        elif text == ")" or text == "]" or text == "}":
+            if depth == 0:
+                return number
+            depth -= 1
+        elif text == "," and depth == 0:
+            return number
+    return len(tokens)

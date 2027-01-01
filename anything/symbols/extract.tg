@@ -1,0 +1,39 @@
+"""Symbols of one file from its bytes. No file access and no source execution."""
+
+from anything.symbols.model import FileSymbols
+from anything.symbols.lexer import Tokens, tokenize
+from anything.symbols.indent import read_indented
+from anything.symbols.rust import read_rust
+from anything.symbols.go import read_go
+
+
+def symbol_language(language: str) -> bool:
+    """True for the languages symbol extraction reads."""
+    return language == "tigr" or language == "python" or language == "rust" or language == "go"
+
+
+def _read(tokens: Tokens, language: str) -> FileSymbols:
+    if language == "rust":
+        return read_rust(tokens)
+    if language == "go":
+        return read_go(tokens)
+    return read_indented(tokens, language)
+
+
+def extract_symbols(path: str, language: str, data: list[int]) -> FileSymbols:
+    """Read the declarations of one file. IDs are `<path>::<qualified name>`; a later
+    declaration with the same qualified name gets `#2`, `#3`, ... in source order.
+    Raise ValueError when the file cannot be read as that language."""
+    if not symbol_language(language):
+        raise ValueError("unsupported language: " + language)
+    tokens: Tokens = tokenize(data, language)
+    found: FileSymbols = _read(tokens, language)
+    seen: dict[str, int] = {}
+    for symbol in found.symbols:
+        symbol.path = path
+        number: int = seen[symbol.qualified] + 1 if symbol.qualified in seen else 1
+        seen[symbol.qualified] = number
+        symbol.id = path + "::" + symbol.qualified
+        if number > 1:
+            symbol.id = symbol.id + "#" + str(number)
+    return found

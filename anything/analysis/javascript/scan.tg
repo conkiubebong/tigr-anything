@@ -1,0 +1,215 @@
+"""Read module specifiers from JavaScript and TypeScript source without executing it.
+
+Tokens are strings: a literal is `"` followed by its raw value, a template with
+substitutions is "`", a regular expression is "/re", anything else is itself. A quote that
+does not close on its line (an apostrophe in JSX text) is an ordinary character."""
+
+
+class ScriptImports:
+    """Literal specifiers, and how many `import()` or `require()` calls name none."""
+    specifiers: list[str]
+    dynamic: int
+
+    def __init__(self) -> None:
+        self.specifiers = []
+        self.dynamic = 0
+
+
+def _name_char(char: str) -> bool:
+    code: int = ord(char)
+    return code == 95 or code == 36 or (code >= 97 and code <= 122) or (code >= 65 and code <= 90) or (code >= 48 and code <= 57) or code >= 128
+
+
+def _quote_end(source: str, start: int) -> int:
+    """The position after the closing quote, or -1 when the line ends first."""
+    quote: str = source[start]
+    size: int = len(source)
+    cursor: int = start + 1
+    while cursor < size:
+        char: str = source[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == quote:
+            return cursor + 1
+        if char == "\n":
+            return -1
+        cursor += 1
+    return -1
+
+
+def _regex_end(source: str, start: int) -> int:
+    size: int = len(source)
+    cursor: int = start + 1
+    inside: bool = False
+    while cursor < size:
+        char: str = source[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == "\n":
+            return -1
+        if char == "[":
+            inside = True
+        elif char == "]":
+            inside = False
+        elif char == "/" and not inside:
+            return cursor + 1
+        cursor += 1
+    return -1
+
+
+def _starts_regex(tokens: list[str], follower: str) -> bool:
+    """Whether a `/` here opens a regular expression rather than dividing."""
+    if len(tokens) == 0:
+        return True
+    previous: str = tokens[len(tokens) - 1]
+    if previous == "<" or (previous == "}" and follower == ">"):
+        return False
+    if previous == ")" or previous == "]" or previous[0] == "\"" or previous == "`" or previous == "/re":
+        return False
+    if _name_char(previous[0]):
+        return previous in ["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]
+    return True
+
+
+def script_tokens(source: str) -> list[str]:
+    """Tokenize, dropping comments. Code inside `${...}` is tokenized like any other."""
+    tokens: list[str] = []
+    size: int = len(source)
+    cursor: int = 0
+    depth: int = 0
+    templates: list[int] = []
+    text: bool = False
+    while cursor < size:
+        char: str = source[cursor]
+        follower: str = source[cursor + 1] if cursor + 1 < size else ""
+        if text:
+            # Inside a template literal, after the opening backtick or a closing brace.
+            if char == "\\":
+                cursor += 2
+            elif char == "`":
+                text = False
+                cursor += 1
+                tokens.append("`")
+            elif char == "$" and follower == "{":
+                templates.append(depth)
+                depth += 1
+                text = False
+                tokens.append("`")
+                tokens.append("{")
+                cursor += 2
+            else:
+                cursor += 1
+            continue
+        if char == " " or char == "\t" or char == "\n" or char == "\r" or ord(char) == 65279:
+            cursor += 1
+        elif char == "/" and follower == "/":
+            while cursor < size and source[cursor] != "\n":
+                cursor += 1
+        elif char == "/" and follower == "*":
+            end: int = source.find("*/", cursor + 2)
+            if end < 0:
+                raise ValueError("unterminated block comment")
+            cursor = end + 2
+        elif char == "\"" or char == "'":
+            end: int = _quote_end(source, cursor)
+            if end < 0:
+                tokens.append(char if char == "'" else "?")
+                cursor += 1
+            else:
+                tokens.append("\"" + source[cursor + 1:end - 1])
+                cursor = end
+        elif char == "`":
+            end: int = cursor + 1
+            while end < size and source[end] != "`" and source[end:end + 2] != "${":
+                end += 2 if source[end] == "\\" else 1
+            if end < size and source[end] == "`":
+                tokens.append("\"" + source[cursor + 1:end])
+                cursor = end + 1
+            else:
+                text = True
+                cursor += 1
+        elif char == "/" and _starts_regex(tokens, follower):
+            end: int = _regex_end(source, cursor)
+            if end < 0:
+                tokens.append("/")
+                cursor += 1
+            else:
+                tokens.append("/re")
+                cursor = end
+        elif _name_char(char):
+            end: int = cursor + 1
+            while end < size and _name_char(source[end]):
+                end += 1
+            tokens.append(source[cursor:end])
+            cursor = end
+        elif char == "{":
+            depth += 1
+            tokens.append(char)
+            cursor += 1
+        elif char == "}":
+            depth -= 1
+            if len(templates) > 0 and templates[len(templates) - 1] == depth:
+                templates.pop()
+                text = True
+            tokens.append(char)
+            cursor += 1
+        else:
+            tokens.append(char)
+            cursor += 1
+    return tokens
+
+
+def _from_clause(tokens: list[str], start: int, found: ScriptImports) -> None:
+    """After `import` or `export`: the literal that follows `from` in the same clause."""
+    position: int = start
+    size: int = len(tokens)
+    while position < size:
+        token: str = tokens[position]
+        if token == "from" and position + 1 < size and tokens[position + 1][0] == "\"":
+            found.specifiers.append(tokens[position + 1][1:])
+            return
+        if not (token == "{" or token == "}" or token == "," or token == "*" or token[0] == "\"" or _name_char(token[0])):
+            return
+        position += 1
+
+
+def _call(tokens: list[str], open: int, found: ScriptImports) -> None:
+    """`import(` or `require(` with `open` at the parenthesis."""
+    size: int = len(tokens)
+    if open + 2 < size and tokens[open + 1][0] == "\"" and (tokens[open + 2] == ")" or tokens[open + 2] == ","):
+        found.specifiers.append(tokens[open + 1][1:])
+    else:
+        found.dynamic += 1
+
+
+def scan_script(source: str) -> ScriptImports:
+    """The specifiers of `import`, `export ... from`, `require()` and `import()`."""
+    found: ScriptImports = ScriptImports()
+    tokens: list[str] = script_tokens(source)
+    size: int = len(tokens)
+    for index in range(size):
+        token: str = tokens[index]
+        if token != "import" and token != "export" and token != "require":
+            continue
+        previous: str = tokens[index - 1] if index > 0 else ""
+        # `a.import` is a property; `...require(x)` is still a call.
+        if previous == "." and not (index > 1 and tokens[index - 2] == "."):
+            continue
+        after: str = tokens[index + 1] if index + 1 < size else ""
+        if after == "":
+            continue
+        if token == "require":
+            if after == "(" and previous != "function":
+                _call(tokens, index + 1, found)
+        elif token == "import":
+            if after == "(":
+                _call(tokens, index + 1, found)
+            elif after[0] == "\"":
+                found.specifiers.append(after[1:])
+            elif after != "." and after != ":":
+                _from_clause(tokens, index + 1, found)
+        elif after == "*" or after == "{" or after == "type":
+            _from_clause(tokens, index + 1, found)
+    return found

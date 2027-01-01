@@ -1,0 +1,177 @@
+"""Read the import statements and top-level names of Tigr source without executing it.
+
+Comments, string literals (docstrings included), bracket continuation and backslash
+continuation are followed, so an `import` written inside a string is not one."""
+
+
+class TigrImport:
+    """One `import module` (`names` empty) or `from module import names`."""
+    module: str
+    names: list[str]
+    from_import: bool
+
+    def __init__(self, module: str, names: list[str], from_import: bool) -> None:
+        self.module = module
+        self.names = names
+        self.from_import = from_import
+
+
+class TigrFacts:
+    """Imports at any block depth and the names the module binds at top level."""
+    imports: list[TigrImport]
+    declared: set[str]
+
+    def __init__(self) -> None:
+        self.imports = []
+        self.declared = set()
+
+
+def _name_start(char: str) -> bool:
+    code: int = ord(char)
+    return code == 95 or (code >= 97 and code <= 122) or (code >= 65 and code <= 90) or code >= 128
+
+
+def _name_char(char: str) -> bool:
+    code: int = ord(char)
+    return _name_start(char) or (code >= 48 and code <= 57)
+
+
+def _string_end(source: str, start: int) -> int:
+    """The position after the literal whose opening quote is at `start`."""
+    quote: str = source[start]
+    size: int = len(source)
+    triple: bool = start + 2 < size and source[start + 1] == quote and source[start + 2] == quote
+    cursor: int = start + (3 if triple else 1)
+    while cursor < size:
+        char: str = source[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == quote:
+            if not triple:
+                return cursor + 1
+            if cursor + 2 < size and source[cursor + 1] == quote and source[cursor + 2] == quote:
+                return cursor + 3
+        elif char == "\n" and not triple:
+            break
+        cursor += 1
+    raise ValueError("unterminated Tigr string literal")
+
+
+def _module_names(words: list[str], start: int) -> list[str]:
+    """The comma separated dotted names from `start`, without parentheses and aliases."""
+    names: list[str] = []
+    position: int = start
+    size: int = len(words)
+    while position < size:
+        word: str = words[position]
+        if word == "(" or word == ")" or word == ",":
+            position += 1
+            continue
+        if word == "*":
+            names.append(word)
+            break
+        if not _name_start(word[0]):
+            break
+        position += 1
+        while position + 1 < size and words[position] == ".":
+            word += "." + words[position + 1]
+            position += 2
+        names.append(word)
+        if position + 1 < size and words[position] == "as":
+            position += 2
+    return names
+
+
+def _declare(facts: TigrFacts, words: list[str]) -> None:
+    head: str = words[0]
+    if (head == "def" or head == "class") and len(words) > 1:
+        facts.declared.add(words[1])
+    elif len(words) == 1 or words[1] == "=":
+        facts.declared.add(head)
+
+
+def _statement(facts: TigrFacts, words: list[str], top: bool) -> None:
+    if len(words) == 0:
+        return
+    head: str = words[0]
+    if head == "import":
+        for name in _module_names(words, 1):
+            facts.imports.append(TigrImport(name, [], False))
+            if top:
+                facts.declared.add(name)
+        return
+    if head == "from":
+        position: int = 1
+        parts: list[str] = []
+        while position < len(words) and words[position] != "import":
+            parts.append(words[position])
+            position += 1
+        if len(parts) > 0 and position < len(words):
+            names: list[str] = _module_names(words, position + 1)
+            facts.imports.append(TigrImport("".join(parts), names, True))
+            if top:
+                for name in names:
+                    facts.declared.add(name)
+        return
+    if top:
+        _declare(facts, words)
+
+
+def scan_tigr(source: str) -> TigrFacts:
+    """Split the source into logical statements and keep the imports."""
+    facts: TigrFacts = TigrFacts()
+    words: list[str] = []
+    size: int = len(source)
+    cursor: int = 0
+    depth: int = 0
+    indented: bool = False
+    top: bool = True
+    while cursor < size:
+        char: str = source[cursor]
+        if char == "\n":
+            cursor += 1
+            if depth == 0:
+                _statement(facts, words, top)
+                words = []
+                indented = False
+        elif char == " " or char == "\t":
+            if len(words) == 0 and depth == 0:
+                indented = True
+            cursor += 1
+        elif char == "\r" or ord(char) == 65279:
+            cursor += 1
+        elif char == "\\" and cursor + 1 < size and (source[cursor + 1] == "\n" or source[cursor + 1] == "\r"):
+            cursor += 2
+            if cursor < size and source[cursor - 1] == "\r" and source[cursor] == "\n":
+                cursor += 1
+        elif char == "#":
+            while cursor < size and source[cursor] != "\n":
+                cursor += 1
+        else:
+            if len(words) == 0:
+                top = not indented
+            if char == "\"" or char == "'":
+                cursor = _string_end(source, cursor)
+                words.append("\"")
+            elif _name_char(char):
+                end: int = cursor + 1
+                while end < size and _name_char(source[end]):
+                    end += 1
+                # A literal prefix such as r, b or f belongs to the string after it.
+                if end - cursor > 2 or end >= size or (source[end] != "\"" and source[end] != "'"):
+                    words.append(source[cursor:end])
+                cursor = end
+            else:
+                if char == "(" or char == "[" or char == "{":
+                    depth += 1
+                elif (char == ")" or char == "]" or char == "}") and depth > 0:
+                    depth -= 1
+                if depth == 0 and (char == ":" or char == ";"):
+                    _statement(facts, words, top)
+                    words = []
+                else:
+                    words.append(char)
+                cursor += 1
+    _statement(facts, words, top)
+    return facts

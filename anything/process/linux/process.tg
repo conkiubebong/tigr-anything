@@ -372,8 +372,12 @@ def _launch(executable: str, args: list[str], timeout_ms: int, files: list[int])
         return process_failure("launch", "environment", 0)
     argv: int = _allocate(8 * (len(args) + 2))
     mem.write_i64(argv, _c_string(executable))
-    for index in range(len(args)):
-        mem.write_i64(argv + 8 * (index + 1), _c_string(args[index]))
+    # Iterate the values: on DaoMai 0.2.71 `_c_string(args[index])` inside mem.write_i64 keeps a
+    # temporary `args` list of the caller from ever being freed.
+    slot: int = argv
+    for arg in args:
+        slot += 8
+        mem.write_i64(slot, _c_string(arg))
     info: int = _allocate(TREE_SCRATCH_BYTES)
     proc_path: int = _c_string("/proc/thread-self/children")
     report: int = _map(0, 96, 3, 33, -1, 0)  # read/write, shared anonymous

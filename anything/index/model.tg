@@ -2,7 +2,7 @@
 
 
 class GraphNode:
-    """A workspace, package, file or asset. `key` is unique in the graph."""
+    """A workspace, package, file, asset or endpoint. `key` is unique in the graph."""
     key: str
     kind: str
     name: str
@@ -20,7 +20,7 @@ class GraphNode:
 
 
 class GraphEdge:
-    """A `CONTAINS` or `IMPORTS` relation. `provenance` is `static` for a fact stated by the
+    """A `CONTAINS`, `IMPORTS`, `SERVED_BY` or link relation (see `anything.analysis.link`). `provenance` is `static` for a fact stated by the
     project itself and `inferred` for a lexical resolution that a build could overrule."""
     source: str
     target: str
@@ -41,6 +41,7 @@ class LanguageCoverage:
     analyzed: int
     imports: int
     unresolved: int
+    dynamic: int
     errors: list[str]
 
     def __init__(self, language: str) -> None:
@@ -49,6 +50,7 @@ class LanguageCoverage:
         self.analyzed = 0
         self.imports = 0
         self.unresolved = 0
+        self.dynamic = 0
         self.errors = []
 
 
@@ -59,6 +61,8 @@ class ProjectGraph:
     edges: list[GraphEdge]
     coverage: dict[str, LanguageCoverage]
     omitted_build_output: int
+    link_unresolved: int
+    link_errors: list[str]
     node_keys: set[str]
     edge_keys: set[str]
 
@@ -68,6 +72,8 @@ class ProjectGraph:
         self.edges = []
         self.coverage = {}
         self.omitted_build_output = 0
+        self.link_unresolved = 0
+        self.link_errors = []
         self.node_keys = set()
         self.edge_keys = set()
 

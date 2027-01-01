@@ -34,7 +34,8 @@ def utf8_line(bytes: list[int]) -> str:
             if part < 128 or part > 191:
                 raise ValueError("invalid UTF-8 continuation byte")
             value = (value << 6) | (part & 63)
-        if value < minimum or value > 1114111 or 55296 <= value <= 57343:
+        # Keep `and`: a chained comparison here stops DaoMai 0.2.71 freeing a temporary `bytes` list.
+        if value < minimum or value > 1114111 or (value >= 55296 and value <= 57343):
             raise ValueError("invalid UTF-8 code point")
         chars.append(chr(value))
         index += count + 1

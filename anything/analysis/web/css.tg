@@ -1,0 +1,140 @@
+"""CSS: `@import`, `url()` and declared class names."""
+
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.web.paths import add_reference, join_path, parent
+
+
+def _name_char(char: str) -> bool:
+    if char >= "a" and char <= "z":
+        return True
+    if char >= "A" and char <= "Z":
+        return True
+    if char >= "0" and char <= "9":
+        return True
+    return char == "-" or char == "_"
+
+
+def _without_comments(text: str, line_comments: bool) -> str:
+    """Blank out comments, keeping strings and line breaks."""
+    parts: list[str] = []
+    cursor: int = 0
+    size: int = len(text)
+    quote: str = ""
+    depth: int = 0
+    while cursor < size:
+        char: str = text[cursor]
+        following: str = text[cursor + 1] if cursor + 1 < size else ""
+        if quote != "":
+            if char == "\\" and following != "":
+                parts.append(char)
+                parts.append(following)
+                cursor += 2
+                continue
+            if char == quote or char == "\n":
+                quote = ""
+        elif char == '"' or char == "'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "/" and following == "*":
+            end: int = text.find("*/", cursor + 2)
+            if end < 0:
+                end = size - 2
+            for number in range(cursor, end + 2):
+                if text[number] == "\n":
+                    parts.append("\n")
+            cursor = end + 2
+            continue
+        elif line_comments and char == "/" and following == "/" and depth == 0:
+            while cursor < size and text[cursor] != "\n":
+                cursor += 1
+            continue
+        parts.append(char)
+        cursor += 1
+    return "".join(parts)
+
+
+def scan_css(project: LinkProject, result: LinkResult, source: str, text: str, first_line: int, classes: list[str]) -> None:
+    """Add the references of one style sheet and collect its class selectors."""
+    clean: str = _without_comments(text, source.endswith(".scss") or source.endswith(".less"))
+    cursor: int = 0
+    size: int = len(clean)
+    line: int = first_line
+    pending: list[str] = []
+    while cursor < size:
+        char: str = clean[cursor]
+        if char == "\n":
+            line += 1
+            cursor += 1
+            continue
+        if char == '"' or char == "'":
+            end: int = clean.find(char, cursor + 1)
+            if end < 0:
+                break
+            cursor = end + 1
+            continue
+        if char == "@" and clean[cursor:cursor + 7] == "@import":
+            start: int = cursor + 7
+            while start < size and clean[start] in " \t":
+                start += 1
+            if clean[start:start + 4] == "url(":
+                start += 4
+            if start < size and (clean[start] == '"' or clean[start] == "'"):
+                end: int = clean.find(clean[start], start + 1)
+                if end > 0:
+                    _add_import(project, result, source, clean[start + 1:end], line)
+                    cursor = end + 1
+                    continue
+            else:
+                end: int = clean.find(")", start)
+                if end > 0:
+                    _add_import(project, result, source, clean[start:end].strip(), line)
+                    cursor = end + 1
+                    continue
+        if clean[cursor:cursor + 4].lower() == "url(" and (cursor == 0 or not _name_char(clean[cursor - 1])):
+            start: int = cursor + 4
+            while start < size and clean[start] in " \t":
+                start += 1
+            end: int = -1
+            value: str = ""
+            if start < size and (clean[start] == '"' or clean[start] == "'"):
+                end = clean.find(clean[start], start + 1)
+                if end > 0:
+                    value = clean[start + 1:end]
+            else:
+                end = clean.find(")", start)
+                if end > 0:
+                    value = clean[start:end].strip()
+            if end > 0:
+                add_reference(project, result, source, value, "USES_ASSET", line, "url(" + value[:80] + ")")
+                cursor = end + 1
+                continue
+        if char == "." and cursor + 1 < size:
+            end: int = cursor + 1
+            while end < size and _name_char(clean[end]):
+                end += 1
+            first: str = clean[cursor + 1]
+            if end > cursor + 1 and not (first >= "0" and first <= "9"):
+                pending.append(clean[cursor + 1:end])
+                cursor = end
+                continue
+        if char == "{":
+            classes.extend(pending)
+            pending = []
+        elif char == ";" or char == "}":
+            pending = []
+        cursor += 1
+
+
+def _add_import(project: LinkProject, result: LinkResult, source: str, reference: str, line: int) -> None:
+    evidence: str = "@import " + reference
+    relative: str = reference
+    if not reference.startswith(".") and not reference.startswith("/"):
+        # A bare name is a sibling file when it exists, otherwise a package.
+        if join_path(parent(source), reference) not in project.known:
+            if reference.find("://") < 0:
+                result.add_unresolved(source, line, evidence, "package or missing file")
+            return
+    add_reference(project, result, source, relative, "IMPORTS", line, evidence)

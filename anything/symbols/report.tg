@@ -1,0 +1,75 @@
+"""JSON documents of schema `tigr-anything/symbols@1`."""
+
+from anything.symbols.model import Symbol, SymbolContext, SymbolImport, SymbolInventory, SymbolProblem
+from anything.wire.json_wire import json_string, utf8_bytes
+
+_LISTED: int = 50
+_HEAD: str = "{\"schema\":\"tigr-anything/symbols@1\",\"analysis\":\"lexical\",\"root\":"
+
+
+def _optional(value: str) -> str:
+    return json_string(value) if value != "" else "null"
+
+
+def symbol_json(symbol: Symbol) -> str:
+    """One symbol object. Absent text fields are null."""
+    text: str = "{\"id\":" + json_string(symbol.id) + ",\"language\":" + json_string(symbol.language)
+    text += ",\"path\":" + json_string(symbol.path) + ",\"name\":" + json_string(symbol.name)
+    text += ",\"qualified\":" + json_string(symbol.qualified) + ",\"kind\":" + json_string(symbol.kind)
+    text += ",\"parent\":" + _optional(symbol.parent)
+    text += ",\"line\":" + str(symbol.line) + ",\"endLine\":" + str(symbol.end_line)
+    callable: bool = symbol.kind == "function" or symbol.kind == "method"
+    text += ",\"params\":" + (json_string(symbol.params) if callable else "null")
+    text += ",\"returns\":" + _optional(symbol.returns) + ",\"generics\":" + _optional(symbol.generics)
+    text += ",\"receiver\":" + _optional(symbol.receiver) + ",\"visibility\":" + json_string(symbol.visibility)
+    text += ",\"async\":" + ("true" if symbol.is_async else "false")
+    text += ",\"unsafe\":" + ("true" if symbol.is_unsafe else "false")
+    text += ",\"bodyHash\":" + _optional(symbol.body_hash)
+    doubts: list[str] = []
+    for doubt in symbol.uncertain:
+        doubts.append(json_string(doubt))
+    return text + ",\"uncertain\":[" + ",".join(doubts) + "]}"
+
+
+def _problems(items: list[SymbolProblem]) -> str:
+    output: list[str] = []
+    for number in range(min(len(items), _LISTED)):
+        output.append("{\"path\":" + json_string(items[number].path) + ",\"message\":" + json_string(items[number].error) + "}")
+    return "[" + ",".join(output) + "]"
+
+
+def list_report(inventory: SymbolInventory, offset: int, limit: int) -> str:
+    """Counts over all matches and one page of them. Problem and note lists stop at 50."""
+    names: list[str] = ["go", "python", "rust", "tigr"]
+    totals: dict[str, int] = {"go": 0, "python": 0, "rust": 0, "tigr": 0}
+    for symbol in inventory.symbols:
+        totals[symbol.language] += 1
+    languages: list[str] = []
+    for name in names:
+        if totals[name] > 0:
+            languages.append(json_string(name) + ":" + str(totals[name]))
+    count: int = len(inventory.symbols)
+    page: list[str] = []
+    end: int = min(count, offset + limit)
+    for number in range(offset, end):
+        page.append(symbol_json(inventory.symbols[number]))
+    following: str = str(end) if end < count else "null"
+    text: str = _HEAD + json_string(inventory.root) + ",\"files\":" + str(inventory.files)
+    text += ",\"byLanguage\":{" + ",".join(languages) + "}"
+    text += ",\"problemCount\":" + str(len(inventory.problems)) + ",\"problems\":" + _problems(inventory.problems)
+    text += ",\"noteCount\":" + str(len(inventory.notes)) + ",\"notes\":" + _problems(inventory.notes)
+    text += ",\"offset\":" + str(offset) + ",\"limit\":" + str(limit) + ",\"total\":" + str(count)
+    return text + ",\"next\":" + following + ",\"symbols\":[" + ",".join(page) + "]}"
+
+
+def context_report(context: SymbolContext) -> str:
+    """One symbol, its source (possibly cut) and the imports of its file."""
+    imports: list[str] = []
+    for item in context.imports:
+        imports.append("{\"line\":" + str(item.line) + ",\"text\":" + json_string(item.text) + "}")
+    text: str = _HEAD + json_string(context.root) + ",\"symbol\":" + symbol_json(context.symbol)
+    text += ",\"sourceBytes\":" + str(context.source_bytes)
+    text += ",\"truncated\":" + ("true" if len(utf8_bytes(context.source)) < context.source_bytes else "false")
+    text += ",\"source\":" + json_string(context.source)
+    text += ",\"omittedImports\":" + str(context.omitted_imports)
+    return text + ",\"imports\":[" + ",".join(imports) + "]}"

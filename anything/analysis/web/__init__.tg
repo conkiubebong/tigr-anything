@@ -1,0 +1,8 @@
+"""Relations of web sources: HTML resources, CSS imports and urls, class usage.
+
+Run them through `anything.analysis.link.analyze_links`."""
+
+from anything.analysis.web.classes import ClassUse, add_class_edges
+from anything.analysis.web.css import scan_css
+from anything.analysis.web.html import InlineScript, scan_html
+from anything.analysis.web.paths import add_reference, join_path

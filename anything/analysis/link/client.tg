@@ -1,0 +1,352 @@
+"""Client side of TypeScript/JavaScript: fetch, axios, XMLHttpRequest, WebSocket,
+EventSource, asset URLs, class names, and any other literal that names a declared route."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, TEMPLATE, PUNCT, argument_end, closing, is_ident, is_punct, is_string
+from anything.analysis.link.match import ClientUrl, RouteMatch, match_route, normalize_url
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.web.paths import add_reference, extension, web_root_target
+
+
+class JsFacts:
+    """Path constants, fetch wrappers and axios instances of one file."""
+    constants: dict[str, str]
+    wrappers: dict[str, str]
+    instances: dict[str, str]
+    consumed: set[int]
+
+    def __init__(self) -> None:
+        self.constants = {}
+        self.wrappers = {}
+        self.instances = {}
+        self.consumed = set()
+
+
+class Value:
+    """An evaluated URL expression. `literal` is False when no string took part in it."""
+    text: str
+    literal: bool
+    exact: bool
+
+    def __init__(self, text: str, literal: bool, exact: bool) -> None:
+        self.text = text
+        self.literal = literal
+        self.exact = exact
+
+
+def _expand(facts: JsFacts, text: str) -> Value:
+    """Replace the `${...}` marks of a template."""
+    parts: list[str] = []
+    exact: bool = True
+    cursor: int = 0
+    while True:
+        start: int = text.find(chr(1), cursor)
+        if start < 0:
+            parts.append(text[cursor:])
+            break
+        end: int = text.find(chr(2), start)
+        parts.append(text[cursor:start])
+        expression: str = text[start + 1:end]
+        paren: int = expression.find("(")
+        name: str = expression if paren < 0 else expression[:paren]
+        parts.append(facts.constants[name] if name in facts.constants else "{}")
+        exact = False
+        cursor = end + 1
+    return Value("".join(parts), True, exact)
+
+
+def _evaluate(facts: JsFacts, tokens: list[Token], start: int, end: int) -> Value:
+    """Evaluate a `+` chain of strings, templates and known constants."""
+    parts: list[str] = []
+    literal: bool = False
+    exact: bool = True
+    cursor: int = start
+    count: int = 0
+    while cursor < end:
+        token: Token = tokens[cursor]
+        count += 1
+        if token.kind == STRING:
+            parts.append(token.text)
+            literal = True
+            cursor += 1
+        elif token.kind == TEMPLATE:
+            value: Value = _expand(facts, token.text)
+            parts.append(value.text)
+            literal = True
+            exact = exact and value.exact
+            cursor += 1
+        else:
+            if token.kind == IDENT and token.text in facts.constants:
+                parts.append(facts.constants[token.text])
+                literal = True
+            else:
+                parts.append("{}")
+            exact = False
+            cursor += 1
+            while cursor < end and not is_punct(tokens, cursor, "+"):
+                if is_punct(tokens, cursor, "(") or is_punct(tokens, cursor, "["):
+                    cursor = closing(tokens, cursor)
+                elif is_punct(tokens, cursor, "?"):
+                    return Value("", False, False)
+                cursor += 1
+        if cursor < end:
+            if not is_punct(tokens, cursor, "+"):
+                return Value("", False, False)
+            cursor += 1
+    return Value("".join(parts), literal, exact and count == 1)
+
+
+def _looks_like_path(text: str) -> bool:
+    return text.startswith("/") or text.startswith("http") or text.startswith("ws")
+
+
+def _define(facts: JsFacts, repeated: set[str], name: str, value: str) -> None:
+    if name in facts.constants and facts.constants[name] != value:
+        repeated.add(name)
+    facts.constants[name] = value
+
+
+def collect_facts(tokens: list[Token]) -> JsFacts:
+    facts: JsFacts = JsFacts()
+    repeated: set[str] = set()
+    for number in range(len(tokens)):
+        if tokens[number].kind != IDENT:
+            continue
+        name: str = ""
+        body: int = -1
+        parameter: str = ""
+        if tokens[number].text == "const" and is_punct(tokens, number + 2, "="):
+            name = tokens[number + 1].text
+            body = number + 3
+            if is_punct(tokens, body, "("):
+                parameter = tokens[body + 1].text if body + 1 < len(tokens) else ""
+                cursor: int = closing(tokens, body) + 1
+                while cursor < len(tokens) and cursor < body + 60 and not is_punct(tokens, cursor, "=>") and not is_punct(tokens, cursor, ";"):
+                    cursor += 1
+                if not is_punct(tokens, cursor, "=>"):
+                    continue
+                body = cursor + 1
+        elif tokens[number].text == "function" and is_punct(tokens, number + 2, "("):
+            name = tokens[number + 1].text
+            parameter = tokens[number + 3].text if number + 3 < len(tokens) else ""
+            body = closing(tokens, number + 2) + 1
+            while body < len(tokens) and not is_punct(tokens, body, "{"):
+                body += 1
+        if name == "" or body < 0 or body >= len(tokens):
+            continue
+        limit: int = 0
+        if is_punct(tokens, body, "{"):
+            limit = closing(tokens, body)
+        else:
+            limit = body + 40 if body + 40 < len(tokens) else len(tokens)
+        value: int = body
+        if is_punct(tokens, body, "{") and is_ident(tokens, body + 1, "return"):
+            value = body + 2
+        if value < len(tokens) and (tokens[value].kind == STRING or tokens[value].kind == TEMPLATE):
+            expanded: Value = _expand(facts, tokens[value].text)
+            if _looks_like_path(expanded.text):
+                _define(facts, repeated, name, expanded.text)
+        if parameter != "":
+            for cursor in range(body, limit):
+                if is_ident(tokens, cursor, "fetch") and is_punct(tokens, cursor + 1, "(") and is_ident(tokens, cursor + 2, parameter):
+                    method: str = _method_option(tokens, cursor + 3)
+                    if method != "?":
+                        facts.wrappers[name] = method
+                    break
+                if is_punct(tokens, cursor, ";") and not is_punct(tokens, body, "{"):
+                    break
+        if is_ident(tokens, body, "axios") and is_punct(tokens, body + 1, ".") and is_ident(tokens, body + 2, "create"):
+            end: int = closing(tokens, body + 3)
+            base: str = ""
+            for cursor in range(body + 4, end):
+                if is_ident(tokens, cursor, "baseURL") and is_punct(tokens, cursor + 1, ":") and is_string(tokens, cursor + 2):
+                    base = tokens[cursor + 2].text
+            facts.instances[name] = base
+    for name in repeated:
+        del facts.constants[name]
+    return facts
+
+
+def _method_option(tokens: list[Token], number: int) -> str:
+    """Method of the options that follow a URL at `number` (`,` or `)`): `GET` without
+    options or method key, `?` when it cannot be read."""
+    if not is_punct(tokens, number, ","):
+        return "GET"
+    start: int = number + 1
+    if is_punct(tokens, start, ")"):
+        return "GET"
+    if not is_punct(tokens, start, "{"):
+        return "?"
+    end: int = closing(tokens, start)
+    depth: int = 0
+    for cursor in range(start, end):
+        if is_punct(tokens, cursor, "{") or is_punct(tokens, cursor, "("):
+            depth += 1
+        elif is_punct(tokens, cursor, "}") or is_punct(tokens, cursor, ")"):
+            depth -= 1
+        elif depth == 1 and is_ident(tokens, cursor, "method"):
+            if is_punct(tokens, cursor + 1, ":") and is_string(tokens, cursor + 2):
+                return tokens[cursor + 2].text.upper()
+            return "?"
+        elif depth == 1 and is_punct(tokens, cursor, "."):
+            # a spread may carry the method
+            return "?"
+    return "GET"
+
+
+def _link(project: LinkProject, result: LinkResult, source: str, url: ClientUrl, method: str, direct: bool, protocol: str, line: int, evidence: str) -> bool:
+    """Make the edge or record why not. Return False when no route has this path."""
+    if url.path == "/":
+        result.add_unresolved(source, line, evidence, "the root page does not identify a server")
+        return True
+    found: RouteMatch = match_route(result, source, url, method)
+    if found.status == "none":
+        return False
+    if found.status != "":
+        reason: str = "several servers declare this route" if found.status == "ambiguous" else "no route for this method"
+        result.add_unresolved(source, line, evidence, reason)
+        return True
+    kind: str = "USES_PROTOCOL" if protocol != "" or found.protocol == "ws" else "CALLS_API"
+    provenance: str = "static" if direct and found.exact else "inferred"
+    result.add_edge(source, found.target_path, found.endpoint, kind, provenance, line, evidence)
+    for other in found.others:
+        result.add_edge(source, other, found.endpoint, kind, provenance, line, evidence)
+    return True
+
+
+def _request(project: LinkProject, result: LinkResult, facts: JsFacts, source: str, tokens: list[Token], start: int, method: str, base: str, protocol: str, label: str) -> None:
+    """One explicit network call whose URL argument begins at `start`."""
+    end: int = argument_end(tokens, start)
+    if end == start:
+        return
+    line: int = tokens[start].line
+    value: Value = _evaluate(facts, tokens, start, end)
+    for number in range(start, end):
+        facts.consumed.add(number)
+    if not value.literal:
+        result.add_unresolved(source, line, label + "(" + tokens[start].text[:60] + ")", "URL is built at run time")
+        return
+    text: str = base + value.text
+    shown: str = label + " " + text[:80]
+    url: ClientUrl = normalize_url(text, value.exact and base == "")
+    if url.status == "external":
+        return
+    if url.status == "dynamic":
+        result.add_unresolved(source, line, shown, "URL is not a path")
+        return
+    if _link(project, result, source, url, method, True, protocol, line, shown):
+        return
+    if extension(url.path) != "" and url.path.find("{}") < 0:
+        found: str = web_root_target(project, source, url.path)
+        if found != "":
+            result.add_edge(source, found, "", "USES_ASSET", "inferred", line, shown)
+            return
+    result.add_unresolved(source, line, shown, "no server route or file")
+
+
+def _calls(project: LinkProject, result: LinkResult, facts: JsFacts, source: str, tokens: list[Token]) -> None:
+    verbs: list[str] = ["get", "post", "put", "delete", "patch"]
+    for number in range(len(tokens)):
+        if tokens[number].kind != IDENT or not is_punct(tokens, number + 1, "("):
+            continue
+        name: str = tokens[number].text
+        if is_ident(tokens, number - 1, "function"):
+            continue
+        if name == "fetch":
+            end: int = argument_end(tokens, number + 2)
+            method: str = _method_option(tokens, end)
+            _request(project, result, facts, source, tokens, number + 2, "" if method == "?" else method, "", "", "fetch")
+        elif (name == "WebSocket" or name == "EventSource") and is_ident(tokens, number - 1, "new"):
+            _request(project, result, facts, source, tokens, number + 2, "WS" if name == "WebSocket" else "GET", "", name, name)
+        elif name in verbs and is_punct(tokens, number - 1, ".") and number >= 2:
+            owner: str = tokens[number - 2].text
+            if owner == "axios" or owner in facts.instances:
+                base: str = facts.instances[owner] if owner in facts.instances else ""
+                _request(project, result, facts, source, tokens, number + 2, name.upper(), base, "", owner + "." + name)
+        elif name == "sendBeacon":
+            _request(project, result, facts, source, tokens, number + 2, "POST", "", "", name)
+        elif name == "open" and is_punct(tokens, number - 1, ".") and is_string(tokens, number + 2) and is_punct(tokens, number + 3, ","):
+            method: str = tokens[number + 2].text
+            if method in ["GET", "POST", "PUT", "DELETE", "PATCH"]:
+                _request(project, result, facts, source, tokens, number + 4, method, "", "", "open " + method)
+        elif name == "URL" and is_ident(tokens, number - 1, "new") and is_string(tokens, number + 2) and is_punct(tokens, number + 3, ",") and is_ident(tokens, number + 4, "import"):
+            facts.consumed.add(number + 2)
+            add_reference(project, result, source, tokens[number + 2].text, "USES_ASSET", tokens[number].line, "new URL " + tokens[number + 2].text)
+        elif name == "register" and is_punct(tokens, number - 1, ".") and is_ident(tokens, number - 3, "serviceWorker") and is_string(tokens, number + 2):
+            facts.consumed.add(number + 2)
+            add_reference(project, result, source, tokens[number + 2].text, "USES_ASSET", tokens[number].line, "serviceWorker " + tokens[number + 2].text)
+
+
+def _literals(project: LinkProject, result: LinkResult, facts: JsFacts, source: str, tokens: list[Token]) -> None:
+    """Every other string that names a route or a file: wrapper calls, URL builders, JSX."""
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if (token.kind != STRING and token.kind != TEMPLATE) or number in facts.consumed:
+            continue
+        attribute: str = ""
+        if is_punct(tokens, number - 1, "=") and number >= 2:
+            attribute = tokens[number - 2].text
+        elif is_punct(tokens, number - 1, "{") and is_punct(tokens, number - 2, "=") and number >= 3:
+            attribute = tokens[number - 3].text
+        value: Value = _expand(facts, token.text)
+        url: ClientUrl = normalize_url(value.text, False)
+        if url.status != "" or url.path.find(" ") >= 0 or url.path.find("\n") >= 0:
+            continue
+        named: bool = False
+        for segment in url.path.split("/"):
+            if segment != "" and segment != "{}":
+                named = True
+        if not named:
+            continue
+        if is_punct(tokens, number - 1, "==") or is_punct(tokens, number - 1, "!=") or is_punct(tokens, number + 1, "==") or is_punct(tokens, number + 1, "!="):
+            continue
+        label: str = ""
+        method: str = ""
+        if is_punct(tokens, number - 1, "(") and number >= 2 and tokens[number - 2].kind == IDENT:
+            label = tokens[number - 2].text
+            if label in facts.wrappers:
+                method = facts.wrappers[label]
+            elif label in ["post", "put", "patch"]:
+                method = label.upper()
+        # a string test reads a path, it does not call it
+        if label in ["includes", "startsWith", "endsWith", "indexOf", "match", "test", "split", "replace"]:
+            continue
+        shown: str = label + " " + value.text[:80]
+        lowered: str = label.lower()
+        protocol: str = "ws" if lowered.startswith("ws") or lowered.find("socket") >= 0 else ""
+        if _link(project, result, source, url, method, False, protocol, token.line, shown):
+            continue
+        if (attribute == "src" or attribute == "href") and extension(url.path) != "":
+            add_reference(project, result, source, value.text, "USES_ASSET", token.line, attribute + "=" + value.text[:80])
+        elif value.text.startswith("/api/") or value.text.startswith("/ws/"):
+            result.add_unresolved(source, token.line, shown, "no server route")
+
+
+def _class_names(tokens: list[Token], used: list[str], used_lines: list[int]) -> None:
+    for number in range(len(tokens)):
+        if not (is_ident(tokens, number, "className") or is_ident(tokens, number, "class")) or not is_punct(tokens, number + 1, "="):
+            continue
+        start: int = number + 2
+        if is_punct(tokens, start, "{"):
+            start += 1
+        if start >= len(tokens) or (tokens[start].kind != STRING and tokens[start].kind != TEMPLATE):
+            continue
+        text: str = tokens[start].text
+        while True:
+            opening: int = text.find(chr(1))
+            if opening < 0:
+                break
+            end: int = text.find(chr(2), opening)
+            text = text[:opening] + chr(3) + text[end + 1:]
+        for word in text.split(" "):
+            # a word touching a substitution is only a fragment of a class name
+            if word != "" and word.find(chr(3)) < 0 and word not in used:
+                used.append(word)
+                used_lines.append(tokens[start].line)
+
+
+def client_links(project: LinkProject, result: LinkResult, source: str, tokens: list[Token], used: list[str], used_lines: list[int]) -> None:
+    """Edges of one script. Routes must already be in `result.endpoints`."""
+    facts: JsFacts = collect_facts(tokens)
+    _calls(project, result, facts, source, tokens)
+    _literals(project, result, facts, source, tokens)
+    _class_names(tokens, used, used_lines)

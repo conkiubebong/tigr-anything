@@ -1,0 +1,165 @@
+"""List the symbols of a project, and read one symbol back with the imports of its file.
+
+Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`) and tigr_fs and
+tigr_xxhash. Nothing is written and no source is executed."""
+
+from scan_host import FsError, FILE_DIR, FILE_REGULAR
+from scan_host import absolute, is_dir, lstat, read_range
+from scan_host import FileInfo
+from anything.scan.classify import extension_languages, name_language, shebang_language
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.symbols.model import FileSymbols, Symbol, SymbolContext, SymbolInventory, SymbolProblem
+from anything.symbols.extract import extract_symbols, symbol_language
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+MAX_SOURCE_BYTES: int = 4194304
+
+
+def _root(root: str) -> str:
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    return absolute(root).replace("\\", "/")
+
+
+def _is_file(root: str, path: str) -> int:
+    """0 for a regular file reached through plain directories under `root`, 1 when the name
+    is not a relative project path, 2 when missing, 3 when it is not a plain file. Nothing is
+    raised here: raising past the split list leaks under daomai 0.2.71."""
+    parts: list[str] = path.split("/")
+    full: str = root
+    for number in range(len(parts)):
+        part: str = parts[number]
+        if part == "" or part == "." or part == ".." or "\\" in part or ":" in part:
+            return 1
+        full = full + "/" + part
+        wanted: int = FILE_REGULAR if number == len(parts) - 1 else FILE_DIR
+        try:
+            info: FileInfo = lstat(full)
+            if info.kind != wanted:
+                return 3
+        except FsError as failure:
+            del failure
+            return 2
+    return 0
+
+
+def _inside(root: str, path: str) -> str:
+    """The full name of the regular file `path` under `root`. Parents, absolute names and links
+    are refused, so an ID cannot read outside the project."""
+    status: int = _is_file(root, path)
+    if status == 1:
+        raise ValueError("not a relative project path: " + path)
+    if status == 2:
+        raise ValueError("file does not exist: " + path)
+    if status == 3:
+        raise ValueError("not a regular file inside the project: " + path)
+    return root + "/" + path
+
+
+def _bytes(full: str) -> list[int]:
+    data: list[int] = read_range(full, 0, MAX_SOURCE_BYTES + 1)
+    if len(data) > MAX_SOURCE_BYTES:
+        raise ValueError("source file is over " + str(MAX_SOURCE_BYTES) + " bytes")
+    return data
+
+
+def _language(full: str, path: str) -> str:
+    language: str = name_language(path, extension_languages())
+    if language == "":
+        language = shebang_language(read_range(full, 0, 256))
+    return language
+
+
+def _add(inventory: SymbolInventory, full: str, path: str, language: str, name: str) -> None:
+    try:
+        data: list[int] = _bytes(full)
+        found: FileSymbols = extract_symbols(path, language, data)
+        inventory.files += 1
+        for note in found.notes:
+            inventory.notes.append(SymbolProblem(path, note))
+        wanted: str = name.lower()
+        for symbol in found.symbols:
+            if wanted == "" or wanted in symbol.qualified.lower():
+                inventory.symbols.append(symbol)
+    except ValueError as error:
+        inventory.problems.append(SymbolProblem(path, str(error)))
+    except FsError as error:
+        inventory.problems.append(SymbolProblem(path, error.text))
+
+
+def list_symbols(root: str, file: str, name: str) -> SymbolInventory:
+    """Symbols of every Tigr, Python, Rust and Go file under `root`, or of `file` alone when it
+    is not "". `name` keeps the symbols whose qualified name contains it, ignoring case.
+    Vendor and build-output files are left out of a project listing.
+    Raise ValueError for a bad root or `file`."""
+    inventory: SymbolInventory = SymbolInventory(_root(root))
+    if file != "":
+        path: str = file.replace("\\", "/")
+        full: str = _inside(inventory.root, path)
+        language: str = _language(full, path)
+        if not symbol_language(language):
+            raise ValueError("no symbol support for this file: " + path)
+        _add(inventory, full, path, language, name)
+        return inventory
+    scanned: ScanInventory = scan_project(inventory.root, ScanOptions())
+    for entry in scanned.files:
+        if not symbol_language(entry.language) or entry.kind == "vendor" or entry.kind == "build-output" or entry.binary_content:
+            continue
+        if entry.hash == "":
+            inventory.problems.append(SymbolProblem(entry.path, entry.note))
+            continue
+        _add(inventory, inventory.root + "/" + entry.path, entry.path, entry.language, name)
+    for skip in scanned.skipped:
+        if skip.reason == "unreadable" or skip.reason == "depth":
+            inventory.problems.append(SymbolProblem(skip.path, "not scanned: " + skip.reason))
+    if scanned.omitted_files > 0:
+        inventory.problems.append(SymbolProblem("", str(scanned.omitted_files) + " files over the scan limit were not read"))
+    return inventory
+
+
+def _clip(data: list[int], limit: int) -> int:
+    """The longest prefix of at most `limit` bytes that ends between two characters."""
+    if len(data) <= limit:
+        return len(data)
+    end: int = limit
+    while end > 0 and data[end] >= 128 and data[end] < 192:
+        end -= 1
+    return end
+
+
+def symbol_context(root: str, identifier: str, max_bytes: int) -> SymbolContext:
+    """The source of the symbol `identifier` and the imports of its file. The source and the
+    import texts together stay within `max_bytes`. Raise ValueError for a bad root, an unknown
+    ID or a file that cannot be analyzed."""
+    full_root: str = _root(root)
+    cut: int = identifier.find("::")
+    if cut <= 0:
+        raise ValueError("a symbol ID is <path>::<name>: " + identifier)
+    path: str = identifier[:cut]
+    full: str = _inside(full_root, path)
+    language: str = _language(full, path)
+    data: list[int] = []
+    try:
+        data = _bytes(full)
+    except FsError as error:
+        raise ValueError("cannot read " + path + ": " + error.text)
+    found: FileSymbols = extract_symbols(path, language, data)
+    for symbol in found.symbols:
+        if symbol.id != identifier:
+            continue
+        context: SymbolContext = SymbolContext(full_root, symbol)
+        source: list[int] = data[symbol.start:symbol.end]
+        context.source_bytes = len(source)
+        kept: list[int] = source[:_clip(source, max_bytes)]
+        context.source = utf8_line(kept)
+        left: int = max_bytes - min(len(source), max_bytes)
+        for item in found.imports:
+            size: int = len(utf8_bytes(item.text))
+            if size <= left:
+                left -= size
+                context.imports.append(item)
+            else:
+                context.omitted_imports += 1
+        return context
+    raise ValueError("symbol not found: " + identifier)

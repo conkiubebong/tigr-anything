@@ -1,0 +1,25 @@
+"""Entry. The next lines are prose, not imports:
+import tg_ghost
+from tg_ghost import x
+"""
+
+# import tg_ghost
+import sys, tg_util
+from tg_pkg import (
+    tg_child,  # a comment with )
+    NAME,
+)
+import tg_host
+import tg_installed
+import tg_extra as extra
+import \
+    tg_missing
+
+TEXT: str = "import tg_ghost"
+
+
+def main() -> None:
+    from fs import read_text
+    block: str = '''
+import tg_ghost
+'''

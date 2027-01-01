@@ -1,0 +1,89 @@
+"""Resolve a reference written in a file to a project path."""
+
+from anything.analysis.link.model import LinkProject, LinkResult
+
+
+def parent(path: str) -> str:
+    cut: int = path.rfind("/")
+    if cut < 0:
+        return ""
+    return path[:cut]
+
+
+def join_path(base: str, relative: str) -> str:
+    """Normalized join. Return "?" when `..` leaves the project."""
+    parts: list[str] = []
+    if base != "":
+        parts = base.split("/")
+    for part in relative.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if len(parts) == 0:
+                return "?"
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+def strip_query(reference: str) -> str:
+    result: str = reference
+    for mark in ["?", "#"]:
+        cut: int = result.find(mark)
+        if cut >= 0:
+            result = result[:cut]
+    return result
+
+
+def is_external(reference: str) -> bool:
+    """True for a URL with a scheme, a protocol-relative URL, data URI or a pure fragment."""
+    if reference == "" or reference.startswith("#") or reference.startswith("//"):
+        return True
+    colon: int = reference.find(":")
+    slash: int = reference.find("/")
+    return colon > 0 and (slash < 0 or colon < slash)
+
+
+def extension(path: str) -> str:
+    name: str = path[path.rfind("/") + 1:]
+    dot: int = name.rfind(".")
+    if dot <= 0:
+        return ""
+    return name[dot + 1:].lower()
+
+
+def web_root_target(project: LinkProject, source: str, reference: str) -> str:
+    """A `/x` reference: the nearest ancestor of `source` holding `x`, `public/x` or `static/x`."""
+    rest: str = reference[1:]
+    base: str = parent(source)
+    while True:
+        for middle in ["", "public", "static"]:
+            candidate: str = join_path(base, middle + "/" + rest)
+            if candidate in project.known:
+                return candidate
+        if base == "":
+            return ""
+        base = parent(base)
+
+
+def add_reference(project: LinkProject, result: LinkResult, source: str, reference: str, kind: str, line: int, evidence: str) -> None:
+    """One edge for a relative (`static`) or web-root (`inferred`) reference, else one
+    unresolved entry. External URLs are not project relations and are ignored."""
+    cleaned: str = strip_query(reference.strip())
+    if is_external(cleaned) or cleaned == "" or cleaned == "/":
+        return
+    if cleaned.find("{") >= 0 or cleaned.find("<%") >= 0 or cleaned.find(chr(1)) >= 0:
+        result.add_unresolved(source, line, evidence, "templated reference")
+        return
+    if cleaned.startswith("/"):
+        found: str = web_root_target(project, source, cleaned)
+        if found != "":
+            result.add_edge(source, found, "", kind, "inferred", line, evidence)
+            return
+    else:
+        target: str = join_path(parent(source), cleaned)
+        if target in project.known:
+            result.add_edge(source, target, "", kind, "static", line, evidence)
+            return
+    result.add_unresolved(source, line, evidence, "no such file")

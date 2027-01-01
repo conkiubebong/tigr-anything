@@ -20,6 +20,7 @@ from cli.commands.http_commands import HttpServiceLaunch, record_http, replay_ht
 from cli.commands.http_worker import http_ready_worker, http_worker
 from cli.commands.scan_commands import SCAN_USAGE, scan_command
 from cli.commands.graph_commands import GRAPH_USAGE, graph_command
+from cli.commands.symbol_commands import SYMBOL_USAGE, symbol_command
 
 
 def _usage() -> None:
@@ -40,6 +41,7 @@ def _usage() -> None:
     print("       tigr-anything replay-http-app <port> <reference.tac> <request-ms> <startup-ms> <candidate-cwd> [--seed FILE] [--ready-path PATH] <service-exe> [args...]")
     print(SCAN_USAGE)
     print(GRAPH_USAGE)
+    print(SYMBOL_USAGE)
     print("       tigr-anything --help | --version")
 
 
@@ -179,6 +181,8 @@ def main(args: list[str]) -> int:
         return scan_command(args[1:])
     if command == "graph":
         return graph_command(args[1:])
+    if command == "symbols":
+        return symbol_command(args[1:])
     try:
         if command in ["analyze-rust","analyze-python", "analyze-go", "diff", "diff-http", "diff-library"]:
             return portable_main(args)
@@ -238,4 +242,11 @@ def main(args: list[str]) -> int:
     return 2
 
 
-sys.exit(main(cli_arguments(sys.argv, ["analyze-c", "analyze-rust-workspace", "analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "scan", "graph", "--help", "--version"])))
+def _run() -> int:
+    # Name the argument list: DaoMai 0.2.71 never frees it when it is passed to main() as a temporary.
+    args: list[str] = cli_arguments(sys.argv, ["analyze-c", "analyze-rust-workspace", "analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "scan", "graph", "symbols", "--help", "--version"])
+    return main(args)
+
+
+status: int = _run()
+sys.exit(status)

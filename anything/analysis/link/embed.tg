@@ -1,0 +1,107 @@
+"""Files compiled into a binary: Rust `include_bytes!`/`include_str!`/`include!` and Go
+`//go:embed`."""
+
+from anything.analysis.link.lexer import Token, DIRECTIVE, closing, is_punct, is_string
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.web.paths import join_path, parent
+
+
+def _cargo_root(project: LinkProject, path: str) -> str:
+    base: str = parent(path)
+    while base != "" and base + "/Cargo.toml" not in project.known:
+        base = parent(base)
+    return base
+
+
+def rust_embeds(project: LinkProject, result: LinkResult, source: str, tokens: list[Token]) -> None:
+    for number in range(len(tokens)):
+        name: str = tokens[number].text
+        if name not in ["include_bytes", "include_str", "include"] or not is_punct(tokens, number + 1, "!") or not is_punct(tokens, number + 2, "("):
+            continue
+        line: int = tokens[number].line
+        end: int = closing(tokens, number + 2)
+        kind: str = "IMPORTS" if name == "include" else "USES_ASSET"
+        reference: str = ""
+        provenance: str = "static"
+        base: str = parent(source)
+        if is_string(tokens, number + 3) and end == number + 4:
+            reference = tokens[number + 3].text
+        elif end > number + 4 and tokens[number + 3].text == "concat":
+            manifest: bool = False
+            other: bool = False
+            for cursor in range(number + 4, end):
+                if is_string(tokens, cursor) and tokens[cursor].text == "CARGO_MANIFEST_DIR":
+                    manifest = True
+                elif is_string(tokens, cursor) and tokens[cursor].text == "OUT_DIR":
+                    other = True
+                elif is_string(tokens, cursor):
+                    reference += tokens[cursor].text
+            if manifest and not other:
+                base = _cargo_root(project, source)
+                provenance = "inferred"
+                reference = reference.lstrip("/")
+            else:
+                result.add_unresolved(source, line, name + "! " + reference, "path is generated at build time")
+                continue
+        else:
+            result.add_unresolved(source, line, name + "!", "path is not a literal")
+            continue
+        target: str = join_path(base, reference)
+        if target in project.known:
+            result.add_edge(source, target, "", kind, provenance, line, name + "! " + reference)
+        else:
+            result.add_unresolved(source, line, name + "! " + reference, "no such file")
+
+
+def _glob(pattern: str, name: str) -> bool:
+    """`*` matches inside one path segment."""
+    star: int = pattern.find("*")
+    if star < 0:
+        return pattern == name
+    if not name.startswith(pattern[:star]):
+        return False
+    rest: str = pattern[star + 1:]
+    for skip in range(star, len(name) + 1):
+        if _glob(rest, name[skip:]):
+            return True
+        if skip < len(name) and name[skip] == "/":
+            break
+    return False
+
+
+def _hidden(relative: str) -> bool:
+    for part in relative.split("/"):
+        if part.startswith(".") or part.startswith("_"):
+            return True
+    return False
+
+
+def go_embeds(project: LinkProject, result: LinkResult, source: str, tokens: list[Token]) -> None:
+    for token in tokens:
+        if token.kind != DIRECTIVE:
+            continue
+        for raw in token.text.split(" "):
+            pattern: str = raw.strip().replace('"', "").replace("`", "")
+            if pattern == "":
+                continue
+            everything: bool = pattern.startswith("all:")
+            if everything:
+                pattern = pattern[4:]
+            base: str = parent(source)
+            prefix: str = "" if base == "" else base + "/"
+            found: int = 0
+            for path in project.paths:
+                if not path.startswith(prefix):
+                    continue
+                relative: str = path[len(prefix):]
+                parts: list[str] = relative.split("/")
+                count: int = len(pattern.split("/"))
+                if len(parts) < count or not _glob(pattern, "/".join(parts[:count])):
+                    continue
+                below: str = "/".join(parts[count:])
+                if below != "" and not everything and _hidden(below):
+                    continue
+                result.add_edge(source, path, "", "USES_ASSET", "static", token.line, "go:embed " + raw)
+                found += 1
+            if found == 0:
+                result.add_unresolved(source, token.line, "go:embed " + raw, "no matching file")

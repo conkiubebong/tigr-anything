@@ -1,0 +1,357 @@
+"""Byte tokenizer for Rust, Go, Python and Tigr. Comments are dropped and every literal is one
+opaque token, so nothing inside them can look like code."""
+
+from anything.wire.json_wire import utf8_line
+
+WORD: int = 1
+STRING: int = 2
+PUNCT: int = 3
+
+
+class Tokens:
+    """Parallel token columns over `data`. `text` is "" for literals. `bol` marks the first
+    token of a logical line (newline outside brackets), `column` is its indentation."""
+    data: list[int]
+    kind: list[int]
+    text: list[str]
+    start: list[int]
+    end: list[int]
+    line: list[int]
+    last: list[int]
+    column: list[int]
+    bol: list[bool]
+    count: int
+
+    def __init__(self, data: list[int]) -> None:
+        self.data = data
+        self.kind = []
+        self.text = []
+        self.start = []
+        self.end = []
+        self.line = []
+        self.last = []
+        self.column = []
+        self.bol = []
+        self.count = 0
+
+    def add(self, kind: int, text: str, start: int, end: int, line: int, last: int, column: int, bol: bool) -> None:
+        self.kind.append(kind)
+        self.text.append(text)
+        self.start.append(start)
+        self.end.append(end)
+        self.line.append(line)
+        self.last.append(last)
+        self.column.append(column)
+        self.bol.append(bol)
+        self.count += 1
+
+    def at(self, index: int) -> str:
+        """Token text, or "" outside the file."""
+        if index < 0 or index >= self.count:
+            return ""
+        return self.text[index]
+
+    def is_word(self, index: int) -> bool:
+        """True for an identifier or keyword (not a number or lifetime)."""
+        if index < 0 or index >= self.count or self.kind[index] != WORD:
+            return False
+        first: int = self.data[self.start[index]]
+        return first != 39 and (first < 48 or first > 57)
+
+    def source(self, begin: int, end: int) -> str:
+        """Decoded bytes `begin..end` without surrounding white space."""
+        while begin < end and _space(self.data[begin]):
+            begin += 1
+        while end > begin and _space(self.data[end - 1]):
+            end -= 1
+        # Slices are named before a call: a temporary list argument can leak (daomai 0.2.71).
+        piece: list[int] = self.data[begin:end]
+        return utf8_line(piece)
+
+    def between(self, first: int, stop: int) -> str:
+        """Source from token `first` up to the token before `stop`."""
+        if stop <= first:
+            return ""
+        return self.source(self.start[first], self.end[stop - 1])
+
+
+def _space(byte: int) -> bool:
+    return byte == 32 or byte == 9 or byte == 10 or byte == 13 or byte == 12
+
+
+def _word_byte(byte: int) -> bool:
+    if byte >= 128 or byte == 95:
+        return True
+    if byte >= 97:
+        return byte <= 122
+    if byte >= 65:
+        return byte <= 90
+    return byte >= 48 and byte <= 57
+
+
+def _word_end(data: list[int], position: int) -> int:
+    size: int = len(data)
+    while position < size and _word_byte(data[position]):
+        position += 1
+    return position
+
+
+def _newlines(data: list[int], begin: int, end: int) -> int:
+    total: int = 0
+    for index in range(begin, end):
+        if data[index] == 10:
+            total += 1
+    return total
+
+
+def _quoted(data: list[int], position: int, quote: int, multiline: bool) -> int:
+    """`position` is after the opening quote; return the offset after the closing one."""
+    size: int = len(data)
+    while position < size:
+        byte: int = data[position]
+        if byte == quote:
+            return position + 1
+        if byte == 92:
+            position += 1
+        elif byte == 10 and not multiline:
+            break
+        position += 1
+    raise ValueError("unterminated string or character literal")
+
+
+def _until_hashes(data: list[int], position: int, hashes: int) -> int:
+    size: int = len(data)
+    while position < size:
+        if data[position] == 34 and position + hashes < size:
+            count: int = 0
+            while count < hashes and data[position + 1 + count] == 35:
+                count += 1
+            if count == hashes:
+                return position + 1 + hashes
+        position += 1
+    raise ValueError("unterminated raw string")
+
+
+def _block_comment(data: list[int], position: int, nested: bool) -> int:
+    size: int = len(data)
+    depth: int = 1
+    while position + 1 < size:
+        if data[position] == 42 and data[position + 1] == 47:
+            depth -= 1
+            position += 2
+            if depth == 0:
+                return position
+        elif nested and data[position] == 47 and data[position + 1] == 42:
+            depth += 1
+            position += 2
+        else:
+            position += 1
+    raise ValueError("unterminated block comment")
+
+
+def _python_string(data: list[int], position: int, interpolated: bool, depth: int) -> int:
+    """`position` is at the opening quote; return the offset after the literal."""
+    size: int = len(data)
+    quote: int = data[position]
+    width: int = 1
+    if position + 2 < size and data[position + 1] == quote and data[position + 2] == quote:
+        width = 3
+    position += width
+    braces: int = 0
+    while position < size:
+        byte: int = data[position]
+        if byte == 92:
+            position += 2
+            continue
+        if braces > 0:
+            if byte == 123:
+                braces += 1
+            elif byte == 125:
+                braces -= 1
+            elif byte == 34 or byte == 39:
+                # A literal inside a replacement field, which may reuse the outer quote.
+                if depth > 16:
+                    raise ValueError("f-string nesting is too deep")
+                prefix: int = data[position - 1]
+                position = _python_string(data, position, prefix == 102 or prefix == 70, depth + 1)
+                continue
+        elif byte == quote:
+            if width == 1:
+                return position + 1
+            if position + 2 < size and data[position + 1] == quote and data[position + 2] == quote:
+                return position + 3
+        elif byte == 10 and width == 1:
+            break
+        elif interpolated and byte == 123:
+            if position + 1 < size and data[position + 1] == 123:
+                position += 1
+            else:
+                braces = 1
+        position += 1
+    raise ValueError("unterminated string literal")
+
+
+def _ascii(data: list[int], begin: int, end: int) -> str:
+    chars: list[str] = []
+    for index in range(begin, end):
+        if data[index] >= 128:
+            piece: list[int] = data[begin:end]
+            return utf8_line(piece)
+        chars.append(chr(data[index]))
+    return "".join(chars)
+
+
+def tokenize(data: list[int], language: str) -> Tokens:
+    """Split `data` (UTF-8 bytes) for `rust`, `go`, `python` or `tigr`. Raise ValueError for an
+    unterminated literal or comment."""
+    tokens: Tokens = Tokens(data)
+    indented: bool = language == "python" or language == "tigr"
+    rust: bool = language == "rust"
+    size: int = len(data)
+    position: int = 0
+    if size >= 3 and data[0] == 239 and data[1] == 187 and data[2] == 191:
+        position = 3
+    line: int = 1
+    column: int = 0
+    fresh: bool = True
+    depth: int = 0
+    while position < size:
+        byte: int = data[position]
+        following: int = data[position + 1] if position + 1 < size else 0
+        if byte == 10:
+            line += 1
+            column = 0
+            position += 1
+            if depth <= 0:
+                fresh = True
+            continue
+        if byte == 32 or byte == 9 or byte == 13 or byte == 12:
+            if byte == 9:
+                column += 8 - column % 8
+            elif byte == 32:
+                column += 1
+            position += 1
+            continue
+        if indented:
+            if byte == 35:
+                while position < size and data[position] != 10:
+                    position += 1
+                continue
+            if byte == 92 and (following == 10 or following == 13):
+                position += 2
+                if following == 13 and position < size and data[position] == 10:
+                    position += 1
+                line += 1
+                continue
+        elif byte == 47 and following == 47:
+            while position < size and data[position] != 10:
+                position += 1
+            continue
+        elif byte == 47 and following == 42:
+            after: int = _block_comment(data, position + 2, rust)
+            line += _newlines(data, position, after)
+            position = after
+            continue
+        begin: int = position
+        kind: int = PUNCT
+        if indented and (byte == 34 or byte == 39):
+            position = _python_string(data, position, False, 0)
+            kind = STRING
+        elif not indented and byte == 34:
+            position = _quoted(data, position + 1, 34, rust)
+            kind = STRING
+        elif language == "go" and byte == 39:
+            position = _quoted(data, position + 1, 39, False)
+            kind = STRING
+        elif language == "go" and byte == 96:
+            position += 1
+            while position < size and data[position] != 96:
+                position += 1
+            if position >= size:
+                raise ValueError("unterminated raw string")
+            position += 1
+            kind = STRING
+        elif rust and byte == 39:
+            # `'x'` and `'\n'` are characters; `'name` without a closing quote is a lifetime.
+            width: int = 1
+            if following >= 240:
+                width = 4
+            elif following >= 224:
+                width = 3
+            elif following >= 192:
+                width = 2
+            closes: bool = position + 1 + width < size and data[position + 1 + width] == 39
+            if following == 92 or closes:
+                position = _quoted(data, position + 1, 39, False)
+                kind = STRING
+            else:
+                position = _word_end(data, position + 1)
+                kind = WORD
+        elif _word_byte(byte):
+            position = _word_end(data, position)
+            kind = WORD
+            length: int = position - begin
+            next_byte: int = data[position] if position < size else 0
+            if indented and length <= 2 and (next_byte == 34 or next_byte == 39):
+                prefix: str = _ascii(data, begin, position).lower()
+                if prefix in ["r", "b", "u", "f", "t", "br", "rb", "fr", "rf", "tr", "rt"]:
+                    position = _python_string(data, position, "f" in prefix or "t" in prefix, 0)
+                    kind = STRING
+            elif rust and length <= 2 and (next_byte == 34 or next_byte == 35 or next_byte == 39):
+                prefix: str = _ascii(data, begin, position)
+                hashes: int = 0
+                while position + hashes < size and data[position + hashes] == 35:
+                    hashes += 1
+                quote: int = data[position + hashes] if position + hashes < size else 0
+                if (prefix == "r" or prefix == "br" or prefix == "cr") and quote == 34:
+                    position = _until_hashes(data, position + hashes + 1, hashes)
+                    kind = STRING
+                elif prefix == "r" and hashes == 1 and _word_byte(quote):
+                    position = _word_end(data, position + 1)
+                elif (prefix == "b" or prefix == "c") and next_byte == 34:
+                    position = _quoted(data, position + 1, 34, True)
+                    kind = STRING
+                elif prefix == "b" and next_byte == 39:
+                    position = _quoted(data, position + 1, 39, False)
+                    kind = STRING
+        else:
+            position += 1
+            if byte == 40 or byte == 91 or byte == 123:
+                depth += 1
+            elif byte == 41 or byte == 93 or byte == 125:
+                depth -= 1
+        text: str = ""
+        if kind == WORD:
+            text = _ascii(data, begin, position)
+        elif kind == PUNCT:
+            text = chr(byte)
+        last: int = line
+        if kind == STRING:
+            last = line + _newlines(data, begin, position)
+        tokens.add(kind, text, begin, position, line, last, column, fresh)
+        fresh = False
+        line = last
+        column += position - begin
+    return tokens
+
+
+def match_brackets(tokens: Tokens) -> list[int]:
+    """For every `([{` and `)]}` token the index of its partner, else -1. Raise ValueError when
+    brackets do not balance."""
+    partner: list[int] = []
+    stack: list[int] = []
+    for index in range(tokens.count):
+        partner.append(-1)
+        word: str = tokens.text[index]
+        if word == "(" or word == "[" or word == "{":
+            stack.append(index)
+        elif word == ")" or word == "]" or word == "}":
+            wanted: str = "(" if word == ")" else ("[" if word == "]" else "{")
+            if len(stack) == 0 or tokens.text[stack[len(stack) - 1]] != wanted:
+                raise ValueError("unbalanced \"" + word + "\" at line " + str(tokens.line[index]))
+            opening: int = stack.pop()
+            partner[opening] = index
+            partner[index] = opening
+    if len(stack) != 0:
+        raise ValueError("unclosed \"" + tokens.text[stack[len(stack) - 1]] + "\" at line " + str(tokens.line[stack[len(stack) - 1]]))
+    return partner

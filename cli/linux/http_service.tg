@@ -44,8 +44,11 @@ def start_service(executable: str, args: list[str], cwd: str) -> ServiceProcess:
     null_path: int = _c_string("/dev/null")
     argv: int = _allocate(8 * (len(args) + 2))
     mem.write_i64(argv, _c_string(executable))
-    for i in range(len(args)):
-        mem.write_i64(argv + 8 * (i + 1), _c_string(args[i]))
+    # By value, not `args[i]`: see the same loop in anything/process/linux/process.tg.
+    slot: int = argv
+    for arg in args:
+        slot += 8
+        mem.write_i64(slot, _c_string(arg))
     root: int = int(_fork())
     if root == 0:
         fd: int = int(_open(null_path, 2, 0))

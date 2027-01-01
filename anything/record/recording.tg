@@ -89,7 +89,8 @@ def encode_recording(cases: list[CliCase]) -> list[int]:
 def write_recording(path: str, cases: list[CliCase]) -> None:
     """Write one complete recording to path. Serialize before opening the destination.
     Raise ValueError for duplicate or empty case IDs, non-bytes or out-of-range exit status."""
-    fs.write_bytes(path, encode_recording(cases))
+    data: list[int] = encode_recording(cases)
+    fs.write_bytes(path, data)
 
 
 def read_recording(path: str) -> list[CliCase]:

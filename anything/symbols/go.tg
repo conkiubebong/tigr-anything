@@ -1,0 +1,196 @@
+"""Declarations and imports of Go. Only statements that start a line are declarations, so
+function literals and function types are not symbols."""
+
+from xxhash import u64_hex, xxh64
+from anything.symbols.model import FileSymbols, Symbol, SymbolImport
+from anything.symbols.lexer import Tokens, match_brackets
+
+
+def _starts_line(tokens: Tokens, index: int) -> bool:
+    return index == 0 or tokens.last[index - 1] < tokens.line[index] or tokens.text[index - 1] == ";"
+
+
+def _visibility(name: str) -> str:
+    first: str = name[0]
+    return "public" if first >= "A" and first <= "Z" else "private"
+
+
+def _skip(partner: list[int], index: int) -> int:
+    """The index after the token at `index`, jumping over a bracket group."""
+    if partner[index] > index:
+        return partner[index] + 1
+    return index + 1
+
+
+def _statement_end(tokens: Tokens, partner: list[int], index: int, limit: int) -> int:
+    """The index after the statement that contains `index`: a newline or `;` outside brackets."""
+    while index < limit:
+        if tokens.text[index] == ";":
+            return index
+        after: int = _skip(partner, index)
+        if after >= limit or tokens.line[after] > tokens.last[after - 1]:
+            return after
+        index = after
+    return limit
+
+
+def _finish(tokens: Tokens, symbol: Symbol, first: int, body: int, last: int) -> None:
+    symbol.start = tokens.start[first]
+    symbol.line = tokens.line[first]
+    symbol.end = tokens.end[last]
+    symbol.end_line = tokens.last[last]
+    symbol.visibility = _visibility(symbol.name)
+    if body >= 0:
+        content: list[int] = tokens.data[tokens.start[body]:symbol.end]
+        symbol.body_hash = u64_hex(xxh64(content, 0))
+
+
+def _signature(tokens: Tokens, partner: list[int], index: int, symbol: Symbol) -> int:
+    """Read parameters and results from the `(` at `index`; return the body `{` or the index
+    after a declaration without body."""
+    symbol.params = tokens.between(index + 1, partner[index])
+    close: int = partner[index]
+    index = close + 1
+    first: int = index
+    while index < tokens.count and tokens.line[index] == tokens.last[index - 1]:
+        word: str = tokens.text[index]
+        if word == ";" or word == "}":
+            break
+        if word == "{":
+            before: str = tokens.at(index - 1)
+            if before != "struct" and before != "interface":
+                break
+        index = _skip(partner, index)
+    symbol.returns = tokens.between(first, index)
+    return index
+
+
+def _receiver_type(tokens: Tokens, partner: list[int], opening: int) -> str:
+    name: str = ""
+    index: int = opening + 1
+    while index < partner[opening]:
+        if tokens.is_word(index):
+            name = tokens.text[index]
+        index = _skip(partner, index)
+    return name
+
+
+def _function(tokens: Tokens, partner: list[int], keyword: int, found: FileSymbols) -> int:
+    index: int = keyword + 1
+    receiver: int = -1
+    if tokens.at(index) == "(":
+        receiver = index
+        index = partner[index] + 1
+    if not tokens.is_word(index):
+        return keyword + 1
+    name: str = tokens.text[index]
+    symbol: Symbol = Symbol("go", name, "function")
+    index += 1
+    if tokens.at(index) == "[":
+        symbol.generics = tokens.between(index, partner[index] + 1)
+        index = partner[index] + 1
+    if tokens.at(index) != "(":
+        return keyword + 1
+    if receiver >= 0:
+        symbol.kind = "method"
+        symbol.receiver = tokens.between(receiver + 1, partner[receiver])
+        symbol.parent = _receiver_type(tokens, partner, receiver)
+        symbol.qualified = symbol.parent + "." + name
+    index = _signature(tokens, partner, index, symbol)
+    if tokens.at(index) != "{":
+        _finish(tokens, symbol, keyword, -1, index - 1)
+        found.symbols.append(symbol)
+        return index
+    _finish(tokens, symbol, keyword, index, partner[index])
+    found.symbols.append(symbol)
+    return index + 1
+
+
+def _methods(tokens: Tokens, partner: list[int], opening: int, owner: str, found: FileSymbols) -> None:
+    """Method signatures written inside an interface."""
+    index: int = opening + 1
+    while index < partner[opening]:
+        if tokens.is_word(index) and tokens.at(index + 1) == "(" and (_starts_line(tokens, index) or index == opening + 1):
+            symbol: Symbol = Symbol("go", tokens.text[index], "method")
+            symbol.parent = owner
+            symbol.qualified = owner + "." + symbol.name
+            stop: int = _signature(tokens, partner, index + 1, symbol)
+            _finish(tokens, symbol, index, -1, stop - 1)
+            found.symbols.append(symbol)
+            index = stop
+        else:
+            index = _skip(partner, index)
+
+
+def _spec(tokens: Tokens, partner: list[int], first: int, index: int, limit: int, outer: str, found: FileSymbols) -> int:
+    """One `type` specification starting with its name at `index`."""
+    if not tokens.is_word(index):
+        return _statement_end(tokens, partner, index, limit)
+    name: str = tokens.text[index]
+    cursor: int = index + 1
+    generics: str = ""
+    # `[T any]` declares type parameters, `[4]int` or `[]int` is the type itself.
+    if tokens.at(cursor) == "[" and tokens.is_word(cursor + 1) and partner[cursor] > cursor + 2:
+        generics = tokens.between(cursor, partner[cursor] + 1)
+        cursor = partner[cursor] + 1
+    if tokens.at(cursor) == "=":
+        cursor += 1
+    word: str = tokens.at(cursor)
+    if (word != "struct" and word != "interface") or tokens.at(cursor + 1) != "{":
+        return _statement_end(tokens, partner, index, limit)
+    symbol: Symbol = Symbol("go", name, word)
+    symbol.generics = generics
+    if outer != "":
+        symbol.parent = outer
+        symbol.qualified = outer + "." + name
+    closing: int = partner[cursor + 1]
+    _finish(tokens, symbol, first, cursor + 1, closing)
+    if outer != "":
+        symbol.visibility = "private"
+    found.symbols.append(symbol)
+    if word == "interface":
+        _methods(tokens, partner, cursor + 1, symbol.qualified, found)
+    return closing + 1
+
+
+def read_go(tokens: Tokens) -> FileSymbols:
+    """Read functions, methods, structs, interfaces with their method signatures, and imports."""
+    for number in range(tokens.count):
+        if tokens.text[number] == "@":
+            # Go has no "@": this is a template or another language.
+            raise ValueError("\"@\" is not Go at line " + str(tokens.line[number]))
+    partner: list[int] = match_brackets(tokens)
+    found: FileSymbols = FileSymbols()
+    outer: str = ""
+    outer_stop: int = -1
+    index: int = 0
+    while index < tokens.count:
+        if index >= outer_stop:
+            outer = ""
+        word: str = tokens.text[index]
+        if word == "import" and _starts_line(tokens, index):
+            stop: int = _statement_end(tokens, partner, index, tokens.count)
+            found.imports.append(SymbolImport(tokens.line[index], tokens.between(index, stop)))
+            index = stop
+        elif word == "func" and outer == "" and _starts_line(tokens, index):
+            before: int = len(found.symbols)
+            following: int = _function(tokens, partner, index, found)
+            if len(found.symbols) > before and tokens.at(following - 1) == "{":
+                outer = found.symbols[before].qualified
+                outer_stop = partner[following - 1]
+            index = following
+        elif word == "type" and _starts_line(tokens, index):
+            if tokens.at(index + 1) == "(":
+                limit: int = partner[index + 1]
+                cursor: int = index + 2
+                while cursor < limit:
+                    if tokens.text[cursor] == ";":
+                        cursor += 1
+                    else:
+                        cursor = _spec(tokens, partner, cursor, cursor, limit, outer, found)
+                index = limit + 1
+            else:
+                index = _spec(tokens, partner, index, index + 1, tokens.count, outer, found)
+        else:
+            index += 1
+    return found

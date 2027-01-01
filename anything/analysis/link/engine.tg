@@ -1,0 +1,92 @@
+"""Run every web and cross-language extractor over a project held in memory."""
+
+from anything.analysis.link.client import client_links
+from anything.analysis.link.embed import go_embeds, rust_embeds
+from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, java_natives, native_symbols
+from anything.analysis.link.lexer import Token, scan_tokens
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.link.routes import go_routes, rust_routes
+from anything.analysis.web.classes import ClassUse, add_class_edges
+from anything.analysis.web.css import scan_css
+from anything.analysis.web.html import InlineScript, scan_html
+from anything.analysis.web.paths import add_reference, extension
+
+
+def _manifest(project: LinkProject, result: LinkResult, path: str, text: str) -> None:
+    """Icons of a web application manifest."""
+    tokens: list[Token] = scan_tokens(text, "js", 1)
+    for number in range(len(tokens)):
+        if tokens[number].text == "src" and number + 2 < len(tokens) and tokens[number + 1].text == ":":
+            value: str = tokens[number + 2].text
+            add_reference(project, result, path, value, "USES_ASSET", tokens[number].line, "manifest src " + value)
+
+
+def analyze_links(project: LinkProject) -> LinkResult:
+    """Relations of the project. No source is executed and nothing is read from disk."""
+    result: LinkResult = LinkResult()
+    order: list[str] = []
+    for path in project.texts:
+        order.append(path)
+    order.sort()
+    scripts: list[str] = []
+    inline: list[InlineScript] = []
+    methods: list[NativeMethod] = []
+    symbols: list[NativeSymbol] = []
+    sheets: dict[str, list[str]] = {}
+    uses: list[ClassUse] = []
+    # First the declarations, because client calls are matched against every route.
+    for path in order:
+        kind: str = extension(path)
+        if kind in ["rs", "go"]:
+            language: str = "rust" if kind == "rs" else "go"
+            tokens: list[Token] = scan_tokens(project.texts[path], language, 1)
+            if kind == "rs":
+                if path.find("/tests/") < 0 and not path.startswith("tests/"):
+                    rust_routes(result, path, tokens)
+                rust_embeds(project, result, path, tokens)
+                native_symbols(symbols, path, tokens, True)
+            else:
+                go_routes(result, path, tokens)
+                go_embeds(project, result, path, tokens)
+        elif kind == "java":
+            declarations: list[Token] = scan_tokens(project.texts[path], "java", 1)
+            java_natives(methods, path, declarations)
+        elif kind in ["c", "cc", "cpp", "cxx", "h", "hpp"]:
+            definitions: list[Token] = scan_tokens(project.texts[path], "c", 1)
+            native_symbols(symbols, path, definitions, False)
+        elif kind in ["html", "htm", "svg"]:
+            words: list[str] = []
+            lines: list[int] = []
+            scan_html(project, result, path, project.texts[path], inline, words, lines)
+            uses.append(ClassUse(path, words, lines))
+        elif kind in ["css", "scss", "less"]:
+            classes: list[str] = []
+            scan_css(project, result, path, project.texts[path], 1, classes)
+            sheets[path] = classes
+        elif kind in ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"]:
+            if not path.endswith(".d.ts"):
+                scripts.append(path)
+        elif kind == "webmanifest" or path.endswith("manifest.json"):
+            _manifest(project, result, path, project.texts[path])
+    add_jni_edges(result, methods, symbols)
+    for path in scripts:
+        words: list[str] = []
+        lines: list[int] = []
+        tokens: list[Token] = scan_tokens(project.texts[path], "js", 1)
+        client_links(project, result, path, tokens, words, lines)
+        uses.append(ClassUse(path, words, lines))
+    for script in inline:
+        words: list[str] = []
+        lines: list[int] = []
+        tokens: list[Token] = scan_tokens(script.text, "js", script.line)
+        client_links(project, result, script.path, tokens, words, lines)
+    add_class_edges(project, result, sheets, uses)
+    return result
+
+
+def wants_text(path: str) -> bool:
+    """True when `analyze_links` reads the content of this path."""
+    if path.endswith("manifest.json") or path.endswith(".min.js") or path.endswith(".min.css"):
+        return path.endswith("manifest.json")
+    return extension(path) in ["rs", "go", "java", "c", "cc", "cpp", "cxx", "h", "hpp", "html", "htm", "svg", "css", "scss", "less",
+                               "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "webmanifest"]

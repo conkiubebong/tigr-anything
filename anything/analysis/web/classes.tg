@@ -1,0 +1,50 @@
+"""Relate static `class`/`className` words to the only style sheet of the same package that
+declares them. A class declared by several sheets, or by none, makes no edge."""
+
+from anything.analysis.link.model import LinkProject, LinkResult
+from anything.analysis.web.paths import parent
+
+
+class ClassUse:
+    source_path: str
+    names: list[str]
+    lines: list[int]
+
+    def __init__(self, source_path: str, names: list[str], lines: list[int]) -> None:
+        self.source_path = source_path
+        self.names = names
+        self.lines = lines
+
+
+def _package_of(project: LinkProject, path: str) -> str:
+    base: str = parent(path)
+    while base != "":
+        if base + "/package.json" in project.known:
+            return base
+        base = parent(base)
+    return ""
+
+
+def add_class_edges(project: LinkProject, result: LinkResult, sheets: dict[str, list[str]], uses: list[ClassUse]) -> None:
+    """`sheets` maps a style sheet path to the classes it declares."""
+    owner: dict[str, str] = {}
+    shared: set[str] = set()
+    for sheet in sheets:
+        package: str = _package_of(project, sheet)
+        for name in sheets[sheet]:
+            key: str = package + "\n" + name
+            if key in owner and owner[key] != sheet:
+                shared.add(key)
+            owner[key] = sheet
+    for use in uses:
+        package: str = _package_of(project, use.source_path)
+        document: bool = use.source_path.endswith(".html") or use.source_path.endswith(".htm")
+        for number in range(len(use.names)):
+            name: str = use.names[number]
+            key: str = package + "\n" + name
+            if key not in owner or key in shared:
+                continue
+            # a document only gets the styles it links
+            if document and use.source_path + "\n" + owner[key] + "\n\nIMPORTS" not in result.edge_index:
+                continue
+            result.add_edge(use.source_path, owner[key], "", "USES_ASSET", "inferred", use.lines[number], "class ." + name)

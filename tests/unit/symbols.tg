@@ -1,0 +1,208 @@
+"""Symbol extraction, IDs, context and JSON.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/symbols.tg -- <fixtures/symbols> <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.symbols.engine import list_symbols, symbol_context
+from anything.symbols.extract import extract_symbols
+from anything.symbols.model import FileSymbols, Symbol, SymbolContext, SymbolInventory
+from anything.symbols.report import context_report, list_report
+from anything.wire.json_wire import framed_object, utf8_bytes
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def equal(actual: str, expected: str, label: str) -> None:
+    check(actual == expected, label + ": got [" + actual + "] expected [" + expected + "]")
+
+
+def outline(inventory: SymbolInventory) -> str:
+    rows: list[str] = []
+    for symbol in inventory.symbols:
+        mark: str = "+" if symbol.visibility == "public" else ("-" if symbol.visibility == "private" else symbol.visibility)
+        rows.append(symbol.kind + " " + mark + symbol.id[symbol.id.find("::") + 2:] + " " + str(symbol.line) + "-" + str(symbol.end_line))
+    return "\n".join(rows)
+
+
+def pick(inventory: SymbolInventory, qualified: str) -> int:
+    for number in range(len(inventory.symbols)):
+        symbol: Symbol = inventory.symbols[number]
+        if symbol.id == symbol.path + "::" + qualified:
+            return number
+    raise ValueError("FAILED: missing " + qualified)
+
+
+def rust(fixtures: str) -> None:
+    found: SymbolInventory = list_symbols(fixtures, "sample.rs", "")
+    check(len(found.problems) == 0, "rust problems")
+    equal(outline(found), "\n".join([
+        "struct +Wallet 7-11",
+        "struct pub(crate)Unit 13-13",
+        "enum +State 15-15",
+        "trait +Ledger 17-20",
+        "method +Ledger::balance 18-18",
+        "method +Ledger::describe 19-19",
+        "method +Wallet::load 23-29",
+        "function -Wallet::load::helper 27-27",
+        "method +Wallet::raw 31-31",
+        "method +<Wallet as Display>::fmt 35-35",
+        "function +inner::pick 39-40",
+        "function +inner::pick#2 41-42"]), "rust outline")
+    load: Symbol = found.symbols[pick(found, "Wallet::load")]
+    equal(load.params, "&mut self, key: K", "rust params")
+    equal(load.returns, "Result<Option<T>, String>", "rust returns")
+    equal(load.generics, "<K>", "rust generics")
+    equal(load.receiver, "&mut self", "rust receiver")
+    equal(load.parent, "Wallet", "rust parent")
+    check(load.is_async and not load.is_unsafe and len(load.body_hash) == 16, "rust async")
+    check(found.symbols[pick(found, "Wallet::raw")].is_unsafe, "rust unsafe")
+    equal(found.symbols[pick(found, "Wallet")].generics, "<'a, T: Clone = u8>", "struct generics")
+    equal(found.symbols[pick(found, "Ledger::balance")].body_hash, "", "no body, no hash")
+    check("conditional-compilation" in found.symbols[pick(found, "inner::pick")].uncertain, "cfg marked")
+    check(len(found.notes) == 1, "macro_rules noted")
+
+
+def go(fixtures: str) -> None:
+    found: SymbolInventory = list_symbols(fixtures, "sample.go", "")
+    check(len(found.problems) == 0, "go problems")
+    equal(outline(found), "\n".join([
+        "struct +Stack 16-18",
+        "interface +Reader 21-24",
+        "method +Reader.Read 22-22",
+        "method +Reader.Close 23-23",
+        "method +Stack.Push 29-32",
+        "struct -Stack.Push.local 30-30",
+        "function +Map 34-36",
+        "function -shape 38-40",
+        "function -external 42-42"]), "go outline")
+    push: Symbol = found.symbols[pick(found, "Stack.Push")]
+    equal(push.receiver, "s *Stack[T]", "go receiver")
+    equal(push.parent, "Stack", "go parent")
+    made: Symbol = found.symbols[pick(found, "Map")]
+    equal(made.generics, "[K comparable, V any]", "go generics")
+    equal(made.params, "in map[K]V", "go params")
+    equal(made.returns, "(out []V, err error)", "go returns")
+    equal(found.symbols[pick(found, "shape")].returns, "struct{ x int }", "go struct result")
+    equal(found.symbols[pick(found, "external")].body_hash, "", "go external")
+
+
+def python(fixtures: str) -> None:
+    found: SymbolInventory = list_symbols(fixtures, "sample.py", "")
+    check(len(found.problems) == 0, "python problems")
+    equal(outline(found), "\n".join([
+        "enum +Color 13-14",
+        "interface +Reader 17-18",
+        "method +Reader.read 18-18",
+        "class +Box 21-41",
+        "method +Box.value 23-25",
+        "method +Box.value#2 27-29",
+        "method -Box._load 31-39",
+        "function -Box._load.inner 35-38",
+        "method +Box.__len__ 41-41",
+        "function +choose 45-46"]), "python outline")
+    load: Symbol = found.symbols[pick(found, "Box._load")]
+    check(load.is_async, "python async")
+    equal(load.returns, "dict[str, int]", "python returns")
+    equal(load.params, "self,\n        key: str = \")\",", "python params")
+    equal(found.symbols[pick(found, "choose")].generics, "[T]", "python generics")
+
+
+def tigr(fixtures: str) -> None:
+    found: SymbolInventory = list_symbols(fixtures, "sample.tg", "")
+    equal(outline(found), "\n".join([
+        "class +Counter 6-16",
+        "method +Counter.__init__ 10-11",
+        "method +Counter.add 13-16",
+        "function +GetTickCount 19-20",
+        "function -_hidden 23-24"]), "tigr outline")
+    filtered: SymbolInventory = list_symbols(fixtures, "sample.tg", "COUNTER.a")
+    check(len(filtered.symbols) == 1 and filtered.symbols[0].name == "add", "name filter")
+
+
+def hashes() -> None:
+    first: list[int] = utf8_bytes("def f():\n    return 1\n")
+    second: list[int] = utf8_bytes("\n\ndef f():\n    return 1\n\n# tail\n")
+    third: list[int] = utf8_bytes("def f():\n    return 2\n")
+    one: FileSymbols = extract_symbols("a.py", "python", first)
+    moved: FileSymbols = extract_symbols("a.py", "python", second)
+    other: FileSymbols = extract_symbols("a.py", "python", third)
+    equal(moved.symbols[0].body_hash, one.symbols[0].body_hash, "hash ignores position")
+    equal(moved.symbols[0].id, "a.py::f", "id ignores position")
+    check(other.symbols[0].body_hash != one.symbols[0].body_hash, "hash follows body")
+
+
+def rejected(language: str, source: str) -> None:
+    failed: bool = False
+    try:
+        data: list[int] = utf8_bytes(source)
+        extract_symbols("x", language, data)
+    except ValueError:
+        failed = True
+    check(failed, "accepted broken " + language + ": " + source)
+
+
+def refused(root: str, identifier: str) -> None:
+    failed: bool = False
+    try:
+        symbol_context(root, identifier, 100)
+    except ValueError:
+        failed = True
+    check(failed, "context accepted " + identifier)
+
+
+def project(fixtures: str, work: str) -> None:
+    found: SymbolInventory = list_symbols(fixtures, "", "")
+    check(found.files == 4 and len(found.symbols) == 36, "project totals " + str(found.files) + " " + str(len(found.symbols)))
+    page: str = list_report(found, 35, 10)
+    framed_object(page)
+    check("\"total\":36,\"next\":null" in page and "\"byLanguage\":{\"go\":9,\"python\":10,\"rust\":12,\"tigr\":5}" in page, page)
+    check("\"next\":2," in list_report(found, 0, 2), "next page")
+    context: SymbolContext = symbol_context(fixtures, "sample.tg::Counter.add", 4096)
+    check(context.source.startswith("def add(") and context.source.endswith("return self.total"), context.source)
+    check(len(context.imports) == 1 and context.imports[0].text == "from anything.symbols.model import Symbol", "imports")
+    framed_object(context_report(context))
+    cut: SymbolContext = symbol_context(fixtures, "sample.go::Map", 10)
+    check(cut.source == "func Map[K" and cut.omitted_imports == 1 and "\"truncated\":true" in context_report(cut), cut.source)
+    used: SymbolContext = symbol_context(fixtures, "sample.rs::<Wallet as Display>::fmt", 4096)
+    check(len(used.imports) == 2 and used.imports[1].text == "mod other;", "rust imports")
+    refused(fixtures, "sample.rs::nothing")
+    refused(fixtures, "../sample.rs::Wallet")
+    refused(fixtures, "C:/x.rs::Wallet")
+    refused(fixtures, "missing.rs::Wallet")
+    refused(fixtures, "sample.rs")
+    create_dir_all(work)
+    write_atomic(work + "/bad.rs", utf8_bytes("fn open() {"))
+    write_atomic(work + "/good.py", utf8_bytes("def xin_chào(tên: str = \"é\"):\n    return tên\n"))
+    mixed: SymbolInventory = list_symbols(work, "", "")
+    check(len(mixed.problems) == 1 and mixed.problems[0].path == "bad.rs" and len(mixed.symbols) == 1, "bad file reported")
+    wide: SymbolContext = symbol_context(work, "good.py::xin_chào", 11)
+    check(wide.source == "def xin_ch" and wide.symbol.params == "tên: str = \"é\"", "utf-8 boundary: " + wide.source)
+    remove_all(work)
+
+
+def main(args: list[str]) -> int:
+    fixtures: str = args[0]
+    work: str = args[1]
+    check(not exists(work), "work directory must not exist")
+    rust(fixtures)
+    go(fixtures)
+    python(fixtures)
+    tigr(fixtures)
+    hashes()
+    rejected("rust", "fn a() { \"open")
+    rejected("rust", "/* open")
+    rejected("go", "func a() {")
+    rejected("go", "package a\nfunc @P@Ready() {}\n")
+    rejected("python", "x = '''open")
+    rejected("tigr", "def f(:\n")
+    project(fixtures, work)
+    print("symbols: ok")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

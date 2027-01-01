@@ -1,0 +1,50 @@
+"""Add web and cross-language relations to a project graph. No source is executed.
+
+A declared route becomes an `endpoint` node with a `SERVED_BY` edge to the file that declares
+it, so a client `CALLS_API`/`USES_PROTOCOL` edge is reached by the impact of that file.
+A pair of files that already has an `IMPORTS` edge gets no second relation."""
+
+from anything.analysis.link.engine import analyze_links
+from anything.analysis.link.load import load_project
+from anything.analysis.link.model import LinkEdge, LinkEndpoint, LinkProject, LinkResult
+from anything.index.model import GraphNode, ProjectGraph
+from anything.scan.model import ScanInventory
+
+
+def _endpoint_node(graph: ProjectGraph, key: str, path: str, protocol: str, provenance: str) -> str:
+    """One node per route and declaring file."""
+    identity: str = "endpoint:" + key + " @" + path
+    graph.add_node(GraphNode(identity, "endpoint", key, path, "", protocol))
+    graph.add_edge(identity, "file:" + path, "SERVED_BY", provenance)
+    return identity
+
+
+def _imported(graph: ProjectGraph, source: str, target: str) -> bool:
+    for provenance in ["static", "inferred"]:
+        if source + "\n" + target + "\nIMPORTS\n" + provenance in graph.edge_keys:
+            return True
+    return False
+
+
+def add_link_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
+    """The `file:` nodes of `inventory` must already be in the graph."""
+    project: LinkProject = load_project(inventory, graph.link_errors)
+    result: LinkResult = analyze_links(project)
+    graph.link_unresolved = len(result.unresolved)
+    declared: dict[str, str] = {}
+    for endpoint in result.endpoints:
+        _endpoint_node(graph, endpoint.key, endpoint.source_path, endpoint.protocol, endpoint.provenance)
+        declared[endpoint.source_path + "\n" + endpoint.path] = endpoint.provenance
+    for edge in result.edges:
+        source: str = "file:" + edge.source_path
+        if edge.endpoint == "":
+            target: str = "file:" + edge.target_path
+            if not _imported(graph, source, target):
+                graph.add_edge(source, target, edge.kind, edge.provenance)
+            continue
+        # `* /path` stands for the several methods one file declares on a path.
+        path: str = edge.endpoint[edge.endpoint.find(" ") + 1:]
+        known: str = edge.target_path + "\n" + path
+        protocol: str = "ws" if edge.endpoint.startswith("WS ") else "http"
+        node: str = _endpoint_node(graph, edge.endpoint, edge.target_path, protocol, declared[known] if known in declared else "inferred")
+        graph.add_edge(source, node, edge.kind, edge.provenance)

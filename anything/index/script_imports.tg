@@ -1,0 +1,101 @@
+"""`IMPORTS` edges for Tigr, JavaScript and TypeScript. No source is executed."""
+
+import fs
+from anything.analysis.javascript.resolve import ScriptIndex, ScriptTarget, read_script_config
+from anything.analysis.javascript.scan import ScriptImports, scan_script
+from anything.analysis.tigr.resolve import TigrIndex, TigrTarget
+from anything.analysis.tigr.scan import TigrFacts, TigrImport, scan_tigr
+from anything.index.model import LanguageCoverage, ProjectGraph
+
+
+def _link(graph: ProjectGraph, coverage: LanguageCoverage, source: str, targets: list[str], provenance: str) -> None:
+    for target in targets:
+        if graph.add_edge("file:" + source, "file:" + target, "IMPORTS", provenance):
+            coverage.imports += 1
+
+
+def _read(graph: ProjectGraph, path: str) -> TigrFacts:
+    coverage: LanguageCoverage = graph.coverage["tigr"]
+    try:
+        return scan_tigr(fs.read_text(graph.root + "/" + path))
+    except ValueError as error:
+        coverage.errors.append(path + ": " + str(error))
+    except OSError as error:
+        coverage.errors.append(path + ": " + str(error))
+    return TigrFacts()
+
+
+def add_tigr_imports(graph: ProjectGraph, files: list[str], paths: list[str]) -> None:
+    """Link each Tigr file to the project files its imports name. `paths` is every file of
+    the graph, vendor modules included."""
+    coverage: LanguageCoverage = graph.coverage["tigr"]
+    index: TigrIndex = TigrIndex(paths)
+    facts: dict[str, TigrFacts] = {}
+    for path in files:
+        failures: int = len(coverage.errors)
+        facts[path] = _read(graph, path)
+        if len(coverage.errors) == failures:
+            coverage.analyzed += 1
+    for path in files:
+        for wanted in facts[path].imports:
+            # `from . import name` names modules, not members.
+            if wanted.from_import and wanted.module.replace(".", "") == "":
+                for name in wanted.names:
+                    sibling: TigrTarget = index.resolve(path, wanted.module + name)
+                    if len(sibling.paths) == 0:
+                        coverage.unresolved += 1
+                    _link(graph, coverage, path, sibling.paths, sibling.provenance)
+                continue
+            target: TigrTarget = index.resolve(path, wanted.module)
+            if len(target.paths) == 0:
+                coverage.unresolved += 1
+                continue
+            _link(graph, coverage, path, target.paths, target.provenance)
+            if not wanted.from_import:
+                continue
+            # A name the package initializer does not bind is its child module.
+            for package in target.paths:
+                if not package.endswith("__init__.tg"):
+                    continue
+                if package not in facts:
+                    facts[package] = _read(graph, package)
+                folder: str = package[:package.rfind("/")] if "/" in package else ""
+                for name in wanted.names:
+                    if name in facts[package].declared:
+                        continue
+                    child: str = index.find_in(folder, name)
+                    if child != "":
+                        _link(graph, coverage, path, [child], target.provenance)
+
+
+def add_script_imports(graph: ProjectGraph, files: list[str], languages: list[str], configs: list[str], paths: list[str]) -> None:
+    """Link each JavaScript or TypeScript file to the project files it imports, styles and
+    assets included. `languages` matches `files`; `configs` are the `tsconfig`/`jsconfig` files."""
+    index: ScriptIndex = ScriptIndex(paths)
+    for path in configs:
+        try:
+            folder: str = path[:path.rfind("/")] if "/" in path else ""
+            index.add_config(path, read_script_config(fs.read_text(graph.root + "/" + path), folder))
+        except ValueError as error:
+            graph.coverage[languages[0]].errors.append(path + ": " + str(error))
+        except OSError as error:
+            graph.coverage[languages[0]].errors.append(path + ": " + str(error))
+    index.inherit()
+    for number in range(len(files)):
+        path: str = files[number]
+        coverage: LanguageCoverage = graph.coverage[languages[number]]
+        try:
+            found: ScriptImports = scan_script(fs.read_text(graph.root + "/" + path))
+        except ValueError as error:
+            coverage.errors.append(path + ": " + str(error))
+            continue
+        except OSError as error:
+            coverage.errors.append(path + ": " + str(error))
+            continue
+        coverage.analyzed += 1
+        coverage.dynamic += found.dynamic
+        for specifier in found.specifiers:
+            target: ScriptTarget = index.resolve(path, specifier)
+            if len(target.paths) == 0:
+                coverage.unresolved += 1
+            _link(graph, coverage, path, target.paths, target.provenance)

@@ -1,6 +1,6 @@
 """Project graph nodes, edges, provenance, coverage and JSONL records.
 
-daomai run --path . --path anything/scan/windows tests/unit/graph_index.tg -- <work-dir>
+daomai run --path . --path modules --path anything/scan/windows tests/unit/graph_index.tg -- <work-dir>
 Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
 
 import sys
@@ -74,18 +74,42 @@ def relations(graph: ProjectGraph) -> None:
     check(has(graph, "file:crate/src/one.rs", "file:crate/src/two.rs", "IMPORTS", "inferred"), "rust use")
     for edge in graph.edges:
         check(edge.provenance != "verified", "nothing is verified")
-        check(edge.source != "file:vendor/x.py" and edge.source != "file:app.tg", "vendor and tigr have no imports")
+        check(edge.source != "file:vendor/x.py" and edge.source != "file:app.tg", "vendor and unresolved have no imports")
 
 
 def coverage(graph: ProjectGraph) -> None:
     check(graph.coverage["go"].analyzed == 3 and graph.coverage["go"].unresolved == 1, "go coverage")
     check(graph.coverage["rust"].files == 4 and graph.coverage["rust"].analyzed == 3, "rust coverage")
     check(graph.coverage["python"].analyzed == 3, "python coverage")
-    check(graph.coverage["tigr"].analyzed == 0, "tigr coverage")
+    check(graph.coverage["tigr"].analyzed == 1 and graph.coverage["tigr"].unresolved == 1, "tigr coverage")
     summary: str = "{" + graph_summary(graph) + "}"
     framed_object(summary)
-    check("\"noImportEdges\":[\"tigr\"]" in summary, "languages without edges are named: " + summary)
+    check("\"noImportEdges\":[]" in summary, "every language was analyzed: " + summary)
     check("\"language\":\"rust\",\"status\":\"partial\"" in summary, "partial language")
+
+
+def link_relations() -> None:
+    graph: ProjectGraph = build_graph(scan_project("tests/fixtures/links", ScanOptions()))
+    app: str = "file:web/src/app.tsx"
+    main: str = "file:server/src/main.rs"
+    route: str = "endpoint:GET /api/items @server/src/main.rs"
+    check(kind_of(graph, route) == "endpoint", "endpoint node")
+    check(has(graph, route, main, "SERVED_BY", "static"), "served by")
+    check(has(graph, app, route, "CALLS_API", "static"), "client calls endpoint")
+    check(has(graph, app, "endpoint:WS /ws/feed @server/src/main.rs", "USES_PROTOCOL", "inferred"), "websocket")
+    check(has(graph, "file:native/java/org/sample/Engine.java", "file:native/jni/engine.c", "BINDS_FFI", "static"), "jni")
+    check(has(graph, main, "file:server/assets/hello.txt", "USES_ASSET", "static"), "embedded file")
+    check(has(graph, "file:web/src/style.css", "file:web/src/theme.css", "IMPORTS", "static"), "css import")
+    pairs: set[str] = set()
+    for edge in graph.edges:
+        if edge.kind == "IMPORTS":
+            check(edge.source + " " + edge.target not in pairs, "one IMPORTS edge per pair: " + edge.source)
+            pairs.add(edge.source + " " + edge.target)
+    for edge in graph.edges:
+        if edge.kind != "IMPORTS" and edge.kind != "CONTAINS":
+            check(edge.source + " " + edge.target not in pairs, "relation repeats an import: " + edge.source + " " + edge.target)
+    check(graph.link_unresolved > 0 and len(graph.link_errors) == 0, "link coverage")
+    check("\"linkUnresolved\":" in graph_summary(graph), "links in the report")
 
 
 def records() -> None:
@@ -95,11 +119,53 @@ def records() -> None:
     check(edge_line(edge) == "{\"type\":\"edge\",\"source\":\"a\",\"target\":\"b\",\"kind\":\"IMPORTS\",\"provenance\":\"static\"}", edge_line(edge))
 
 
+def imports_of(graph: ProjectGraph, source: str) -> list[str]:
+    found: list[str] = []
+    for edge in graph.edges:
+        if edge.kind == "IMPORTS" and edge.source == "file:" + source:
+            found.append(edge.target[5:] + " " + edge.provenance)
+    found.sort()
+    return found
+
+
+# Lists are bound to names: DaoMai 0.2.71 leaks a temporary list argument of `same`.
+def same(found: list[str], wanted: list[str], label: str) -> None:
+    wanted.sort()
+    check("|".join(found) == "|".join(wanted), label + ": " + "|".join(found))
+
+
+def tigr_imports() -> None:
+    graph: ProjectGraph = build_graph(scan_project("tests/fixtures/tigr_project", ScanOptions()))
+    wanted_1: list[str] = ["tg_util.tg static", "tg_pkg/__init__.tg static", "tg_pkg/tg_child.tg static", "host/linux/tg_host.tg inferred", "host/windows/tg_host.tg inferred", "module/tg_installed/__init__.tg static", "lib/tg_extra.tg inferred"]
+    found_1: list[str] = imports_of(graph, "tg_app.tg")
+    same(found_1, wanted_1, "tigr imports")
+    wanted_2: list[str] = ["tg_pkg/tg_child.tg static", "tg_util.tg static"]
+    found_2: list[str] = imports_of(graph, "tg_pkg/tg_peer.tg")
+    same(found_2, wanted_2, "tigr relative imports")
+    # sys, fs and tg_missing name no project file.
+    check(graph.coverage["tigr"].unresolved == 3, "tigr unresolved")
+    check(len(graph.coverage["tigr"].errors) == 0, "tigr errors")
+
+
+def script_imports() -> None:
+    graph: ProjectGraph = build_graph(scan_project("tests/fixtures/js_project", ScanOptions()))
+    wanted_3: list[str] = ["src/types.ts static", "src/util.ts inferred", "src/style.css static", "src/logo.svg static", "src/both.js inferred", "src/both.ts inferred", "src/dir/index.ts static", "src/deep/z.ts static", "src/tpl.js static", "src/lazy.tsx static"]
+    found_3: list[str] = imports_of(graph, "src/main.tsx")
+    same(found_3, wanted_3, "script imports")
+    check(graph.coverage["tsx"].unresolved == 1, "only the package is unresolved")
+    check(graph.coverage["tsx"].dynamic == 2, "computed specifiers are reported")
+    check("\"dynamic\":2" in graph_summary(graph), "dynamic in the report")
+
+
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
         fixture(work + "/project")
         records()
+        for round in range(20):
+            tigr_imports()
+            script_imports()
+            link_relations()
         first: str = ""
         for round in range(20):
             graph: ProjectGraph = build_graph(scan_project(work + "/project", ScanOptions()))

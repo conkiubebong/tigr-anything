@@ -1,0 +1,121 @@
+"""Public records of lexical symbol extraction. Pure data with no file access."""
+
+
+class Symbol:
+    """One declaration as written. `path` is relative to the root with `/` separators,
+    `line`/`end_line` are 1-based and include attributes and decorators, `start`/`end` are byte
+    offsets of the same span. `kind` is function, method, class, struct, enum, trait or
+    interface. `params`, `returns`, `generics` and `receiver` are the source text, "" when
+    absent. `visibility` is public, private or the written Rust restriction such as
+    `pub(crate)`. `body_hash` is XXH64 of the body bytes, "" without a body.
+    `uncertain` names what this lexical reading cannot prove."""
+    id: str
+    language: str
+    path: str
+    name: str
+    qualified: str
+    kind: str
+    parent: str
+    line: int
+    end_line: int
+    start: int
+    end: int
+    params: str
+    returns: str
+    generics: str
+    receiver: str
+    visibility: str
+    is_async: bool
+    is_unsafe: bool
+    body_hash: str
+    uncertain: list[str]
+
+    def __init__(self, language: str, name: str, kind: str) -> None:
+        """A declaration with nothing located yet."""
+        self.id = ""
+        self.language = language
+        self.path = ""
+        self.name = name
+        self.qualified = name
+        self.kind = kind
+        self.parent = ""
+        self.line = 0
+        self.end_line = 0
+        self.start = 0
+        self.end = 0
+        self.params = ""
+        self.returns = ""
+        self.generics = ""
+        self.receiver = ""
+        self.visibility = "private"
+        self.is_async = False
+        self.is_unsafe = False
+        self.body_hash = ""
+        self.uncertain = []
+
+
+class SymbolImport:
+    """One import statement as written and its first line."""
+    line: int
+    text: str
+
+    def __init__(self, line: int, text: str) -> None:
+        self.line = line
+        self.text = text
+
+
+class FileSymbols:
+    """Symbols and imports of one file, both in source order. `notes` lists parts of the file
+    that were deliberately not read as declarations."""
+    symbols: list[Symbol]
+    imports: list[SymbolImport]
+    notes: list[str]
+
+    def __init__(self) -> None:
+        self.symbols = []
+        self.imports = []
+        self.notes = []
+
+
+class SymbolProblem:
+    """A file that could not be analyzed, and why. Also used for file notes."""
+    path: str
+    error: str
+
+    def __init__(self, path: str, error: str) -> None:
+        self.path = path
+        self.error = error
+
+
+class SymbolInventory:
+    """Symbols of a project, ordered by path then position."""
+    root: str
+    files: int
+    symbols: list[Symbol]
+    problems: list[SymbolProblem]
+    notes: list[SymbolProblem]
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.files = 0
+        self.symbols = []
+        self.problems = []
+        self.notes = []
+
+
+class SymbolContext:
+    """One symbol with its source text and the imports of its file."""
+    root: str
+    symbol: Symbol
+    source: str
+    source_bytes: int
+    imports: list[SymbolImport]
+    omitted_imports: int
+
+    def __init__(self, root: str, symbol: Symbol) -> None:
+        self.root = root
+        self.symbol = symbol
+        self.source = ""
+        self.source_bytes = 0
+        self.imports = []
+        self.omitted_imports = 0

@@ -103,15 +103,35 @@ Tigr programs call `anything.scan.engine.scan_project(root, options)` and receiv
 | `file:<path>` | `file`, or `asset` for assets and binaries | `status` holds the scan kind, `hash` the XXH64 |
 | `package:<dir>` | `package` | a Go package (`.` for the root); `CONTAINS` its non-test files |
 
-`IMPORTS` edges exist for three languages:
+`IMPORTS` edges:
 
 | Language | Edge | Provenance |
 | --- | --- | --- |
 | Go | file to package, for import paths under the nearest `go.mod` module | `static` (`inferred` from a test to its own package) |
 | Python | file to file, resolved from the project root; test files only as importers | `inferred` |
 | Rust | file to file, for crates with `src/lib.rs` or `src/main.rs` | `inferred` |
+| Tigr | file to file, following the module loader; several candidates (host files chosen with `--path`) give one edge each | `static`, or `inferred` when ambiguous |
+| JavaScript, TypeScript | relative specifiers and `tsconfig` aliases, including CSS and assets; `package.json` `exports` and bundler aliases are not read | `static`, or `inferred` when ambiguous |
 
-No edge is ever `verified`. Tigr, C, C++, JavaScript and the other languages get file nodes only; the report names them in `noImportEdges` and counts per language what was analyzed, unresolved or failed. A missing edge therefore does not prove that a change is safe. Vendor files are listed but not analyzed, and build output is only counted. The Rust analyzer limits (256 files, 65,536 characters each) apply per crate, and Python packages under a `src/` layout stay unresolved.
+Cross-language edges:
+
+| Edge | Meaning |
+| --- | --- |
+| `CALLS_API`, `USES_PROTOCOL` | `fetch` or WebSocket use in JavaScript and TypeScript to an `endpoint` node |
+| `SERVED_BY` | `endpoint` to the file that declares the Rust or Go route (not the handler file) |
+| `USES_ASSET` | HTML and CSS references, embedded resources, and CSS class use (guessed by name) |
+| `BINDS_FFI` | JNI between Java and C or Rust |
+
+No edge is ever `verified`. C, C++ and other languages have no import edges; the report names them in `noImportEdges` and lists what stayed unresolved. A missing edge therefore does not prove that a change is safe. Vendor files are listed but not analyzed, and build output is only counted. The Rust analyzer limits (256 files, 65,536 characters each) apply per crate, and Python packages under a `src/` layout stay unresolved.
+
+### List functions and types
+
+```sh
+./tigr-anything symbols list /workspace/project --name parse --limit 20
+./tigr-anything symbols context /workspace/project 'src/util.py::parse' --max-bytes 8192
+```
+
+`symbols` reads functions, methods and types from Tigr, Python, Rust and Go source without running it, and prints `tigr-anything/symbols@1` JSON. `context` returns one symbol's source with the file's imports. The analysis is lexical: it does not expand macros, evaluate `cfg`, or report callers and callees. A repeated name gets a `#2` suffix, so that ID changes if an earlier duplicate is added. Files above 4 MB are not read.
 
 ### Plan a Cargo workspace port
 

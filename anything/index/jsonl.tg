@@ -65,6 +65,7 @@ def _language(coverage: LanguageCoverage) -> str:
     text: str = "{\"language\":" + json_string(coverage.language) + ",\"status\":" + json_string(status)
     text += ",\"files\":" + str(coverage.files) + ",\"analyzed\":" + str(coverage.analyzed)
     text += ",\"imports\":" + str(coverage.imports) + ",\"unresolved\":" + str(coverage.unresolved)
+    text += ",\"dynamic\":" + str(coverage.dynamic)
     return text + ",\"errorCount\":" + str(len(coverage.errors)) + ",\"errors\":[" + ",".join(errors) + "]}"
 
 
@@ -92,4 +93,5 @@ def graph_summary(graph: ProjectGraph) -> str:
     text += ",\"nodeKinds\":" + _counts(node_kinds) + ",\"edgeKinds\":" + _counts(edge_kinds)
     text += ",\"provenance\":" + _counts(provenance)
     text += ",\"omittedBuildOutput\":" + str(graph.omitted_build_output)
+    text += ",\"linkUnresolved\":" + str(graph.link_unresolved) + ",\"linkErrors\":" + str(len(graph.link_errors))
     return text + ",\"noImportEdges\":[" + ",".join(missing) + "],\"languages\":[" + ",".join(languages) + "]"
