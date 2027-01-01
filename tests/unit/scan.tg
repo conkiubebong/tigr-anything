@@ -216,6 +216,35 @@ def incremental(work: str) -> None:
         del error
 
 
+def secrets(work: str) -> None:
+    """Fake secrets made here: listed by name, never opened."""
+    root: str = work + "/secret-project"
+    closed: list[str] = ["secrets/run", "secrets/pic.png", "deploy/Secrets/go.mod", ".env", "app/.env.local", "prod.env", "tls.pem",
+                         "tls.KEY", "store.p12", "store.jks", "release.keystore", "id_rsa", "credentials", "config/secrets.yaml",
+                         "gcp_private_key.json", "vendor/x/server.key"]
+    for path in closed:
+        put(root, path, utf8_bytes("#!/bin/sh\n# @generated fake-value\n"))
+    open: list[str] = ["secrets.go", "credentials.py", "private_key.rs", "id_rsa.pub", "env.sh", "keys.txt"]
+    for path in open:
+        put(root, path, utf8_bytes("x\n"))
+    options: ScanOptions = ScanOptions()
+    options.state_dir = work + "/secret-state"
+    for turn in range(3):
+        options.verify = turn == 2
+        inventory: ScanInventory = scan_project(root, options)
+        check(len(inventory.files) == len(closed) + len(open), "secret tree count")
+        check(inventory.rehashed == (0 if turn == 1 else len(open)), "secrets never read")
+        for path in closed:
+            number: int = find(inventory, path)
+            check(number >= 0, "secret not listed " + path)
+            file: ScanFile = inventory.files[number]
+            check(file.kind == "sensitive" and file.support == "unsupported" and file.note == "not read: sensitive", "secret kind " + path)
+            check(file.hash == "" and file.content_language == "" and not file.generated_marker and file.image_format == "", "secret content " + path)
+        for path in open:
+            check(inventory.files[find(inventory, path)].kind != "sensitive" and inventory.files[find(inventory, path)].hash != "", "source taken as secret " + path)
+        check("\"sensitive\":{\"files\":" + str(len(closed)) in scan_report(inventory, 0, 0), "secrets counted")
+
+
 def main() -> int:
     count: int = len(sys.argv)
     source: str = sys.argv[count - 2]
@@ -227,6 +256,7 @@ def main() -> int:
     rules()
     fixtures(source)
     incremental(work)
+    secrets(work)
     remove_all(work)
     print("Scan tests passed")
     return 0

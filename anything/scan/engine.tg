@@ -8,7 +8,7 @@ from scan_host import absolute, create_dir_all, exists, is_dir, lstat, path_key,
 from scan_host import DirEntry, FileInfo
 from xxhash import Xxh64, u64_hex
 from anything.scan.model import ScanFile, ScanInventory, ScanOptions, ScanSkip
-from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, name_language, shebang_language, support_level
+from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, name_language, shebang_language, support_level, is_sensitive
 from anything.scan.image import ImageSize, image_size
 from anything.scan.index import ScanIndex, decode_index, encode_index, index_row
 
@@ -83,8 +83,8 @@ def _load_index(path: str, root: str, inventory: ScanInventory) -> list[ScanFile
 
 def scan_project(root: str, options: ScanOptions) -> ScanInventory:
     """Inventory every file under `root`. Links are never followed, version control
-    directories are skipped, and vendor or build output files are listed without reading
-    their content. Writes only `options.state_dir`, when set.
+    directories are skipped, and vendor, build output and `is_sensitive` files are listed
+    without reading their content. Writes only `options.state_dir`, when set.
     Raise ValueError when `root` is not a directory or a limit is out of range, and
     FsError when the state directory cannot be written."""
     if root == "" or not is_dir(root):
@@ -108,8 +108,11 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
     for number in range(len(previous)):
         known[previous[number].path] = number
         seen.append(False)
-    # Prefixes whose previous entries cannot be checked this time.
+    # Directory prefixes whose previous entries cannot be checked this time. A single file
+    # over a limit only clears its `seen` flag and is marked in `kept`: a list of them would
+    # make the pass over the previous entries quadratic.
     hidden: list[str] = []
+    kept: dict[int, bool] = {}
     extensions: dict[str, str] = extension_languages()
     directories: list[str] = [""]
     zones: list[str] = [""]
@@ -157,7 +160,7 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
                     inventory.omitted_files += 1
                     if before >= 0:
                         seen[before] = False
-                        hidden.append(path)
+                        kept[before] = True
                     continue
                 full: str = _join(full_root, path)
                 file: ScanFile = ScanFile(path, 0, 0)
@@ -170,23 +173,26 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
                     inventory.skipped.append(ScanSkip(path, "unreadable"))
                     if before >= 0:
                         seen[before] = False
-                        hidden.append(path)
+                        kept[before] = True
                     continue
                 language: str = name_language(path, extensions)
                 oversize: bool = file.size > options.max_file_bytes
-                wanted: bool = zone == "" and not oversize
-                if zone == "" and oversize:
+                sensitive: bool = is_sensitive(path)
+                # Why the content stays closed; "" for a file that may be read.
+                area: str = "sensitive" if sensitive else zone
+                wanted: bool = area == "" and not oversize
+                if area == "" and oversize:
                     inventory.oversize_files += 1
                     file.note = "not hashed: over max-file-bytes"
-                elif zone != "":
-                    file.note = "not read: " + zone
+                elif area != "":
+                    file.note = "not read: " + area
                 reused: bool = False
                 if before >= 0 and not options.verify and previous[before].size == file.size and previous[before].mtime_ns == file.mtime_ns:
-                    if zone != "" or (wanted and previous[before].hash != ""):
+                    if area != "" or (wanted and previous[before].hash != ""):
                         reused = True
                         if wanted:
                             _copy_facts(previous[before], file)
-                if not reused and zone == "":
+                if not reused and area == "":
                     try:
                         _read_content(full, file, language, wanted)
                         if wanted:
@@ -208,8 +214,8 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
                 if language == "":
                     language = file.content_language if file.content_language != "" else "unsupported"
                 file.language = language
-                file.kind = file_kind(path, language, zone, file.generated_marker, file.binary_content)
-                file.support = support_level(path, language)
+                file.kind = file_kind(path, language, area, file.generated_marker, file.binary_content)
+                file.support = "unsupported" if sensitive else support_level(path, language)
                 found.append(file)
         number: int = len(child_dirs) - 1
         while number >= 0:
@@ -238,11 +244,14 @@ def scan_project(root: str, options: ScanOptions) -> ScanInventory:
     for number in range(len(previous)):
         if seen[number]:
             continue
-        unchecked: bool = False
+        unchecked: bool = number in kept
         for prefix in hidden:
-            if previous[number].path == prefix or prefix == "" or (prefix.endswith("/") and previous[number].path.startswith(prefix)):
+            if prefix == "" or previous[number].path.startswith(prefix):
                 unchecked = True
         if unchecked:
+            # An index written before the name counted as a secret may still hold its hash.
+            if is_sensitive(previous[number].path):
+                previous[number].hash = ""
             rows.append(index_row(previous[number]))
         else:
             inventory.removed.append(previous[number].path)

@@ -25,6 +25,31 @@ def extension_of(name: str) -> str:
     return name[dot + 1:].lower()
 
 
+def is_sensitive(path: str) -> bool:
+    """True when the relative `/` path names a secret: a key, key store, environment or
+    credential file, or anything under a secrets directory. Decided from the name alone, so
+    the content never has to be opened."""
+    parts: list[str] = path.lower().split("/")
+    for index in range(len(parts) - 1):
+        if parts[index] in ["secrets", ".secrets", ".ssh", ".gnupg", ".aws"]:
+            return True
+    name: str = parts[len(parts) - 1]
+    if name == ".env" or name.startswith(".env.") or name.endswith(".env"):
+        return True
+    for ending in [".key", ".pem", ".p12", ".pfx", ".p8", ".pk8", ".jks", ".keystore", ".ppk", ".kdbx"]:
+        if name.endswith(ending):
+            return True
+    if name in ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".netrc", "_netrc", ".pypirc", ".htpasswd", ".git-credentials"]:
+        return True
+    extension: str = extension_of(name)
+    if extension not in ["", "json", "yaml", "yml", "toml", "ini", "cfg", "conf", "txt", "asc", "der"]:
+        return False
+    stem: str = name if extension == "" else name[:len(name) - len(extension) - 1]
+    if stem in ["credentials", "secrets", "secret"]:
+        return True
+    return "private_key" in stem or "private-key" in stem or "privatekey" in stem
+
+
 def _manifest_language(path: str, name: str) -> str:
     if name == "cargo.toml" or name == "cargo.lock":
         return "cargo"
@@ -170,7 +195,8 @@ def directory_zone(name: str, siblings: dict[str, bool]) -> str:
 
 
 def file_kind(path: str, language: str, zone: str, generated_marker: bool, binary_content: bool) -> str:
-    """One of source, config, build, asset, binary, generated, vendor, build-output, test, fixture."""
+    """One of source, config, build, asset, binary, generated, vendor, build-output, test, fixture,
+    or `zone` itself when the caller already knows it (`sensitive` included)."""
     if zone != "":
         return zone
     parts: list[str] = path.lower().split("/")

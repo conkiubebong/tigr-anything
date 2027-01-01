@@ -91,7 +91,7 @@ def scan_report(inventory: ScanInventory, offset: int, limit: int) -> str:
     text += ",\"byKind\":" + _totals(kinds, sizes)
     text += ",\"byLanguage\":" + _totals(languages, sizes)
     text += ",\"bySupport\":" + _totals(supports, sizes)
-    text += ",\"rules\":[\".git, .hg and .svn are skipped\",\"links and junctions are not followed\",\"vendor and build-output files are listed but not read\"]"
+    text += ",\"rules\":[\".git, .hg and .svn are skipped\",\"links and junctions are not followed\",\"vendor and build-output files are listed but not read\",\"sensitive files are listed by name, never read or hashed\"]"
     text += ",\"skippedCount\":" + str(len(inventory.skipped)) + ",\"skipped\":[" + ",".join(skipped) + "]"
     if inventory.index_status == "none":
         text += ",\"incremental\":null"
