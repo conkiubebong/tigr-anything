@@ -62,6 +62,8 @@ class ProjectGraph:
     coverage: dict[str, LanguageCoverage]
     omitted_build_output: int
     link_unresolved: int
+    ffi_declarations: int
+    ffi_bound: int
     link_errors: list[str]
     calls_unresolved: int
     node_keys: set[str]
@@ -74,6 +76,8 @@ class ProjectGraph:
         self.coverage = {}
         self.omitted_build_output = 0
         self.link_unresolved = 0
+        self.ffi_declarations = 0
+        self.ffi_bound = 0
         self.link_errors = []
         self.calls_unresolved = 0
         self.node_keys = set()

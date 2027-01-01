@@ -118,6 +118,9 @@ def kotlin() -> None:
     has(result, "app/Top.kt", "jni/lib.cpp", "", "BINDS_FFI", "static")
     for item in result.unresolved:
         check(False, "unresolved " + item.evidence + " " + item.reason)
+    # Eight declarations share three file pairs: an edge count is not a declaration count.
+    bound: str = str(result.ffi_bound) + "/" + str(result.ffi_declarations)
+    check(bound == "8/8" and len(result.edges) == 3, "JNI counts " + bound + " " + str(len(result.edges)))
 
 
 def main() -> None:

@@ -64,15 +64,20 @@ class LinkUnresolved:
 
 class LinkResult:
     """Edges without duplicates (one per source, target, endpoint and kind; `static` wins),
-    the declared endpoints, and what could not be resolved."""
+    the declared endpoints, and what could not be resolved. An edge joins two files, so the
+    JNI declarations are counted on their own: `ffi_bound` of `ffi_declarations`."""
     edges: list[LinkEdge]
     endpoints: list[LinkEndpoint]
     unresolved: list[LinkUnresolved]
     edge_index: dict[str, int]
     unresolved_keys: set[str]
     endpoint_keys: set[str]
+    ffi_declarations: int
+    ffi_bound: int
 
     def __init__(self) -> None:
+        self.ffi_declarations = 0
+        self.ffi_bound = 0
         self.edges = []
         self.endpoints = []
         self.unresolved = []

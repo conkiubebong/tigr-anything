@@ -2,6 +2,10 @@
 
 import fs
 from scan_host import FsError, read_range
+from anything.analysis.clike.model import ImportEdges
+from anything.analysis.cpp.imports import CppIndex
+from anything.analysis.csharp.imports import CsharpIndex
+from anything.analysis.jvm.imports import JvmIndex
 from anything.analysis.go.scan import go_module_path
 from anything.analysis.javascript.resolve import ScriptIndex, ScriptTarget, read_script_config
 from anything.analysis.tigr.resolve import TigrIndex, TigrTarget
@@ -374,15 +378,52 @@ def crate_names(text: str) -> list[str]:
 
 
 class ImportTables:
-    """The bindings of every file and what Rust paths written in code need."""
+    """The bindings of every file and what Rust paths written in code need. `visible` holds
+    the provenance of "<file>\n<file it sees>" for Java, Kotlin, C#, C and C++."""
     table: Imports
     crates: _Crates
     files: set[str]
+    visible: dict[str, str]
 
     def __init__(self) -> None:
         self.table = Imports()
         self.crates = _Crates()
         self.files = set()
+        self.visible = {}
+
+
+def _visible(project: CallProject, paths: list[str], result: ImportTables) -> None:
+    """Which project files each Java, Kotlin, C#, C and C++ file sees, from the import
+    analyzers of those languages. `new Foo()` names no file by itself."""
+    jvm: JvmIndex = JvmIndex()
+    cs: CsharpIndex = CsharpIndex()
+    cpp: CppIndex = CppIndex(paths)
+    for source in project.files:
+        if source.family != "jvm" and source.family != "csharp" and source.family != "cpp":
+            continue
+        try:
+            # A released file is read again.
+            data: list[int] = source.data
+            if len(data) == 0 and source.size > 0:
+                data = read_range(project.root + "/" + source.path, 0, source.size + 1)
+            if len(data) != source.size:
+                continue
+            if source.family == "jvm":
+                jvm.add(source.path, data, source.language)
+            elif source.family == "csharp":
+                cs.add(source.path, data)
+            else:
+                cpp.add(source.path, data, source.language)
+        except ValueError as error:
+            project.problems.append(source.path + ": " + str(error))
+        except FsError as failure:
+            project.problems.append(source.path + ": " + failure.text)
+    edges: ImportEdges = ImportEdges()
+    jvm.link(edges)
+    cs.link(edges)
+    cpp.link(edges)
+    for number in range(len(edges.sources)):
+        result.visible[edges.sources[number] + "\n" + edges.targets[number]] = edges.provenance[number]
 
 
 def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -> ImportTables:
@@ -420,6 +461,7 @@ def read_imports(project: CallProject, paths: list[str], manifests: list[str]) -
             if directory not in result.table.go_dirs:
                 result.table.go_dirs[directory] = []
             result.table.go_dirs[directory].append(source.path)
+    _visible(project, paths, result)
     for source in project.files:
         # Rust reads no source text; the others do, so a released file is read again.
         released: bool = source.family in ["script", "go", "python", "tigr"] and len(source.tokens.data) == 0 and source.size > 0

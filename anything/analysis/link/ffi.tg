@@ -281,9 +281,11 @@ def add_jni_edges(result: LinkResult, methods: list[NativeMethod], symbols: list
             matches = _matches(method, method.other, symbols, loose)
             loose[0] = True
         evidence: str = "native " + method.owner + "." + method.name
+        result.ffi_declarations += 1
         if len(matches) == 0:
             result.add_unresolved(method.path, method.line, evidence, "no native implementation")
             continue
+        result.ffi_bound += 1
         provenance: str = "inferred" if loose[0] or len(matches) > 1 else "static"
         for number in matches:
             used.add(number)

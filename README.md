@@ -121,7 +121,7 @@ Cross-language edges:
 | `CALLS_API`, `USES_PROTOCOL` | `fetch` or WebSocket use in JavaScript and TypeScript to an `endpoint` node |
 | `SERVED_BY` | `endpoint` to the file that declares the Rust or Go route (not the handler file) |
 | `USES_ASSET` | HTML and CSS references, embedded resources, and CSS class use (guessed by name) |
-| `BINDS_FFI` | JNI between Java and C or Rust |
+| `BINDS_FFI` | JNI from Java `native` and Kotlin `external` declarations to C, C++, Rust or cgo, one edge per pair of files; `ffiBound` of `ffiDeclarations` in the report counts the declarations |
 
 No edge is ever `verified`. C, C++ and other languages have no import edges; the report names them in `noImportEdges` and lists what stayed unresolved. A missing edge therefore does not prove that a change is safe. Vendor files are listed but not analyzed, and build output is only counted. The Rust analyzer limits (256 files, 65,536 characters each) apply per crate, and Python packages under a `src/` layout stay unresolved.
 
@@ -136,7 +136,7 @@ No edge is ever `verified`. C, C++ and other languages have no import edges; the
 
 ### Port cards
 
-`card plan|show|status|mark|match|callers|callees|calls|measure` orders functions from the leaves up and gives a small card for each one: signature, visible reads and writes, errors and callees, then source on demand. `match ORIGINAL PORT` pairs original symbols with Tigr symbols; a name match is only a candidate. A card becomes `verified` only when two recordings match, and a source change cancels it. Calls are found from the text: functions passed as values, macros and dynamic calls have no edge, and unresolved calls are listed. `graph build` adds the `CALLS` edges.
+`card plan|show|status|mark|match|callers|callees|calls|measure` orders functions from the leaves up and gives a small card for each one: signature, visible reads and writes, errors and callees, then source on demand. `match ORIGINAL PORT` pairs original symbols with Tigr symbols; a name match is only a candidate. A card becomes `verified` only when two recordings match, and a source change cancels it. Calls are found from the text: functions passed as values, macros and dynamic calls have no edge, and unresolved calls are listed. In Java, Kotlin, C# and C++, `new Foo()` (and `Foo()` where `new` is not written) reaches the constructor or type of another file that the caller imports or includes; a project type the file does not see stays unresolved. `graph build` adds the `CALLS` edges.
 
 ### Simulate and apply port rules
 
@@ -247,9 +247,10 @@ tigr-anything sql <project-root> [--json] [--out DIR] [--tests]
 
 ## Record, replay, and gate a CLI port
 
-Build the full native CLI with `tigr_json`, `tigr_fs`, `tigr_xxhash` (and `tigr_win32` on Windows) in `modules/` and your platform's adapters. On Windows replace `linux` with `windows` and use `-o tigr-anything.exe`.
+Build the full native CLI from the repository root with these modules in `modules/` (versions in `tigr.modules.lock`; their dependencies come with them) and your platform's adapters. On Windows replace `linux` with `windows`, use `-o tigr-anything.exe` and also install `tigr_win32`.
 
 ```sh
+for module in tigr_json tigr_fs tigr_xxhash tigr_process tigr_net tigr_websocket tigr_image; do daomai install -y "$module"; done
 daomai build cli/native.tg --path . --path modules --path cli/linux --path anything/scan/linux --release -o tigr-anything
 ```
 

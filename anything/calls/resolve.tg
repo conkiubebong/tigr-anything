@@ -264,6 +264,67 @@ class _Resolver:
             output.append(chosen)
         return output
 
+    def created(self, number: int, wanted: str) -> _Found:
+        """`new a.Foo()` or Kotlin `Foo()` in Java, Kotlin, C# and C++: the constructor of the
+        type `wanted` names, or the type when it declares none. A type of the same file or one
+        the file imports or includes is preferred. "external" when no project type has the name."""
+        source: SourceFile = self.project.files[self.project.units[number].file]
+        name: str = _last(wanted)
+        key: str = source.family + "\n" + name
+        if key not in self.tables.types:
+            return _none("external")
+        # `Outer.Inner` names a nested type; a package or namespace prefix names none.
+        named: list[int] = []
+        for candidate in self.tables.types[key]:
+            qualified: str = self.project.units[candidate].symbol.qualified
+            if qualified == wanted or qualified.endswith("." + wanted):
+                named.append(candidate)
+        if len(named) == 0:
+            for candidate in self.tables.types[key]:
+                named.append(candidate)
+        seen: list[int] = []
+        mode: str = "static"
+        for candidate in named:
+            if self.project.units[candidate].symbol.path == source.path:
+                seen.append(candidate)
+        if len(seen) == 0:
+            for candidate in named:
+                edge: str = source.path + "\n" + self.project.units[candidate].symbol.path
+                if edge in self.imports.visible:
+                    seen.append(candidate)
+                    mode = self.imports.visible[edge]
+        if len(seen) == 0:
+            # A C++ header can arrive through another header; Java and C# cannot.
+            if source.family != "cpp" or len(named) != 1:
+                return _none("unresolved")
+            seen.append(named[0])
+            mode = "inferred"
+        # A bare name reaches a nested type of another file only through an import of that name,
+        # which the file list does not show: a top-level type wins, a nested one is a guess.
+        outermost: list[int] = []
+        for candidate in seen:
+            if self.project.units[candidate].symbol.parent == "":
+                outermost.append(candidate)
+        if wanted == name and self.project.units[seen[0]].symbol.path != source.path:
+            if len(outermost) > 0:
+                seen = outermost
+            else:
+                mode = "inferred"
+        targets: list[int] = []
+        for candidate in seen:
+            unit: Unit = self.project.units[candidate]
+            own: str = unit.symbol.path + "\n" + unit.symbol.qualified + "." + name
+            member: str = source.family + "\n" + name + "\n" + name
+            if own in self.tables.names:
+                targets.append(self.tables.names[own][0])
+            elif source.family == "cpp" and len(named) == 1 and member in self.tables.members:
+                # The constructor is defined in another file than the class.
+                targets.append(self.tables.members[member][0])
+                mode = "inferred"
+            else:
+                targets.append(candidate)
+        return _hit(targets, mode)
+
     def plain(self, number: int, name: str) -> _Found:
         """A call without a receiver, made by unit `number`."""
         unit: Unit = self.project.units[number]
@@ -474,6 +535,14 @@ def _chain(tokens: Tokens, index: int) -> list[str]:
     return parts
 
 
+def _new(tokens: Tokens, index: int) -> bool:
+    """True when `new` stands before the name at `index` and its qualifiers."""
+    position: int = index - 1
+    while position >= 0 and (tokens.text[position] == "." or tokens.text[position] == ":" or (tokens.is_word(position) and (tokens.at(position + 1) == "." or tokens.at(position + 1) == ":"))):
+        position -= 1
+    return tokens.at(position) == "new"
+
+
 def _record(project: CallProject, number: int, found: _Found, shown: str, seen: dict[str, int]) -> None:
     unit: Unit = project.units[number]
     if found.mode == "external":
@@ -593,7 +662,10 @@ def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> 
                     name = "#" + name
                     written = index - 1
                 jsx: bool = markup and _component(tokens, index)
-                if not jsx and not _opens_call(tokens, index, source.family):
+                builds: bool = source.family == "jvm" or source.family == "csharp" or source.family == "cpp"
+                # `new Foo { ... }` of C# and C++ has no argument list.
+                braced: bool = builds and source.family != "jvm" and tokens.at(index + 1) == "{" and _new(tokens, index)
+                if not jsx and not braced and not _opens_call(tokens, index, source.family):
                     continue
                 if index == declaration:
                     continue
@@ -601,10 +673,17 @@ def link_calls(project: CallProject, paths: list[str], manifests: list[str]) -> 
                 if before == "def" or before == "fn" or before == "func" or before == "function" or before == "class":
                     continue
                 chain: list[str] = _chain(tokens, written)
+                if builds and _new(tokens, written):
+                    wanted: str = ".".join(chain) + "." + name if len(chain) > 0 else name
+                    _record(project, number, resolver.created(number, wanted), wanted, seen)
+                    continue
                 if len(chain) == 0:
                     if _in(_KEYWORDS, name) or before == "@" or (_clike(source.family) and is_keyword(name)):
                         continue
                     found: _Found = _none("external") if name in setters else resolver.plain(number, name)
+                    # Kotlin and C++ construct without `new`.
+                    if builds and found.mode == "unresolved" and source.family + "\n" + name in tables.types:
+                        found = resolver.created(number, name)
                     _record(project, number, found, name, seen)
                     continue
                 found: _Found = resolver.qualified(number, chain, name, local)

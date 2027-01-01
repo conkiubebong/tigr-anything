@@ -59,6 +59,20 @@ def main() -> None:
         calls(project, "web/view.tsx::View", view)
         bump: list[str] = ["web/math.ts::twice static"]
         calls(project, "web/view.tsx::View.bump", bump)
+
+        # `new Foo()` and `Foo()` of another file, seen through imports, packages and includes.
+        java: list[str] = ["java/model/Order.java::Order.Order static", "java/app/Item.java::Item inferred", "java/model/Order.java::Order.Line static"]
+        calls(project, "java/app/Main.java::Main.run", java)
+        main_open: int = len(project.units[unit_of(project, "java/app/Main.java::Main.run")].unresolved)
+        check(main_open == 0, "java new is resolved or external")
+        lost: str = "|".join(project.units[unit_of(project, "java/lost/Lost.java::Lost.run")].unresolved)
+        check(lost == "Order", "a type nothing imports stays open: " + lost)
+        kotlin: list[str] = ["kt/model/Basket.kt::Basket static"]
+        calls(project, "kt/app/Start.kt::start", kotlin)
+        csharp: list[str] = ["cs/Cart.cs::Cart.Cart inferred", "cs/Cart.cs::Wheel inferred"]
+        calls(project, "cs/Program.cs::Program.Run", csharp)
+        cpp: list[str] = ["cpp/gear.cpp::Gear.Gear inferred"]
+        calls(project, "cpp/main.cpp::spin", cpp)
         for unit in project.units:
             for mode in unit.modes:
                 check(mode == "static" or mode == "inferred", "nothing is verified")

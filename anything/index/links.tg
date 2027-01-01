@@ -31,6 +31,8 @@ def add_link_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
     project: LinkProject = load_project(inventory, graph.link_errors)
     result: LinkResult = analyze_links(project)
     graph.link_unresolved = len(result.unresolved)
+    graph.ffi_declarations = result.ffi_declarations
+    graph.ffi_bound = result.ffi_bound
     declared: dict[str, str] = {}
     for endpoint in result.endpoints:
         _endpoint_node(graph, endpoint.key, endpoint.source_path, endpoint.protocol, endpoint.provenance)
