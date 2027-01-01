@@ -1,0 +1,104 @@
+"""Blocked constructs, unresolved reporting and `port apply`.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/port.tg -- <fixtures/port> <work-dir>
+`work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, read_file, remove_all, write_atomic
+from anything.port.report import generated_source, plan_json, unresolved_json
+from anything.port.translate import Function, Translation, translate
+from anything.wire.json_wire import utf8_bytes, utf8_line
+from cli.commands.port_commands import port_command
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def read_text(path: str) -> str:
+    data: list[int] = read_file(path)
+    return utf8_line(data)
+
+
+def blocked(translation: Translation, name: str, reason: str) -> None:
+    for function in translation.functions:
+        if function.name == name:
+            check(not function.ported and function.code == "", name + " must be unresolved")
+            for issue in function.issues:
+                if issue.reason.find(reason) >= 0:
+                    return
+            raise ValueError("FAILED: " + name + " reason: " + function.issues[0].reason)
+    raise ValueError("FAILED: missing " + name)
+
+
+def rejected(fixtures: str) -> None:
+    source: str = read_text(fixtures + "/unsupported.py")
+    found: Translation = translate(source)
+    cases: list[str] = [
+        "float_value", "true division", "power", "power has no rule", "huge", "64 bits",
+        "unannotated", "type annotation", "dictionary", "dict or set", "upper", "str method .upper",
+        "strip", "str method .strip", "split_space", "str method .split", "empty_count", "str method .count",
+        "sliced_literal", "str method .replace", "parameter_mutation", "mutating the parameter",
+        "alias", "alias", "give_back", "alias the caller", "temporary", "len needs",
+        "changed_while_iterated", "while a loop iterates", "loop_variable_after", "may be unassigned",
+        "maybe_unassigned", "may be unassigned", "falls_off", "returns None", "global_read", "unknown name",
+        "operand_or", "bool operands", "dynamic_shift", "literal count", "chain_in", "comparison chain",
+        "keyword", "has no rule", "prints", "unsupported", "uses_unresolved", "calls unresolved function power",
+        "decorated", "decorators"]
+    index: int = 0
+    while index < len(cases):
+        blocked(found, cases[index], cases[index + 1])
+        index += 2
+    module: int = len(found.module)
+    check(module == 3, "module statements: " + str(module))
+    code: str = generated_source(found)
+    check(code.find("def still_fine") >= 0 and code.find("def power") < 0, "only ported functions are written")
+    ported: int = 0
+    for function in found.functions:
+        if function.ported:
+            ported += 1
+    check(ported == 1, "ported: " + str(ported))
+    report: str = unresolved_json(found)
+    check(report.find("\"context\":\"def float_value(x: int) -> int:") >= 0, "context for the fallback")
+    plan: str = plan_json("unsupported.py", found)
+    check(plan.find("\"functions_ported\":1,") >= 0, "plan counts")
+    print("PASS", len(cases) // 2, "constructs blocked")
+
+
+def applied(fixtures: str, work: str) -> None:
+    create_dir_all(work + "/src")
+    original: str = read_text(fixtures + "/pure.py")
+    data: list[int] = utf8_bytes(original)
+    write_atomic(work + "/src/pure.py", data)
+    same: list[str] = ["apply", work + "/src/pure.py", work + "/src"]
+    check(port_command(same) == 2, "the source directory is refused")
+    above: list[str] = ["apply", work + "/src/pure.py", work]
+    check(port_command(above) == 2, "a parent of the source is refused")
+    args: list[str] = ["apply", work + "/src/pure.py", work + "/out"]
+    check(port_command(args) == 0, "apply")
+    check(exists(work + "/out/pure.tg") and exists(work + "/out/pure.unresolved.json"), "apply output")
+    check(read_text(work + "/out/pure.unresolved.json") == "[]", "nothing unresolved")
+    check(port_command(args) == 2, "existing output is not overwritten")
+    check(read_text(work + "/src/pure.py") == original, "source unchanged")
+    missing: list[str] = ["plan", work + "/src/none.py"]
+    check(port_command(missing) == 2, "missing source")
+    print("PASS apply writes a new directory only")
+
+
+def main(args: list[str]) -> int:
+    offset: int = 0
+    if len(args) > 0 and args[0].find("port.tg") >= 0 or len(args) == 3:
+        offset = 1
+    rest: list[str] = args[offset:]
+    check(len(rest) == 2 and not exists(rest[1]), "arguments: <fixtures/port> <new-work-dir>")
+    rejected(rest[0])
+    try:
+        applied(rest[0], rest[1])
+    finally:
+        remove_all(rest[1])
+    return 0
+
+
+status: int = main(sys.argv)
+sys.exit(status)

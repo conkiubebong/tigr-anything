@@ -1,0 +1,68 @@
+"""Which nodes depend, directly or not, on the files that are about to change."""
+
+from anything.context.packet import is_test_path
+from anything.simulate.model import Project, load_simulation
+from anything.simulate.report import Page, coverage, header, strings
+from anything.wire.json_wire import json_string
+
+
+def simulate_impact(root: str, files: list[str], offset: int, limit: int) -> str:
+    """Breadth-first over the reverse dependencies, nearest first. Raise ValueError for a bad
+    root or a file that is not in the project."""
+    if len(files) == 0:
+        raise ValueError("impact needs at least one file")
+    project: Project = load_simulation(root)
+    keys: list[str] = []
+    depths: list[int] = []
+    vias: list[str] = []
+    seen: set[str] = set()
+    changed: list[str] = []
+    for file in files:
+        path: str = file.replace("\\", "/")
+        if path.startswith("file:"):
+            path = path[5:]
+        key: str = "file:" + path
+        if key not in project.graph.node_keys:
+            raise ValueError("not a file of the project: " + path)
+        if key in seen:
+            continue
+        seen.add(key)
+        changed.append(path)
+        keys.append(key)
+        depths.append(0)
+        vias.append("")
+    seeds: int = len(keys)
+    cursor: int = 0
+    tests: int = 0
+    deepest: int = 0
+    while cursor < len(keys):
+        current: str = keys[cursor]
+        depth: int = depths[cursor]
+        cursor += 1
+        if current not in project.users:
+            continue
+        for user in project.users[current]:
+            if user in seen:
+                continue
+            seen.add(user)
+            keys.append(user)
+            depths.append(depth + 1)
+            identity: str = user + "\n" + current
+            vias.append(project.relation[identity])
+            deepest = depth + 1
+            if user.startswith("file:") and is_test_path(user[5:]):
+                tests += 1
+    page: Page = Page(offset, limit, len(keys) - seeds)
+    items: list[str] = []
+    for number in range(seeds + page.first, seeds + page.last):
+        node: str = keys[number]
+        test: str = "true" if node.startswith("file:") and is_test_path(node[5:]) else "false"
+        item: str = "{\"key\":" + json_string(node) + ",\"depth\":" + str(depths[number])
+        items.append(item + ",\"via\":" + json_string(vias[number]) + ",\"test\":" + test + "}")
+    text: str = header("impact", "simulation", project.inventory.root)
+    text += ",\"changed\":" + strings(changed, len(changed))
+    text += ",\"summary\":{\"impacted\":" + str(len(keys) - seeds) + ",\"testFiles\":" + str(tests)
+    text += ",\"maxDepth\":" + str(deepest) + "}"
+    text += ",\"items\":[" + ",".join(items) + "],\"page\":" + page.json()
+    text += ",\"coverage\":" + coverage(project.graph)
+    return text + ",\"notes\":\"static dependency closure; unresolved and dynamic imports can hide dependants\"}"

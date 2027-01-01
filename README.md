@@ -134,6 +134,12 @@ No edge is ever `verified`. C, C++ and other languages have no import edges; the
 
 `symbols` reads functions, methods and types from Tigr, Python, Rust and Go source without running it, and prints `tigr-anything/symbols@1` JSON. `context` returns one symbol's source with the file's imports. The analysis is lexical: it does not expand macros, evaluate `cfg`, or report callers and callees. A repeated name gets a `#2` suffix, so that ID changes if an earlier duplicate is added. Files above 4 MB are not read.
 
+### Simulate and apply port rules
+
+`simulate impact|port|agents|tokens` works on a built graph and reports `tigr-anything/simulate@1`. Every answer is marked as a simulation or an estimate: durations are declared weights and a token is counted as four bytes.
+
+`registry find|show|api|deps|rules` queries the module catalog (pass `--catalog FILE` in an installed bundle). `port plan|dry-run|apply` translates a small subset of pure Python functions (integers, booleans, strings, lists) with fixed rules and writes to a new directory. A rule counts as verified only for the fixtures that compared it with CPython. Integers are 64-bit and overflow or an index out of range stops the program instead of raising. Dictionaries, floats, classes and comprehensions are reported as unresolved.
+
 ### Plan a Cargo workspace port
 
 Run the full native CLI with the absolute paths to Cargo and the workspace manifest. On Windows use the `.exe` binaries and Windows paths.

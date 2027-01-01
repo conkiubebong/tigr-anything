@@ -1,0 +1,99 @@
+"""The rule table. A rule is verified only when `verified.tg` lists `id@version`; that file is
+written by tests/unit/port_verify.tg after the rule's fixtures match the Python original."""
+
+from anything.port.verified import VERIFIED
+
+
+class Rule:
+    id: str
+    version: int
+    source: str
+    target: str
+    condition: str
+    constraint: str
+    fixtures: list[str]
+
+    def __init__(self, id: str, version: int, source: str, target: str, condition: str, constraint: str, fixtures: list[str]) -> None:
+        self.id = id
+        self.version = version
+        self.source = source
+        self.target = target
+        self.condition = condition
+        self.constraint = constraint
+        self.fixtures = fixtures
+
+
+def _add(table: list[Rule], id: str, source: str, target: str, condition: str, constraint: str, fixtures: str) -> None:
+    names: list[str] = fixtures.split(" ")
+    table.append(Rule(id, 1, source, target, condition, constraint, names))
+
+
+def is_verified(rule: Rule) -> bool:
+    return (" " + rule.id + "@" + str(rule.version) + " ") in (" " + VERIFIED + " ")
+
+
+def rule_table() -> list[Rule]:
+    table: list[Rule] = []
+    _add(table, "PY-FN-001", "def f(a: T, b: T = lit) -> T", "def f(a: T, b: T = lit) -> T",
+         "top-level, every parameter and the return annotated with int, str, bool or list of them",
+         "every path returns; a call to an unresolved function is unresolved", "add clamp greeting fib forward")
+    _add(table, "PY-INT-LIT-001", "integer literal", "decimal literal", "fits in signed 64 bits",
+         "larger literals are rejected", "literals")
+    _add(table, "PY-INT-ARITH-001", "+ - * unary-", "same operator", "int operands",
+         "Python ints are unbounded; Tigr traps (exit 70) on 64-bit overflow and never wraps", "add mix product augment")
+    _add(table, "PY-INT-DIV-001", "// %", "// %", "int operands",
+         "floor division and divisor sign match; zero raises ZeroDivisionError (message may differ)", "divide safe_divide")
+    _add(table, "PY-INT-BIT-001", "& | ^ << >>", "same operator", "int operands, shift count a literal 0..62",
+         "<< traps when the result leaves 64 bits", "bits shift_left")
+    _add(table, "PY-INT-CMP-001", "== != < <= > >=", "same operator", "operands of one scalar type",
+         "chains only for three int operands", "clamp logic")
+    _add(table, "PY-BOOL-001", "and or not True False", "same", "bool operands only",
+         "Python's operand-returning and/or is rejected", "logic")
+    _add(table, "PY-TRUTH-001", "if x: (int, str, list)", "x != 0 / len(x) != 0", "condition position",
+         "temporary lists are rejected", "truthy")
+    _add(table, "PY-STR-LIT-001", "'text'", "\"text\"", "no prefix, single-line, simple escapes",
+         "control characters other than newline, tab, CR are rejected", "greet")
+    _add(table, "PY-STR-CONCAT-001", "s + t, s += t", "same", "str operands", "", "greet build")
+    _add(table, "PY-STR-CMP-001", "== < in (str)", "same", "str operands",
+         "UTF-8 byte order equals Python code point order", "compare_text")
+    _add(table, "PY-STR-LEN-001", "len(s)", "len(s)", "str", "counts code points", "unicode_len")
+    _add(table, "PY-STR-INDEX-001", "s[i]", "s[i]", "str and int",
+         "by code point, negative allowed; out of range traps (exit 70) instead of IndexError", "char_at")
+    _add(table, "PY-STR-SLICE-001", "s[a:b]", "s[a:b]", "no step", "bounds clamp as in Python", "cut")
+    _add(table, "PY-STR-ITER-001", "for c in s", "for c in s", "str", "by code point", "reverse_text")
+    _add(table, "PY-STR-METHOD-001", "find rfind startswith endswith count replace", "same method",
+         "str arguments; count and replace need a non-empty literal first argument",
+         "upper, lower, strip, is*, start/end arguments are rejected", "search tidy")
+    _add(table, "PY-STR-SPLIT-001", "s.split('x'), s.join(xs)", "same method",
+         "non-empty literal separator; join takes a local list[str]", "split() without argument is rejected", "split_join")
+    _add(table, "PY-STR-ORD-001", "ord(c)", "ord(c)", "str", "a string of other than one character fails in both", "checksum")
+    _add(table, "PY-STR-OF-INT-001", "str(n)", "str(n)", "int", "", "label")
+    _add(table, "PY-LIST-LIT-001", "[a, b]", "[a, b]", "int, str or bool elements of one type",
+         "an empty display needs an annotation or a known type", "squares")
+    _add(table, "PY-LIST-APPEND-001", "xs.append(v)", "xs.append(v)", "local list not under iteration",
+         "appending to a parameter is rejected", "squares evens")
+    _add(table, "PY-LIST-SET-001", "xs[i] = v, xs[i] += v", "same", "local list", "augmented form needs a call-free index", "counters adjust")
+    _add(table, "PY-LIST-INDEX-001", "xs[i]", "xs[i]", "local list name",
+         "out of range traps (exit 70) instead of IndexError", "largest")
+    _add(table, "PY-LIST-SLICE-001", "xs[a:b]", "xs[a:b]", "local list name, no step", "the slice is a copy", "tail")
+    _add(table, "PY-LIST-LEN-001", "len(xs)", "len(xs)", "local list name", "", "largest")
+    _add(table, "PY-LIST-ITER-001", "for x in xs / s.split(sep)", "same", "local list or split",
+         "the list cannot change inside the loop", "sum_all split_join")
+    _add(table, "PY-LIST-CONTAINS-001", "v in xs", "v in xs", "local list of v's type", "", "evens_contains")
+    _add(table, "PY-BUILTIN-ABS-001", "abs(n)", "abs(n)", "int", "", "mix magnitude")
+    _add(table, "PY-BUILTIN-MINMAX-001", "min(a, b) max(a, b)", "same", "two int arguments", "", "clamp_builtin")
+    _add(table, "PY-ASSIGN-001", "x = v, x: T = v, x op= v", "x: T = v", "one type per name",
+         "a second name for a list is rejected (aliasing)", "build sum_all augment")
+    _add(table, "PY-IF-001", "if / elif / else", "same", "", "a name is used only where every path assigned it", "clamp grade")
+    _add(table, "PY-WHILE-001", "while", "while", "", "while-else is rejected", "gcd first_power")
+    _add(table, "PY-FOR-RANGE-001", "for i in range(...)", "same", "literal non-zero step",
+         "the loop variable is not assigned in the body or read after the loop", "squares countdown reuse shrink")
+    _add(table, "PY-LOOP-CONTROL-001", "break continue pass", "same", "inside a loop", "", "first_power")
+    _add(table, "PY-COND-001", "a if c else b", "a if c else b", "scalar values of one type", "", "sign_word")
+    _add(table, "PY-RAISE-001", "raise ValueError('m')", "raise ValueError(\"m\")", "one literal argument",
+         "only ValueError", "safe_divide")
+    _add(table, "PY-CALL-001", "f(a, b)", "f(a, b)", "f is a ported function of the file, positional arguments",
+         "list arguments must be local names", "apply_all fib forward")
+    _add(table, "PY-RETURN-001", "return v", "return v", "value of the declared type",
+         "a parameter list cannot be returned (aliasing)", "add tail")
+    return table

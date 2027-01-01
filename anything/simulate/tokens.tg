@@ -1,0 +1,70 @@
+"""Estimated tokens of reading whole files against one context packet of a symbol.
+
+Needs `graph_host`, TIGRGRAPH and a state directory with a built graph, as the packet does."""
+
+from scan_host import FsError
+from tigr_json import JsonObject, parse_object
+from anything.context.files import byte_size, read_inside
+from anything.context.packet import context_packet
+from anything.simulate.model import Project, load_simulation
+from anything.simulate.report import Page, header
+from anything.wire.json_wire import json_string
+
+_BYTES: int = 16777216
+
+
+def _tokens(size: int) -> int:
+    return (size + 3) // 4
+
+
+def simulate_tokens(root: str, state: str, identifier: str, budget_bytes: int, offset: int, limit: int) -> str:
+    """The baseline is the symbol's file and its direct dependencies read whole; one page of
+    `items` lists them. Raise ValueError as `context_packet` does."""
+    packet: str = context_packet(root, state, identifier, budget_bytes)
+    answer: JsonObject = parse_object(packet, _BYTES)
+    used: int = answer.integer("usedBytes", 0)
+    stale: str = answer.raw("graphStale", "false")
+    project: Project = load_simulation(root)
+    path: str = identifier[:identifier.find("::")]
+    files: list[str] = [path]
+    dependencies: list[str] = project.file_dependencies(path)
+    for dependency in dependencies:
+        files.append(dependency)
+    sizes: list[int] = []
+    skipped: int = 0
+    total: int = 0
+    for file in files:
+        size: int = -1
+        try:
+            data: list[int] = read_inside(project.inventory.root, file)
+            size = len(data)
+            total += size
+        except ValueError as error:
+            skipped += 1
+        except FsError as failure:
+            skipped += 1
+        sizes.append(size)
+    page: Page = Page(offset, limit, len(files))
+    items: list[str] = []
+    for number in range(page.first, page.last):
+        role: str = "target" if number == 0 else "dependency"
+        item: str = "{\"path\":" + json_string(files[number]) + ",\"role\":" + json_string(role)
+        if sizes[number] < 0:
+            items.append(item + ",\"unreadable\":true}")
+        else:
+            items.append(item + ",\"bytes\":" + str(sizes[number]) + ",\"tokens\":" + str(_tokens(sizes[number])) + "}")
+    document: int = byte_size(packet)
+    saved: int = _tokens(total) - _tokens(document)
+    share: int = saved * 1000 // _tokens(total) if total > 0 else 0
+    text: str = header("tokens", "estimate", project.inventory.root)
+    text += ",\"symbol\":" + json_string(identifier) + ",\"budgetBytes\":" + str(budget_bytes)
+    text += ",\"formula\":\"tokens = ceil(utf8Bytes/4); no tokenizer is used\""
+    text += ",\"baseline\":{\"scope\":\"whole target file and direct dependency files\",\"files\":" + str(len(files) - skipped)
+    text += ",\"unreadable\":" + str(skipped) + ",\"bytes\":" + str(total) + ",\"tokens\":" + str(_tokens(total))
+    text += ",\"targetFileTokens\":" + str(_tokens(max(0, sizes[0]))) + "}"
+    text += ",\"packet\":{\"documentBytes\":" + str(document) + ",\"tokens\":" + str(_tokens(document))
+    text += ",\"contentBytes\":" + str(used) + ",\"contentTokens\":" + str(_tokens(used))
+    text += ",\"graphStale\":" + stale + "}"
+    text += ",\"difference\":{\"tokens\":" + str(saved) + ",\"permilleOfBaseline\":" + str(share) + "}"
+    text += ",\"items\":[" + ",".join(items) + "],\"page\":" + page.json()
+    return text + ",\"notes\":\"difference is baseline minus the whole packet document and is negative for small files; a packet holds signatures, not dependency bodies, so more reads may follow\"}"

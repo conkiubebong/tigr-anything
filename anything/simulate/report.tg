@@ -1,0 +1,69 @@
+"""JSON pieces shared by the `tigr-anything/simulate@1` documents."""
+
+from anything.index.build import extracts_imports
+from anything.index.model import LanguageCoverage, ProjectGraph
+from anything.wire.json_wire import json_string
+
+SIMULATE_SCHEMA: str = "tigr-anything/simulate@1"
+
+
+class Page:
+    """The half-open window `[first, last)` of `total` items."""
+    offset: int
+    limit: int
+    total: int
+    first: int
+    last: int
+
+    def __init__(self, offset: int, limit: int, total: int) -> None:
+        if offset < 0 or limit < 0:
+            raise ValueError("offset and limit must not be negative")
+        self.offset = offset
+        self.limit = limit
+        self.total = total
+        self.first = min(offset, total)
+        self.last = min(self.first + limit, total)
+
+    def json(self) -> str:
+        following: str = "null"
+        if self.last < self.total and self.limit > 0:
+            following = str(self.last)
+        text: str = "{\"offset\":" + str(self.offset) + ",\"limit\":" + str(self.limit)
+        return text + ",\"total\":" + str(self.total) + ",\"next\":" + following + "}"
+
+
+def header(command: str, kind: str, root: str) -> str:
+    """The opening members; `kind` is `simulation` or `estimate`."""
+    text: str = "{\"schema\":" + json_string(SIMULATE_SCHEMA) + ",\"command\":" + json_string(command)
+    return text + ",\"kind\":" + json_string(kind) + ",\"root\":" + json_string(root)
+
+
+def strings(values: list[str], ceiling: int) -> str:
+    """A JSON array of at most `ceiling` strings."""
+    output: list[str] = []
+    for number in range(min(len(values), ceiling)):
+        output.append(json_string(values[number]))
+    return "[" + ",".join(output) + "]"
+
+
+def coverage(graph: ProjectGraph) -> str:
+    """How much of each language the dependency edges come from."""
+    names: list[str] = []
+    for name in graph.coverage:
+        names.append(name)
+    names.sort()
+    output: list[str] = []
+    for name in names:
+        entry: LanguageCoverage = graph.coverage[name]
+        extracted: str = "true" if extracts_imports(name) else "false"
+        text: str = "{\"language\":" + json_string(name) + ",\"importExtraction\":" + extracted
+        text += ",\"files\":" + str(entry.files) + ",\"analyzed\":" + str(entry.analyzed)
+        text += ",\"unresolved\":" + str(entry.unresolved) + ",\"dynamic\":" + str(entry.dynamic)
+        output.append(text + ",\"errors\":" + str(len(entry.errors)) + "}")
+    return "[" + ",".join(output) + "]"
+
+
+def padded(number: int) -> str:
+    """A fixed width form, so texts sort as the numbers do."""
+    text: str = str(number)
+    return "000000000000"[len(text):] + text

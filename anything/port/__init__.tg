@@ -1,0 +1,2 @@
+"""Deterministic Python to Tigr rule engine, phase 1: pure functions over int, str, bool and
+flat lists. Anything no rule matches is reported as unresolved; no code is invented for it."""

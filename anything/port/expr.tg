@@ -1,0 +1,478 @@
+"""Syntax-directed translation of expressions: each form is accepted only when a rule and its
+type condition match; everything else raises ValueError."""
+
+from anything.port.cursor import Signature, State, Value, accept, advance, at_line_end, check_name, expect, is_name, is_number, is_string, operator, string_value, tigr_string, use, word
+
+
+def expression(state: State) -> Value:
+    value: Value = _or(state)
+    if at_line_end(state) or word(state) != "if":
+        return value
+    state.pos += 1
+    condition: Value = truth(state, _or(state))
+    expect(state, "else")
+    other: Value = expression(state)
+    if value.type != other.type or value.type.startswith("list"):
+        raise ValueError("conditional expression needs two scalar values of one type")
+    use(state, "PY-COND-001")
+    return Value("(" + value.code + " if " + condition.code + " else " + other.code + ")", value.type)
+
+
+def truth(state: State, value: Value) -> Value:
+    """Python truthiness as an explicit Tigr bool."""
+    if value.type == "bool":
+        return value
+    use(state, "PY-TRUTH-001")
+    if value.type == "int":
+        return Value("(" + value.code + " != 0)", "bool")
+    if value.type == "str" or value.name:
+        return Value("(len(" + value.code + ") != 0)", "bool")
+    raise ValueError("truthiness of a temporary list")
+
+
+def _boolean(left: Value, right: Value) -> None:
+    if left.type != "bool" or right.type != "bool":
+        raise ValueError("and/or/not need bool operands (Python returns an operand, not a bool)")
+
+
+def _or(state: State) -> Value:
+    value: Value = _and(state)
+    while word(state) == "or":
+        state.pos += 1
+        right: Value = _and(state)
+        _boolean(value, right)
+        use(state, "PY-BOOL-001")
+        value = Value("(" + value.code + " or " + right.code + ")", "bool")
+    return value
+
+
+def _and(state: State) -> Value:
+    value: Value = _not(state)
+    while word(state) == "and":
+        state.pos += 1
+        right: Value = _not(state)
+        _boolean(value, right)
+        use(state, "PY-BOOL-001")
+        value = Value("(" + value.code + " and " + right.code + ")", "bool")
+    return value
+
+
+def _not(state: State) -> Value:
+    if word(state) != "not":
+        return _comparison(state)
+    state.pos += 1
+    value: Value = truth(state, _not(state))
+    use(state, "PY-BOOL-001")
+    return Value("(not " + value.code + ")", "bool")
+
+
+def _comparator(state: State) -> str:
+    sign: str = operator(state)
+    if sign in ["==", "!=", "<", "<=", ">", ">="]:
+        advance(state, sign)
+        return sign
+    if word(state) == "in":
+        state.pos += 1
+        return "in"
+    if word(state) == "not" and state.tokens.at(state.pos + 1) == "in":
+        state.pos += 2
+        return "not in"
+    if word(state) == "is":
+        raise ValueError("identity comparison has no rule")
+    return ""
+
+
+def _comparison(state: State) -> Value:
+    left: Value = _bit_or(state)
+    sign: str = _comparator(state)
+    if sign == "":
+        return left
+    parts: list[str] = [left.code]
+    links: int = 0
+    while sign != "":
+        right: Value = _bit_or(state)
+        links += 1
+        if sign == "in" or sign == "not in":
+            if right.type == "str" and left.type == "str":
+                use(state, "PY-STR-CMP-001")
+            elif right.name and right.type == "list[" + left.type + "]":
+                use(state, "PY-LIST-CONTAINS-001")
+            else:
+                raise ValueError("membership needs str in str, or a scalar in a local list of the same type")
+        elif left.type != right.type or (left.type != "int" and left.type != "str" and left.type != "bool"):
+            raise ValueError("comparison needs two int, str or bool values of one type")
+        elif left.type == "bool" and sign != "==" and sign != "!=":
+            raise ValueError("ordering of bool values has no rule")
+        else:
+            use(state, "PY-INT-CMP-001" if left.type != "str" else "PY-STR-CMP-001")
+        parts.append(sign)
+        parts.append(right.code)
+        left = right
+        sign = _comparator(state)
+        if sign != "" and (left.type != "int" or links > 1):
+            raise ValueError("comparison chain is supported for three int operands only")
+    if links > 1 and left.type != "int":
+        raise ValueError("comparison chain is supported for three int operands only")
+    if links > 1 and ("in" in parts or "not in" in parts):
+        raise ValueError("membership inside a comparison chain has no rule")
+    return Value("(" + " ".join(parts) + ")", "bool")
+
+
+def _integers(left: Value, right: Value) -> None:
+    if left.type != "int" or right.type != "int":
+        raise ValueError("operator needs int operands, got " + left.type + " and " + right.type)
+
+
+def _bit_or(state: State) -> Value:
+    value: Value = _bit_xor(state)
+    while operator(state) == "|":
+        advance(state, "|")
+        value = _bits(state, value, "|", _bit_xor(state))
+    return value
+
+
+def _bit_xor(state: State) -> Value:
+    value: Value = _bit_and(state)
+    while operator(state) == "^":
+        advance(state, "^")
+        value = _bits(state, value, "^", _bit_and(state))
+    return value
+
+
+def _bit_and(state: State) -> Value:
+    value: Value = _shift(state)
+    while operator(state) == "&":
+        advance(state, "&")
+        value = _bits(state, value, "&", _shift(state))
+    return value
+
+
+def _bits(state: State, left: Value, sign: str, right: Value) -> Value:
+    _integers(left, right)
+    use(state, "PY-INT-BIT-001")
+    return Value("(" + left.code + " " + sign + " " + right.code + ")", "int")
+
+
+def _shift(state: State) -> Value:
+    value: Value = _sum(state)
+    sign: str = operator(state)
+    while sign == "<<" or sign == ">>":
+        advance(state, sign)
+        count: Value = _sum(state)
+        if not count.literal or count.number < 0 or count.number > 62:
+            raise ValueError("shift needs a literal count from 0 to 62")
+        value = _bits(state, value, sign, count)
+        sign = operator(state)
+    return value
+
+
+def _sum(state: State) -> Value:
+    value: Value = _term(state)
+    sign: str = operator(state)
+    while sign == "+" or sign == "-":
+        advance(state, sign)
+        right: Value = _term(state)
+        if sign == "+" and value.type == "str" and right.type == "str":
+            use(state, "PY-STR-CONCAT-001")
+            value = Value("(" + value.code + " + " + right.code + ")", "str")
+        else:
+            _integers(value, right)
+            use(state, "PY-INT-ARITH-001")
+            value = Value("(" + value.code + " " + sign + " " + right.code + ")", "int")
+        sign = operator(state)
+    return value
+
+
+def _term(state: State) -> Value:
+    value: Value = _unary(state)
+    sign: str = operator(state)
+    while sign in ["*", "//", "%", "/", "@"]:
+        if sign == "/" or sign == "@":
+            raise ValueError("true division and matrix product have no rule (float results)")
+        advance(state, sign)
+        right: Value = _unary(state)
+        _integers(value, right)
+        use(state, "PY-INT-ARITH-001" if sign == "*" else "PY-INT-DIV-001")
+        value = Value("(" + value.code + " " + sign + " " + right.code + ")", "int")
+        sign = operator(state)
+    return value
+
+
+def _unary(state: State) -> Value:
+    sign: str = operator(state)
+    if sign == "+" or sign == "~":
+        raise ValueError("unary " + sign + " has no rule")
+    if sign != "-":
+        value: Value = _postfix(state)
+        if operator(state) == "**":
+            raise ValueError("power has no rule (negative exponents give float)")
+        return value
+    advance(state, sign)
+    inner: Value = _unary(state)
+    if inner.type != "int":
+        raise ValueError("unary minus needs an int")
+    use(state, "PY-INT-ARITH-001")
+    result: Value = Value("(-" + inner.code + ")", "int")
+    if inner.literal:
+        result.literal = True
+        result.number = -inner.number
+    return result
+
+
+def _number(state: State) -> Value:
+    text: str = state.tokens.at(state.pos).replace("_", "")
+    state.pos += 1
+    if operator(state) == "." and state.tokens.start[state.pos] == state.tokens.end[state.pos - 1]:
+        raise ValueError("float literal has no rule")
+    base: int = 10
+    digits: str = text.lower()
+    if len(digits) > 2 and digits[0] == "0" and digits[1] in "xob":
+        base = 16 if digits[1] == "x" else (8 if digits[1] == "o" else 2)
+        digits = digits[2:]
+    number: int = 0
+    for char in digits:
+        digit: int = "0123456789abcdef".find(char)
+        if digit < 0 or digit >= base:
+            raise ValueError("unsupported numeric literal " + text)
+        if number > (9223372036854775807 - digit) // base:
+            raise ValueError("int literal does not fit in 64 bits")
+        number = number * base + digit
+    use(state, "PY-INT-LIT-001")
+    value: Value = Value(str(number), "int")
+    value.literal = True
+    value.number = number
+    return value
+
+
+def _lookup(state: State, name: str) -> Value:
+    if name not in state.assigned:
+        if name in state.names:
+            raise ValueError("\"" + name + "\" may be unassigned here")
+        raise ValueError("unknown name \"" + name + "\" (globals and builtins outside the rules are not supported)")
+    for index in range(len(state.names)):
+        if state.names[index] == name:
+            value: Value = Value(name, state.types[index])
+            value.name = True
+            return value
+    raise ValueError("unknown name \"" + name + "\"")
+
+
+def _atom(state: State) -> Value:
+    if is_number(state):
+        return _number(state)
+    if is_string(state):
+        text: str = string_value(state)
+        if is_string(state):
+            raise ValueError("implicit string concatenation has no rule")
+        use(state, "PY-STR-LIT-001")
+        return Value(tigr_string(text), "str")
+    if accept(state, "("):
+        inner: Value = expression(state)
+        if operator(state) == ",":
+            raise ValueError("tuple has no rule")
+        expect(state, ")")
+        return inner
+    if accept(state, "["):
+        return _list_display(state)
+    if operator(state) == "{":
+        raise ValueError("dict or set display has no rule")
+    if not is_name(state):
+        raise ValueError("unsupported expression")
+    name: str = word(state)
+    state.pos += 1
+    if name == "True" or name == "False":
+        use(state, "PY-BOOL-001")
+        return Value(name, "bool")
+    if name == "None" or name == "lambda" or name == "yield" or name == "await":
+        raise ValueError(name + " has no rule")
+    if operator(state) == "(":
+        advance(state, "(")
+        return _call(state, name)
+    return _lookup(state, name)
+
+
+def _list_display(state: State) -> Value:
+    items: list[str] = []
+    element: str = ""
+    while not accept(state, "]"):
+        item: Value = expression(state)
+        if word(state) == "for":
+            raise ValueError("comprehension has no rule")
+        if item.type != "int" and item.type != "str" and item.type != "bool":
+            raise ValueError("list element must be int, str or bool")
+        if element != "" and element != item.type:
+            raise ValueError("mixed list element types")
+        element = item.type
+        items.append(item.code)
+        if not accept(state, ","):
+            expect(state, "]")
+            break
+    use(state, "PY-LIST-LIT-001")
+    value: Value = Value("[" + ", ".join(items) + "]", "list[" + element + "]" if element != "" else "list[]")
+    value.fresh = True
+    return value
+
+
+def _arguments(state: State) -> list[Value]:
+    values: list[Value] = []
+    while not accept(state, ")"):
+        if operator(state) == "*" or operator(state) == "**":
+            raise ValueError("argument unpacking has no rule")
+        if is_name(state) and state.tokens.at(state.pos + 1) == "=" and state.tokens.at(state.pos + 2) != "=":
+            raise ValueError("keyword argument has no rule")
+        values.append(expression(state))
+        if word(state) == "for":
+            raise ValueError("generator expression has no rule")
+        if not accept(state, ","):
+            expect(state, ")")
+            break
+    return values
+
+
+def _call(state: State, name: str) -> Value:
+    values: list[Value] = _arguments(state)
+    count: int = len(values)
+    if name == "len" and count == 1:
+        if values[0].type == "str":
+            use(state, "PY-STR-LEN-001")
+        elif values[0].name and values[0].type.startswith("list"):
+            use(state, "PY-LIST-LEN-001")
+        else:
+            raise ValueError("len needs a str or a local list")
+        return Value("len(" + values[0].code + ")", "int")
+    if name == "abs" and count == 1 and values[0].type == "int":
+        use(state, "PY-BUILTIN-ABS-001")
+        return Value("abs(" + values[0].code + ")", "int")
+    if (name == "min" or name == "max") and count == 2 and values[0].type == "int" and values[1].type == "int":
+        use(state, "PY-BUILTIN-MINMAX-001")
+        return Value(name + "(" + values[0].code + ", " + values[1].code + ")", "int")
+    if name == "ord" and count == 1 and values[0].type == "str":
+        use(state, "PY-STR-ORD-001")
+        return Value("ord(" + values[0].code + ")", "int")
+    if name == "str" and count == 1 and values[0].type == "int":
+        use(state, "PY-STR-OF-INT-001")
+        return Value("str(" + values[0].code + ")", "str")
+    for signature in state.signatures:
+        if signature.name == name and name not in state.names:
+            return _local_call(state, signature, values)
+    raise ValueError("call to " + name + " with these arguments has no rule")
+
+
+def _local_call(state: State, signature: Signature, values: list[Value]) -> Value:
+    required: int = 0
+    for fallback in signature.defaults:
+        if fallback == "":
+            required += 1
+    if signature.error != "" or len(values) < required or len(values) > len(signature.params):
+        raise ValueError("call to " + signature.name + " does not match a supported signature")
+    codes: list[str] = []
+    for index in range(len(values)):
+        value: Value = values[index]
+        if value.type != signature.types[index]:
+            raise ValueError("argument type mismatch calling " + signature.name)
+        if value.type.startswith("list") and not value.name:
+            raise ValueError("a list argument must be a local name (daomai 0.2.71 leaks list temporaries)")
+        codes.append(value.code)
+    use(state, "PY-CALL-001")
+    if signature.name not in state.calls:
+        state.calls.append(signature.name)
+    result: Value = Value(signature.name + "(" + ", ".join(codes) + ")", signature.returns)
+    result.fresh = signature.returns.startswith("list")
+    return result
+
+
+def _postfix(state: State) -> Value:
+    value: Value = _atom(state)
+    sign: str = operator(state)
+    while sign == "[" or sign == "." or sign == "(":
+        advance(state, sign)
+        if sign == "[":
+            value = _subscript(state, value)
+        elif sign == ".":
+            value = _method(state, value)
+        else:
+            raise ValueError("calling an expression has no rule")
+        sign = operator(state)
+    return value
+
+
+def _index(state: State) -> Value:
+    value: Value = expression(state)
+    if value.type != "int":
+        raise ValueError("index and slice bounds must be int")
+    return value
+
+
+def _subscript(state: State, target: Value) -> Value:
+    text: bool = target.type == "str"
+    if not text and not (target.name and target.type.startswith("list[") and target.type != "list[]"):
+        raise ValueError("subscript needs a str or a local list")
+    low: str = ""
+    if operator(state) != ":":
+        index: Value = _index(state)
+        low = index.code
+        if accept(state, "]"):
+            use(state, "PY-STR-INDEX-001" if text else "PY-LIST-INDEX-001")
+            element: str = "str" if text else target.type[5:len(target.type) - 1]
+            return Value(target.code + "[" + low + "]", element)
+    expect(state, ":")
+    high: str = ""
+    if operator(state) != "]" and operator(state) != ":":
+        bound: Value = _index(state)
+        high = bound.code
+    if operator(state) == ":":
+        raise ValueError("slice step has no rule")
+    expect(state, "]")
+    use(state, "PY-STR-SLICE-001" if text else "PY-LIST-SLICE-001")
+    result: Value = Value(target.code + "[" + low + ":" + high + "]", target.type)
+    result.fresh = not text
+    return result
+
+
+def _literal_text(value: Value) -> bool:
+    code: str = value.code
+    return len(code) > 2 and code.startswith("\"") and code.endswith("\"")
+
+
+def _method(state: State, target: Value) -> Value:
+    if not is_name(state):
+        raise ValueError("expected a method name")
+    name: str = word(state)
+    state.pos += 1
+    if not accept(state, "("):
+        raise ValueError("attribute access has no rule")
+    values: list[Value] = _arguments(state)
+    count: int = len(values)
+    if target.type != "str":
+        raise ValueError("method ." + name + " on " + target.type + " has no rule")
+    # Python and Tigr differ on empty patterns, so these need a non-empty literal, not a variable.
+    literal: bool = count > 0 and _literal_text(values[0])
+    strings: bool = True
+    for value in values:
+        if value.type != "str":
+            strings = False
+    codes: list[str] = []
+    for value in values:
+        codes.append(value.code)
+    call: str = target.code + "." + name + "(" + ", ".join(codes) + ")"
+    if name == "join" and count == 1 and values[0].name and values[0].type == "list[str]":
+        use(state, "PY-STR-SPLIT-001")
+        return Value(call, "str")
+    if strings and name == "split" and count == 1 and literal:
+        use(state, "PY-STR-SPLIT-001")
+        pieces: Value = Value(call, "list[str]")
+        pieces.fresh = True
+        return pieces
+    if strings and count == 1 and (name == "find" or name == "rfind"):
+        use(state, "PY-STR-METHOD-001")
+        return Value(call, "int")
+    if strings and count == 1 and (name == "startswith" or name == "endswith"):
+        use(state, "PY-STR-METHOD-001")
+        return Value(call, "bool")
+    if strings and name == "count" and count == 1 and literal:
+        use(state, "PY-STR-METHOD-001")
+        return Value(call, "int")
+    if strings and name == "replace" and count == 2 and literal:
+        use(state, "PY-STR-METHOD-001")
+        return Value(call, "str")
+    raise ValueError("str method ." + name + " with these arguments has no rule (Python and Tigr may differ)")

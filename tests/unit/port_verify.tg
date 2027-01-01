@@ -1,0 +1,263 @@
+"""Build the ported fixtures, compare them with the Python originals and check verified.tg.
+
+daomai run --path . --path modules --path anything/scan/windows --path anything/process/windows
+  tests/unit/port_verify.tg -- <fixtures/port> <work-dir> <daomai-exe> <python-exe> <verified.tg> [--update]
+`work-dir` must not exist; the test removes it. `--update` rewrites verified.tg from this run."""
+
+import sys
+from scan_host import absolute, create_dir_all, exists, read_file, remove_all, write_atomic
+from anything.port.report import generated_source
+from anything.port.rules import Rule, rule_table
+from anything.port.translate import Function, Translation, translate
+from anything.process.core.result import ProcessResult
+from anything.process.windows.process import run_process
+from anything.wire.json_wire import json_text, utf8_bytes, utf8_line
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def read_text(path: str) -> str:
+    data: list[int] = read_file(path)
+    text: str = utf8_line(data)
+    return text.replace("\r", "")
+
+
+def write_text(path: str, text: str) -> None:
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def run(program: str, args: list[str]) -> ProcessResult:
+    none: list[int] = []
+    result: ProcessResult = run_process(program, args, none, 300000)
+    check(result.kind == "exit", program + " " + result.kind + " " + result.operation)
+    return result
+
+
+def output(result: ProcessResult) -> str:
+    text: str = utf8_line(result.capture.stdout)
+    return text.replace("\r", "")
+
+
+def errors(result: ProcessResult) -> str:
+    text: str = utf8_line(result.capture.stderr)
+    return text.replace("\r", "")
+
+
+def literal(token: str) -> str:
+    if token.startswith("\""):
+        value: str = json_text(token)
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    if token == "true" or token == "false":
+        return "True" if token == "true" else "False"
+    if token == "-9223372036854775808":
+        return "-9223372036854775807 - 1"
+    return token
+
+
+def find(translation: Translation, name: str) -> int:
+    for index in range(len(translation.functions)):
+        if translation.functions[index].name == name:
+            return index
+    raise ValueError("FAILED: no function " + name)
+
+
+def case_function(number: int, function: Function, tokens: list[str]) -> str:
+    lines: list[str] = ["def case_" + str(number) + "() -> str:"]
+    names: list[str] = []
+    for index in range(len(tokens)):
+        kind: str = function.params[index]
+        value: str = ""
+        if kind.startswith("list"):
+            array: JsonArray = parse_array(tokens[index])
+            items: list[str] = []
+            for item in range(array.size()):
+                token: str = array.raw(item, "")
+                items.append(literal(token))
+            value = "[" + ", ".join(items) + "]"
+        else:
+            value = literal(tokens[index])
+        lines.append("    a" + str(index) + ": " + kind + " = " + value)
+        names.append("a" + str(index))
+    lines.append("    try:")
+    lines.append("        r: " + function.returns + " = " + function.name + "(" + ", ".join(names) + ")")
+    encoder: str = "enc_int"
+    if function.returns == "str":
+        encoder = "enc_str"
+    elif function.returns == "bool":
+        encoder = "enc_bool"
+    elif function.returns == "list[int]":
+        encoder = "enc_ints"
+    elif function.returns == "list[str]":
+        encoder = "enc_strs"
+    lines.append("        return " + encoder + "(r)")
+    lines.append("    except ValueError:")
+    lines.append("        return \"!ValueError\"")
+    lines.append("    except ZeroDivisionError:")
+    lines.append("        return \"!ZeroDivisionError\"")
+    return "\n".join(lines) + "\n\n\n"
+
+
+def helpers() -> str:
+    return "\n".join([
+        "def enc_int(v: int) -> str:", "    return str(v)", "", "",
+        "def enc_bool(v: bool) -> str:", "    return \"True\" if v else \"False\"", "", "",
+        "def enc_str(v: str) -> str:", "    codes: list[str] = []", "    for c in v:",
+        "        codes.append(str(ord(c)))", "    return \"s\" + \",\".join(codes)", "", "",
+        "def enc_ints(v: list[int]) -> str:", "    items: list[str] = []", "    for x in v:",
+        "        items.append(str(x))", "    return \"[\" + \";\".join(items)", "", "",
+        "def enc_strs(v: list[str]) -> str:", "    items: list[str] = []", "    for x in v:",
+        "        items.append(enc_str(x))", "    return \"[\" + \";\".join(items)", "", "", ""])
+
+
+def beyond_domain(expected: str) -> bool:
+    if expected == "!IndexError":
+        return True
+    digits: str = expected[1:] if expected.startswith("-") else expected
+    limit: str = "9223372036854775807"
+    return digits.isalnum() and (len(digits) > len(limit) or len(digits) == len(limit) and digits > limit)
+
+
+def verify(fixtures: str, work: str, daomai: str, python: str, table: list[Rule]) -> str:
+    source: str = read_text(fixtures + "/pure.py")
+    translation: Translation = translate(source)
+    for function in translation.functions:
+        if not function.ported:
+            for issue in function.issues:
+                print(function.name, issue.line, issue.reason)
+    ported: str = generated_source(translation)
+    for function in translation.functions:
+        check(function.ported, "fixture function not ported: " + function.name)
+    check(len(translation.module) == 0, "module-level fixture statements")
+    write_text(work + "/pure.tg", ported)
+
+    case_text: str = read_text(fixtures + "/cases.jsonl")
+    rows: list[str] = case_text.strip().split("\n")
+    names: list[str] = []
+    traps: list[int] = []
+    imports: list[str] = []
+    for function in translation.functions:
+        imports.append(function.name)
+    body: list[str] = ["import sys\nfrom pure import " + ", ".join(imports) + "\n\n\n", helpers()]
+    calls: list[str] = ["def main(which: str) -> None:"]
+    for number in range(len(rows)):
+        item: JsonObject = parse_object(rows[number])
+        check(item.error_code == 0, "case " + str(number) + " is not JSON")
+        name: str = item.text("fn", "")
+        raw: str = item.raw("args", "[]")
+        array: JsonArray = parse_array(raw)
+        tokens: list[str] = []
+        for index in range(array.size()):
+            token: str = array.raw(index, "")
+            tokens.append(token)
+        position: int = find(translation, name)
+        body.append(case_function(number, translation.functions[position], tokens))
+        names.append(name)
+        if item.boolean("trap", False):
+            traps.append(number)
+            calls.append("    if which == \"" + str(number) + "\":")
+            calls.append("        print(case_" + str(number) + "())")
+        else:
+            calls.append("    if which == \"\":")
+            calls.append("        print(" + str(number) + ", case_" + str(number) + "())")
+    body.append("\n".join(calls) + "\n\n\nwhich: str = \"\"\nif len(sys.argv) > 1:\n    which = sys.argv[len(sys.argv) - 1]\n    if which.find(\"harness\") >= 0:\n        which = \"\"\nmain(which)\n")
+    write_text(work + "/harness.tg", "".join(body))
+
+    build: list[str] = ["build", work + "/harness.tg", "-o", work + "/harness.exe", "--path", work, "--mem-stats"]
+    built: ProcessResult = run(daomai, build)
+    check(built.capture.status == 0, "build: " + output(built) + errors(built))
+    none: list[str] = []
+    ran: ProcessResult = run(work + "/harness.exe", none)
+    check(ran.capture.status == 0, "harness: " + errors(ran))
+    stats: str = output(ran) + errors(ran)
+    check(stats.find(" live=0 ") >= 0, "memory: " + stats)
+    got: str = output(ran)
+    oracle_args: list[str] = ["-I", "-B", fixtures + "/oracle.py", fixtures + "/pure.py", fixtures + "/cases.jsonl"]
+    oracle: ProcessResult = run(python, oracle_args)
+    check(oracle.capture.status == 0, "oracle: " + errors(oracle))
+    expected: str = output(oracle)
+    wanted: list[str] = expected.strip().split("\n")
+    actual: list[str] = []
+    for line in got.split("\n"):
+        if line != "" and not line.startswith("mem"):
+            actual.append(line)
+    check(len(wanted) == len(rows), "oracle case count")
+    failed: list[str] = []
+    next: int = 0
+    for number in range(len(rows)):
+        answer: str = wanted[number][wanted[number].find(" ") + 1:]
+        if number in traps:
+            argument: list[str] = [str(number)]
+            trapped: ProcessResult = run(work + "/harness.exe", argument)
+            note: str = errors(trapped)
+            if trapped.capture.status != 70 or note.find("trap:") < 0 or not beyond_domain(answer):
+                print("trap case", number, names[number], trapped.capture.status, answer)
+                failed.append(names[number])
+        else:
+            if next >= len(actual) or actual[next] != wanted[number]:
+                mine: str = actual[next] if next < len(actual) else "(missing)"
+                print("mismatch", names[number], rows[number], "got", mine, "want", wanted[number])
+                failed.append(names[number])
+            next += 1
+    print(len(rows), "cases,", len(traps), "trap cases,", len(failed), "failed, live=0")
+
+    verified: list[str] = []
+    for rule in table:
+        proven: bool = True
+        for fixture in rule.fixtures:
+            if fixture not in names or fixture in failed:
+                proven = False
+                print("unproven", rule.id, "fixture", fixture)
+                continue
+            position: int = find(translation, fixture)
+            if rule.id not in translation.functions[position].rules:
+                proven = False
+                print("unproven", rule.id, "not exercised by", fixture)
+        if proven:
+            verified.append(rule.id + "@" + str(rule.version))
+    for function in translation.functions:
+        for used in function.rules:
+            known: bool = False
+            for rule in table:
+                if rule.id == used:
+                    known = True
+            check(known, "rule missing from the table: " + used)
+    check(len(failed) == 0, "fixture results differ from the originals")
+    return " ".join(verified)
+
+
+def main(args: list[str]) -> int:
+    offset: int = 0
+    if len(args) > 0 and args[0].find("port_verify") >= 0:
+        offset = 1
+    rest: list[str] = args[offset:]
+    check(len(rest) == 5 or len(rest) == 6 and rest[5] == "--update", "arguments")
+    fixtures: str = absolute(rest[0])
+    work: str = absolute(rest[1])
+    check(not exists(work), "work directory already exists")
+    create_dir_all(work)
+    table: list[Rule] = rule_table()
+    found: str = ""
+    try:
+        found = verify(fixtures, work, rest[2], rest[3], table)
+        version: list[str] = ["--version"]
+        compiler: ProcessResult = run(rest[2], version)
+        label: str = output(compiler).split("\n")[0]
+        line: str = "VERIFIED: str = \"" + found + "\""
+        if len(rest) == 6:
+            write_text(rest[4], "\"\"\"Written by tests/unit/port_verify.tg --update. Do not edit by hand.\"\"\"\n\n"
+                       + line + "\nVERIFIED_WITH: str = \"" + label + "\"\n")
+        recorded: str = read_text(rest[4])
+        check(recorded.find(line + "\n") >= 0, "verified.tg differs from this run; rerun with --update")
+    finally:
+        remove_all(work)
+    print("PASS", len(found.split(" ")), "of", len(table), "rules verified")
+    return 0
+
+
+status: int = main(sys.argv)
+sys.exit(status)

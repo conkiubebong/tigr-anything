@@ -1,0 +1,173 @@
+"""The `registry` and `port` commands."""
+
+import sys
+from scan_host import FsError, absolute, create_dir_all, exists, is_dir, read_file, write_atomic
+from anything.port.report import generated_source, plan_json, unresolved_json
+from anything.port.rules import Rule, is_verified, rule_table
+from anything.port.translate import Translation, translate
+from anything.port.verified import VERIFIED_WITH
+from anything.registry.catalog import Module, api_json, dependencies_json, find_json, parse_catalog, show_json
+from anything.wire.json_wire import json_string, utf8_bytes, utf8_line
+
+PORT_USAGE: str = "       tigr-anything registry find <words...> [--target T] [--limit N] [--catalog FILE]\n       tigr-anything registry show|api|deps <module> [--catalog FILE]\n       tigr-anything registry rules\n       tigr-anything port plan|dry-run <file.py>\n       tigr-anything port apply <file.py> <new-output-dir>"
+
+
+def _read(path: str) -> str:
+    if not exists(path) or is_dir(path):
+        raise ValueError("file does not exist: " + path)
+    data: list[int] = read_file(path)
+    if len(data) > 2097152:
+        raise ValueError("file is larger than 2 MiB: " + path)
+    return utf8_line(data)
+
+
+def _catalog(chosen: str) -> list[Module]:
+    path: str = chosen
+    if path == "":
+        path = "catalog/catalog.json"
+        if not exists(path) and len(sys.argv) > 0:
+            program: str = sys.argv[0].replace("\\", "/")
+            slash: int = program.rfind("/")
+            if slash >= 0:
+                path = program[:slash] + "/../catalog/catalog.json"
+    text: str = _read(path)
+    if text.startswith(chr(65279)):
+        text = text[1:]
+    return parse_catalog(text)
+
+
+def _rules_json() -> str:
+    items: list[str] = []
+    table: list[Rule] = rule_table()
+    for rule in table:
+        fixtures: list[str] = []
+        for fixture in rule.fixtures:
+            fixtures.append(json_string(fixture))
+        flag: str = "false"
+        if is_verified(rule):
+            flag = "true"
+        items.append("{\"id\":" + json_string(rule.id) + ",\"version\":" + str(rule.version)
+                     + ",\"source\":" + json_string(rule.source) + ",\"target\":" + json_string(rule.target)
+                     + ",\"condition\":" + json_string(rule.condition) + ",\"constraint\":" + json_string(rule.constraint)
+                     + ",\"fixtures\":[" + ",".join(fixtures) + "],\"verified\":" + flag + "}")
+    return "{\"verified_with\":" + json_string(VERIFIED_WITH) + ",\"rules\":[" + ",".join(items) + "]}"
+
+
+def registry_command(args: list[str]) -> int:
+    """Run `registry`: 0 on success, 1 when a search matches nothing, 2 for invalid input."""
+    plain: list[str] = []
+    catalog: str = ""
+    target: str = ""
+    limit: int = 20
+    try:
+        action: str = args[0] if len(args) > 0 else ""
+        position: int = 1
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if not item.startswith("--"):
+                plain.append(item)
+                continue
+            if position == len(args) or args[position] == "":
+                raise ValueError("missing value after " + item)
+            value: str = args[position]
+            position += 1
+            if item == "--catalog":
+                catalog = value
+            elif item == "--target" and action == "find":
+                target = value
+            elif item == "--limit" and action == "find" and len(value) < 5 and value.isalnum():
+                limit = int(value)
+            else:
+                raise ValueError("unknown option " + item)
+        if action == "rules" and len(plain) == 0:
+            print(_rules_json())
+            return 0
+        if action == "find" and len(plain) > 0:
+            found: list[Module] = _catalog(catalog)
+            report: str = find_json(found, plain, target, limit)
+            print(report)
+            return 1 if report.startswith("{\"matches\":0,") else 0
+        if (action == "show" or action == "api" or action == "deps") and len(plain) == 1:
+            modules: list[Module] = _catalog(catalog)
+            if action == "show":
+                print(show_json(modules, plain[0]))
+            elif action == "api":
+                print(api_json(modules, plain[0]))
+            else:
+                print(dependencies_json(modules, plain[0]))
+            return 0
+        print("Usage: " + PORT_USAGE.strip())
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2
+
+
+def _stem(path: str) -> str:
+    name: str = path.replace("\\", "/")
+    name = name[name.rfind("/") + 1:]
+    if not name.endswith(".py") or len(name) == 3:
+        raise ValueError("port needs a .py file")
+    return name[:len(name) - 3]
+
+
+def _key(path: str) -> str:
+    full: str = absolute(path)
+    return full.replace("\\", "/").lower()
+
+
+def _apply(source: str, output: str, translation: Translation) -> int:
+    stem: str = _stem(source)
+    parent: str = _key(source)
+    parent = parent[:parent.rfind("/")]
+    destination: str = _key(output)
+    if destination == parent or parent.startswith(destination + "/"):
+        raise ValueError("output directory must not be or contain the source directory")
+    module: str = output + "/" + stem + ".tg"
+    open: str = output + "/" + stem + ".unresolved.json"
+    if exists(module) or exists(open):
+        raise ValueError("output already exists; nothing was overwritten in " + output)
+    create_dir_all(output)
+    code: str = generated_source(translation)
+    if code != "":
+        data: list[int] = utf8_bytes(code)
+        write_atomic(module, data)
+        print("wrote " + module)
+    report: str = unresolved_json(translation)
+    bytes: list[int] = utf8_bytes(report)
+    write_atomic(open, bytes)
+    print("wrote " + open)
+    return 0 if report == "[]" else 1
+
+
+def port_command(args: list[str]) -> int:
+    """Run `port`: 0 when everything is ported, 1 when something is unresolved, 2 for errors."""
+    try:
+        action: str = args[0] if len(args) > 0 else ""
+        if (action == "plan" or action == "dry-run") and len(args) == 2 or action == "apply" and len(args) == 3:
+            stem: str = _stem(args[1])
+            source: str = _read(args[1])
+            translation: Translation = translate(source)
+            if action == "apply":
+                return _apply(args[1], args[2], translation)
+            report: str = unresolved_json(translation)
+            if action == "plan":
+                print(plan_json(args[1], translation))
+            else:
+                print("# " + stem + ".tg")
+                print(generated_source(translation))
+                print("# unresolved")
+                print(report)
+            return 0 if report == "[]" else 1
+        print("Usage: " + PORT_USAGE.strip())
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

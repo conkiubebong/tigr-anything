@@ -1,0 +1,62 @@
+"""Registry queries over a small catalog and over the repository catalog.
+
+daomai run --path . --path modules tests/unit/registry.tg -- <catalog/catalog.json>"""
+
+import fs
+import sys
+from anything.registry.catalog import Module, api_json, dependencies_json, find_json, find_modules, parse_catalog, show_json
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def small() -> None:
+    text: str = "[{\"name\":\"tigr_a\",\"latest\":\"v1\",\"keywords\":[\"zip\"],\"dependencies\":[\"tigr_b\"],\"verified_targets\":[\"windows-x64\"],\"api\":[\"pack\"]},{\"name\":\"tigr_b\",\"summary\":\"zip \\u00e9\",\"dependencies\":[\"tigr_gone\"],\"api\":[]}]"
+    modules: list[Module] = parse_catalog(text)
+    check(len(modules) == 2, "two modules")
+    one: list[str] = ["ZIP"]
+    found: list[int] = find_modules(modules, one, "")
+    check(len(found) == 2 and found[0] == 0 and found[1] == 1, "keyword ranks above summary")
+    on_windows: list[int] = find_modules(modules, one, "windows-x64")
+    check(len(on_windows) == 1, "target filter")
+    both: list[str] = ["zip", "nothing"]
+    check(find_json(modules, both, "", 5) == "{\"matches\":0,\"modules\":[]}", "every term must match")
+    deps: str = dependencies_json(modules, "tigr_a")
+    check(deps == "{\"module\":\"tigr_a\",\"direct\":[\"tigr_b\"],\"transitive\":[\"tigr_b\",\"tigr_gone\"],\"missing_from_catalog\":[\"tigr_gone\"]}", deps)
+    api: str = api_json(modules, "tigr_a")
+    check(api == "{\"module\":\"tigr_a\",\"signatures\":\"not_recorded\",\"api\":[{\"name\":\"pack\",\"signature\":null}]}", api)
+    shown: str = show_json(modules, "tigr_b")
+    check(shown.find("\"build_status\":\"not_recorded\"") >= 0 and shown.find("\"verified_targets\":[]") >= 0, shown)
+    for bad in ["{}", "[1]", "[{\"latest\":\"v1\"}]"]:
+        failed: bool = False
+        try:
+            rejected: list[Module] = parse_catalog(bad)
+        except ValueError:
+            failed = True
+        check(failed, "bad catalog " + bad)
+    unknown: bool = False
+    try:
+        missing: str = show_json(modules, "tigr_none")
+    except ValueError:
+        unknown = True
+    check(unknown, "unknown module")
+
+
+def repository(path: str) -> None:
+    text: str = fs.read_text(path)
+    modules: list[Module] = parse_catalog(text)
+    check(len(modules) > 100, "catalog size")
+    terms: list[str] = ["json"]
+    found: list[int] = find_modules(modules, terms, "")
+    named: bool = False
+    for index in found:
+        if modules[index].name == "tigr_json":
+            named = True
+    check(named, "tigr_json is found")
+    print("PASS registry over", len(modules), "modules;", len(found), "match json")
+
+
+small()
+repository(sys.argv[len(sys.argv) - 1])

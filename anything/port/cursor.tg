@@ -1,0 +1,248 @@
+"""Token cursor and per-function translation state."""
+
+from anything.symbols.lexer import STRING, WORD, Tokens
+from anything.wire.json_wire import utf8_line
+
+
+class Value:
+    """One translated expression. `name` marks a plain local, `fresh` a newly built list and
+    `literal` an integer constant whose value is `number`."""
+    code: str
+    type: str
+    name: bool
+    fresh: bool
+    literal: bool
+    number: int
+
+    def __init__(self, code: str, type: str) -> None:
+        self.code = code
+        self.type = type
+        self.name = False
+        self.fresh = False
+        self.literal = False
+        self.number = 0
+
+
+class Signature:
+    """Header of one top-level function; `error` is set when the header matches no rule."""
+    name: str
+    line: int
+    params: list[str]
+    types: list[str]
+    defaults: list[str]
+    returns: str
+    error: str
+    head: int
+    body: int
+    stop: int
+    first: int
+
+    def __init__(self, name: str, line: int) -> None:
+        self.name = name
+        self.line = line
+        self.params = []
+        self.types = []
+        self.defaults = []
+        self.returns = ""
+        self.error = ""
+        self.head = 0
+        self.body = 0
+        self.stop = 0
+        self.first = 0
+
+
+class Issue:
+    """A construct no rule matches, with the text an AI fallback needs."""
+    line: int
+    node: str
+    reason: str
+
+    def __init__(self, line: int, node: str, reason: str) -> None:
+        self.line = line
+        self.node = node
+        self.reason = reason
+
+
+class State:
+    """Cursor over one file plus the scope of the function being translated."""
+    tokens: Tokens
+    signatures: list[Signature]
+    pos: int
+    names: list[str]
+    types: list[str]
+    params: int
+    assigned: list[str]
+    loop_names: list[str]
+    frozen: list[str]
+    rules: list[str]
+    calls: list[str]
+    loops: int
+    breaks: int
+
+    def __init__(self, tokens: Tokens) -> None:
+        self.tokens = tokens
+        self.signatures = []
+        self.pos = 0
+        self.names = []
+        self.types = []
+        self.params = 0
+        self.assigned = []
+        self.loop_names = []
+        self.frozen = []
+        self.rules = []
+        self.calls = []
+        self.loops = 0
+        self.breaks = 0
+
+
+def use(state: State, rule: str) -> None:
+    if rule not in state.rules:
+        state.rules.append(rule)
+
+
+def word(state: State) -> str:
+    """Text of the current token, or "" for a literal or the end of the file."""
+    return state.tokens.at(state.pos)
+
+
+def operator(state: State) -> str:
+    """The punctuation operator at the cursor, joining adjacent characters."""
+    tokens: Tokens = state.tokens
+    if at_line_end(state):
+        return ""
+    first: str = tokens.at(state.pos)
+    if first == "" or first not in "=!<>+-*/%&|^~.:@(),[]{};":
+        return ""
+    second: str = _adjacent(state, state.pos + 1)
+    if second != "":
+        pair: str = first + second
+        if pair in ["**", "//", "<<", ">>"]:
+            third: str = _adjacent(state, state.pos + 2)
+            if third == "=":
+                return pair + third
+            return pair
+        if pair in ["==", "!=", "<=", ">=", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ":=", "@="]:
+            return pair
+    return first
+
+
+def _adjacent(state: State, index: int) -> str:
+    tokens: Tokens = state.tokens
+    if index >= tokens.count or tokens.start[index] != tokens.end[index - 1]:
+        return ""
+    return tokens.at(index)
+
+
+def advance(state: State, text: str) -> None:
+    """Step over an operator returned by `operator`."""
+    state.pos += len(text)
+
+
+def accept(state: State, text: str) -> bool:
+    if operator(state) == text or (word(state) == text and state.tokens.is_word(state.pos)):
+        if state.tokens.is_word(state.pos):
+            state.pos += 1
+        else:
+            advance(state, text)
+        return True
+    return False
+
+
+def expect(state: State, text: str) -> None:
+    if not accept(state, text):
+        raise ValueError("expected \"" + text + "\"")
+
+
+def at_line_end(state: State) -> bool:
+    return state.pos >= state.tokens.count or state.tokens.bol[state.pos]
+
+
+def end_line(state: State) -> None:
+    if not at_line_end(state):
+        raise ValueError("unsupported syntax after statement")
+
+
+def is_name(state: State) -> bool:
+    return state.tokens.is_word(state.pos)
+
+
+def is_string(state: State) -> bool:
+    return state.pos < state.tokens.count and state.tokens.kind[state.pos] == STRING
+
+
+def is_number(state: State) -> bool:
+    tokens: Tokens = state.tokens
+    if state.pos >= tokens.count or tokens.kind[state.pos] != WORD:
+        return False
+    first: int = tokens.data[tokens.start[state.pos]]
+    return first >= 48 and first <= 57
+
+
+def string_value(state: State) -> str:
+    """Decode the literal at the cursor (no prefix, one line, simple escapes) and step over it."""
+    tokens: Tokens = state.tokens
+    begin: int = tokens.start[state.pos]
+    end: int = tokens.end[state.pos]
+    quote: int = tokens.data[begin]
+    if quote != 34 and quote != 39:
+        raise ValueError("unsupported string prefix (bytes, raw and f-strings have no rule)")
+    if end - begin >= 6 and tokens.data[begin + 1] == quote and tokens.data[begin + 2] == quote:
+        raise ValueError("unsupported triple-quoted string value")
+    piece: list[int] = tokens.data[begin + 1:end - 1]
+    body: str = utf8_line(piece)
+    chars: list[str] = []
+    index: int = 0
+    while index < len(body):
+        char: str = body[index]
+        index += 1
+        if char == "\\":
+            escape: str = body[index]
+            index += 1
+            if escape == "n":
+                char = "\n"
+            elif escape == "t":
+                char = "\t"
+            elif escape == "r":
+                char = "\r"
+            elif escape == "\\" or escape == "'" or escape == "\"":
+                char = escape
+            else:
+                raise ValueError("unsupported string escape \\" + escape)
+        if ord(char) < 32 and char != "\n" and char != "\t" and char != "\r":
+            raise ValueError("unsupported control character in string")
+        chars.append(char)
+    state.pos += 1
+    return "".join(chars)
+
+
+def tigr_string(value: str) -> str:
+    chars: list[str] = ["\""]
+    for char in value:
+        if char == "\\" or char == "\"":
+            chars.append("\\" + char)
+        elif char == "\n":
+            chars.append("\\n")
+        elif char == "\t":
+            chars.append("\\t")
+        elif char == "\r":
+            chars.append("\\r")
+        else:
+            chars.append(char)
+    chars.append("\"")
+    return "".join(chars)
+
+
+def check_name(name: str) -> None:
+    reserved: list[str] = [
+        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
+        "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is",
+        "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+        "match", "case", "type", "tracked", "bytes", "mem", "ref", "mut", "move", "drop", "defer", "unsafe",
+        "extern", "spawn", "struct", "enum", "trait", "impl", "u8", "i8", "u16", "i16", "u32", "i32", "u64",
+        "i64", "usize", "isize", "u128", "i128", "f32", "f64", "int", "str", "bool", "float", "list", "dict",
+        "set", "tuple", "len", "abs", "min", "max", "ord", "chr", "range", "print", "ValueError"]
+    if name in reserved:
+        raise ValueError("unsupported name \"" + name + "\" (reserved or shadows a builtin)")
+    for char in name:
+        if ord(char) >= 128:
+            raise ValueError("unsupported non-ASCII identifier")

@@ -1,0 +1,207 @@
+"""Translate one Python file: signatures first, then each function body, then the call graph so
+that a function calling an unresolved one is unresolved too."""
+
+from anything.port.cursor import Issue, Signature, State, Value, accept, advance, check_name, expect, is_name, operator, use, word
+from anything.port.expr import expression
+from anything.port.statement import annotation, block, skip
+from anything.symbols.lexer import STRING, Tokens, match_brackets, tokenize
+from anything.wire.json_wire import utf8_bytes
+
+
+class Function:
+    """Result for one top-level function. `code` is empty unless `ported`."""
+    name: str
+    line: int
+    ported: bool
+    code: str
+    rules: list[str]
+    calls: list[str]
+    issues: list[Issue]
+    context: str
+    params: list[str]
+    returns: str
+
+    def __init__(self, name: str, line: int) -> None:
+        self.name = name
+        self.line = line
+        self.ported = False
+        self.code = ""
+        self.rules = []
+        self.calls = []
+        self.issues = []
+        self.context = ""
+        self.params = []
+        self.returns = ""
+
+
+class Translation:
+    """All functions of a file plus the module-level statements no rule covers."""
+    functions: list[Function]
+    module: list[Issue]
+
+    def __init__(self) -> None:
+        self.functions = []
+        self.module = []
+
+
+def _line_end(tokens: Tokens, start: int) -> int:
+    stop: int = start + 1
+    while stop < tokens.count and not tokens.bol[stop]:
+        stop += 1
+    return stop
+
+
+def _signature(state: State, signature: Signature) -> None:
+    state.pos = signature.head
+    state.pos += 2
+    expect(state, "(")
+    check_name(signature.name)
+    while not accept(state, ")"):
+        if not is_name(state):
+            raise ValueError("unsupported parameter form (*, **, / have no rule)")
+        name: str = word(state)
+        check_name(name)
+        state.pos += 1
+        if not accept(state, ":"):
+            raise ValueError("parameter \"" + name + "\" needs a type annotation")
+        kind: str = annotation(state)
+        default: str = ""
+        if operator(state) == "=":
+            advance(state, "=")
+            value: Value = expression(state)
+            simple: bool = value.literal or value.code == "True" or value.code == "False" or value.code.startswith("\"") and value.code.endswith("\"")
+            if value.type != kind or not simple:
+                raise ValueError("default value must be a literal of the parameter type")
+            default = value.code if not value.literal else str(value.number)
+        if name in signature.params:
+            raise ValueError("duplicate parameter " + name)
+        signature.params.append(name)
+        signature.types.append(kind)
+        signature.defaults.append(default)
+        if not accept(state, ","):
+            expect(state, ")")
+            break
+    if not accept(state, "->"):
+        raise ValueError("function needs a return annotation")
+    signature.returns = annotation(state)
+    signature.body = state.pos
+
+
+def _collect(state: State, result: Translation) -> None:
+    tokens: Tokens = state.tokens
+    position: int = 0
+    decorated: bool = False
+    while position < tokens.count:
+        state.pos = position
+        skip(state, position)
+        after: int = state.pos
+        first: str = tokens.at(position)
+        if tokens.column[position] != 0 or not tokens.bol[position]:
+            result.module.append(Issue(tokens.line[position], tokens.between(position, after), "unexpected indentation"))
+        elif first == "def" and position + 1 < tokens.count:
+            signature: Signature = Signature(tokens.at(position + 1), tokens.line[position])
+            signature.head = position
+            signature.first = position
+            signature.stop = after
+            if decorated:
+                signature.error = "decorators have no rule"
+                decorated = False
+            state.signatures.append(signature)
+        elif first == "@":
+            decorated = True
+        elif tokens.kind[position] != STRING or _line_end(tokens, position) != position + 1:
+            result.module.append(Issue(tokens.line[position], tokens.between(position, after), "module-level statement has no rule"))
+        position = after
+
+
+def _translate(state: State, signature: Signature) -> Function:
+    tokens: Tokens = state.tokens
+    function: Function = Function(signature.name, signature.line)
+    function.context = tokens.between(signature.first, signature.stop)
+    function.params = signature.types[:]
+    function.returns = signature.returns
+    if signature.error != "":
+        function.issues.append(Issue(signature.line, tokens.between(signature.head, _line_end(tokens, signature.head)), signature.error))
+        return function
+    state.names = [""]
+    state.types = [signature.returns]
+    state.params = len(signature.params)
+    state.assigned = []
+    state.loop_names = []
+    state.frozen = []
+    state.rules = []
+    state.calls = []
+    state.loops = 0
+    state.breaks = 0
+    parameters: list[str] = []
+    for index in range(len(signature.params)):
+        name: str = signature.params[index]
+        state.names.append(name)
+        state.types.append(signature.types[index])
+        state.assigned.append(name)
+        text: str = name + ": " + signature.types[index]
+        if signature.defaults[index] != "":
+            text += " = " + signature.defaults[index]
+        parameters.append(text)
+    use(state, "PY-FN-001")
+    lines: list[str] = ["def " + signature.name + "(" + ", ".join(parameters) + ") -> " + signature.returns + ":"]
+    state.pos = signature.body
+    try:
+        ends: bool = block(state, signature.head, "    ", lines, function.issues)
+        if not ends:
+            function.issues.append(Issue(signature.line, "def " + signature.name, "a path reaches the end and returns None"))
+    except ValueError as error:
+        function.issues.append(Issue(signature.line, "def " + signature.name, str(error)))
+    function.rules = state.rules[:]
+    function.calls = state.calls[:]
+    if len(function.issues) == 0:
+        function.ported = True
+        function.code = "\n".join(lines)
+    return function
+
+
+def _blocked_callee(result: Translation, function: Function) -> str:
+    for name in function.calls:
+        for other in result.functions:
+            if other.name == name and not other.ported:
+                return name
+    return ""
+
+
+def translate(source: str) -> Translation:
+    """Translate Python text. Raise ValueError when the file cannot be tokenized."""
+    data: list[int] = utf8_bytes(source)
+    tokens: Tokens = tokenize(data, "python")
+    partners: list[int] = match_brackets(tokens)
+    assert len(partners) == tokens.count
+    state: State = State(tokens)
+    result: Translation = Translation()
+    _collect(state, result)
+    seen: list[str] = []
+    for signature in state.signatures:
+        if signature.name in seen:
+            for other in state.signatures:
+                if other.name == signature.name:
+                    other.error = "function is defined more than once"
+        seen.append(signature.name)
+    for signature in state.signatures:
+        if signature.error == "":
+            try:
+                _signature(state, signature)
+            except ValueError as error:
+                signature.error = str(error)
+    for signature in state.signatures:
+        function: Function = _translate(state, signature)
+        result.functions.append(function)
+    changed: bool = True
+    while changed:
+        changed = False
+        for function in result.functions:
+            if function.ported:
+                callee: str = _blocked_callee(result, function)
+                if callee != "":
+                    function.ported = False
+                    function.code = ""
+                    function.issues.append(Issue(function.line, "def " + function.name, "calls unresolved function " + callee))
+                    changed = True
+    return result

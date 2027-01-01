@@ -1,0 +1,182 @@
+"""Port tasks of a project: one per dependency cycle, in dependency waves, with declared
+weights. A task is blocked when it needs a file that could not be analyzed."""
+
+from anything.analysis.graph import CondensedGraph, condense_dependencies
+from anything.index.build import extracts_imports
+from anything.index.model import LanguageCoverage
+from anything.scan.model import ScanFile
+from anything.simulate.model import Project
+from anything.simulate.report import padded
+
+
+class Task:
+    """`deps` are indexes of earlier tasks. `blocker` is "" for a ready task."""
+    files: list[str]
+    deps: list[int]
+    wave: int
+    weight: int
+    blocker: str
+
+    def __init__(self, wave: int) -> None:
+        self.files = []
+        self.deps = []
+        self.wave = wave
+        self.weight = 0
+        self.blocker = ""
+
+
+class Unanalyzed:
+    """A code file whose dependencies are unknown, and why."""
+    path: str
+    reason: str
+
+    def __init__(self, path: str, reason: str) -> None:
+        self.path = path
+        self.reason = reason
+
+
+class PortPlan:
+    """Tasks ordered by wave then first file; unanalyzed files ordered by path."""
+    tasks: list[Task]
+    unanalyzed: list[Unanalyzed]
+    waves: int
+
+    def __init__(self) -> None:
+        self.tasks = []
+        self.unanalyzed = []
+        self.waves = 0
+
+
+def _go_module(path: str, modules: set[str]) -> bool:
+    folder: str = path
+    while folder != "":
+        cut: int = folder.rfind("/")
+        folder = folder[:cut] if cut >= 0 else ""
+        if folder in modules:
+            return True
+    return False
+
+
+def _imports(project: Project, key: str) -> bool:
+    """True when an IMPORTS edge starts or ends at `key`."""
+    if key in project.uses:
+        for target in project.uses[key]:
+            identity: str = key + "\n" + target
+            if project.relation[identity].startswith("IMPORTS/"):
+                return True
+    if key in project.users:
+        for source in project.users[key]:
+            identity: str = source + "\n" + key
+            if project.relation[identity].startswith("IMPORTS/"):
+                return True
+    return False
+
+
+def _reason(file: ScanFile, failed: set[str], modules: set[str], project: Project) -> str:
+    """Why the imports of `file` are unknown, or "" when they were read."""
+    if not extracts_imports(file.language):
+        return "no import extraction for " + file.language
+    if file.note != "":
+        return "not read: " + file.note
+    if file.path in failed:
+        return "analysis error"
+    entry: LanguageCoverage = project.graph.coverage[file.language]
+    if entry.analyzed == 0 and len(entry.errors) > 0:
+        return "analysis of " + file.language + " failed"
+    # The Rust analyzer reaches files from crate entries only and does not say which.
+    if file.language == "rust" and entry.analyzed < entry.files and not _imports(project, "file:" + file.path):
+        return "no crate entry reached it, or it has no import edge"
+    if file.language == "go" and (not file.path.endswith(".go") or not _go_module(file.path, modules)):
+        return "no go.mod above the file"
+    if file.language == "python" and not file.path.endswith(".py"):
+        return "not a .py file"
+    if file.language == "tigr" and not file.path.endswith(".tg"):
+        return "not a .tg file"
+    return ""
+
+
+def port_plan(project: Project, weight: str) -> PortPlan:
+    """`weight` is `files` (1 per file) or `kib` (1 per started KiB of a file). Vendor and
+    build-output files are not ported. Raise ValueError for another weight."""
+    if weight != "files" and weight != "kib":
+        raise ValueError("weight is files or kib")
+    failed: set[str] = set()
+    for language in project.graph.coverage:
+        entry: LanguageCoverage = project.graph.coverage[language]
+        for error in entry.errors:
+            cut: int = error.find(": ")
+            if cut > 0:
+                failed.add(error[:cut])
+    modules: set[str] = set()
+    for file in project.inventory.files:
+        if file.path == "go.mod":
+            modules.add("")
+        elif file.path.endswith("/go.mod"):
+            modules.add(file.path[:len(file.path) - 7])
+    plan: PortPlan = PortPlan()
+    paths: list[str] = []
+    sizes: list[int] = []
+    number: dict[str, int] = {}
+    unknown: set[str] = set()
+    for file in project.inventory.files:
+        if file.kind == "vendor" or file.kind == "build-output" or file.language not in project.graph.coverage:
+            continue
+        reason: str = _reason(file, failed, modules, project)
+        if reason != "":
+            plan.unanalyzed.append(Unanalyzed(file.path, reason))
+            unknown.add(file.path)
+            continue
+        number[file.path] = len(paths)
+        paths.append(file.path)
+        sizes.append(file.size)
+    edges: list[list[int]] = []
+    blockers: list[str] = []
+    for path in paths:
+        needed: list[int] = []
+        blocker: str = ""
+        dependencies: list[str] = project.file_dependencies(path)
+        for dependency in dependencies:
+            if dependency in number:
+                needed.append(number[dependency])
+            elif dependency in unknown and blocker == "":
+                blocker = "needs unanalyzed " + dependency
+        edges.append(needed)
+        blockers.append(blocker)
+    condensed: CondensedGraph = condense_dependencies(edges)
+    keys: list[str] = []
+    group_by_key: dict[str, int] = {}
+    for group in range(len(condensed.components)):
+        first: int = len(paths)
+        for member in condensed.components[group]:
+            first = min(first, member)
+        key: str = padded(condensed.waves[group]) + padded(first)
+        keys.append(key)
+        group_by_key[key] = group
+    keys.sort()
+    order: list[int] = []
+    for group in range(len(keys)):
+        order.append(0)
+    for position in range(len(keys)):
+        order[group_by_key[keys[position]]] = position
+    for position in range(len(keys)):
+        group: int = group_by_key[keys[position]]
+        task: Task = Task(condensed.waves[group])
+        members: list[int] = []
+        for member in condensed.components[group]:
+            members.append(member)
+        members.sort()
+        for member in members:
+            task.files.append(paths[member])
+            task.weight += max(1, (sizes[member] + 1023) // 1024) if weight == "kib" else 1
+            if task.blocker == "":
+                task.blocker = blockers[member]
+        for other in condensed.dependencies[group]:
+            task.deps.append(order[other])
+        task.deps.sort()
+        # Dependencies sit in earlier waves, so they are already in the plan.
+        for earlier in task.deps:
+            if task.blocker == "" and plan.tasks[earlier].blocker != "":
+                task.blocker = "needs blocked " + plan.tasks[earlier].files[0]
+        plan.waves = max(plan.waves, task.wave + 1)
+        plan.tasks.append(task)
+    return plan

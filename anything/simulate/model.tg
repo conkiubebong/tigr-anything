@@ -1,0 +1,78 @@
+"""The dependency view every simulation reads, built from a fresh scan.
+
+An edge of the project graph means "source depends on target", except the `CONTAINS` edges of
+the workspace node, which are left out."""
+
+from scan_host import FsError
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.index.build import build_graph
+from anything.index.model import ProjectGraph
+from anything.context.files import project_root
+
+
+class Project:
+    """The inventory and graph of one project, with both edge directions."""
+    inventory: ScanInventory
+    graph: ProjectGraph
+    uses: dict[str, list[str]]
+    users: dict[str, list[str]]
+    relation: dict[str, str]
+
+    def __init__(self, inventory: ScanInventory, graph: ProjectGraph) -> None:
+        self.inventory = inventory
+        self.graph = graph
+        self.uses = {}
+        self.users = {}
+        self.relation = {}
+        for edge in graph.edges:
+            source: str = edge.source
+            target: str = edge.target
+            if source == "workspace":
+                continue
+            if source not in self.uses:
+                self.uses[source] = []
+            if target not in self.users:
+                self.users[target] = []
+            identity: str = source + "\n" + target
+            if identity in self.relation:
+                continue
+            self.relation[identity] = edge.kind + "/" + edge.provenance
+            self.uses[source].append(target)
+            self.users[target].append(source)
+
+    def file_dependencies(self, path: str) -> list[str]:
+        """Project files `path` depends on directly; packages and endpoints are looked through."""
+        start: str = "file:" + path
+        pending: list[str] = [start]
+        seen: set[str] = set()
+        seen.add(start)
+        found: list[str] = []
+        cursor: int = 0
+        while cursor < len(pending):
+            key: str = pending[cursor]
+            cursor += 1
+            if key not in self.uses:
+                continue
+            for target in self.uses[key]:
+                if target in seen:
+                    continue
+                seen.add(target)
+                if target.startswith("file:"):
+                    found.append(target[5:])
+                else:
+                    pending.append(target)
+        found.sort()
+        return found
+
+
+def load_simulation(root: str) -> Project:
+    """Scan `root` and extract its graph. Raise ValueError for a bad root."""
+    full: str = project_root(root)
+    options: ScanOptions = ScanOptions()
+    try:
+        inventory: ScanInventory = scan_project(full, options)
+        graph: ProjectGraph = build_graph(inventory)
+        return Project(inventory, graph)
+    except FsError as failure:
+        raise ValueError(failure.text)

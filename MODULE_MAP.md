@@ -29,6 +29,8 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Project inventory, hashes, image sizes and incremental index | CLI `scan`, `anything.scan.engine.scan_project` | `anything/scan/`, `cli/commands/scan_commands.tg` |
 | Project graph and impact queries through `tigrgraph` | CLI `graph` | `anything/index/`, `cli/commands/graph_commands.tg`, `cli/{linux,windows}/graph_host.tg` |
 | Functions and types of Tigr, Python, Rust and Go source | CLI `symbols` | `anything/symbols/`, `cli/commands/symbol_commands.tg` |
+| Simulation: impact, port dry run, agent schedule, token estimate | CLI `simulate` | `anything/simulate/`, `cli/commands/simulate_commands.tg` |
+| Module registry queries and verified Python-to-Tigr port rules | CLI `registry`, `port` | `anything/registry/`, `anything/port/`, `cli/commands/port_commands.tg` |
 | Tigr and JavaScript/TypeScript imports, web and cross-language links | CLI `graph build` | `anything/analysis/{tigr,javascript,web,link}/` |
 | Rust crate discovery, module references, cycle grouping and port waves | CLI `analyze-rust`, `anything.analyze_rust_project` | `anything/analysis/rust/`, `anything/analysis/graph.tg` |
 | Cargo workspace inventory and ranked dependency waves | Native CLI `analyze-rust-workspace` | `cli/commands/cargo_analysis.tg`, `anything/analysis/rust/cargo_*.tg` |

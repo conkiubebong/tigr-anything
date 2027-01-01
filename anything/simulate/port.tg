@@ -1,0 +1,60 @@
+"""The port dry-run: tasks by wave, then the files that could not be analyzed."""
+
+from anything.simulate.model import Project, load_simulation
+from anything.simulate.plan import PortPlan, Task, port_plan
+from anything.simulate.report import Page, coverage, header, strings
+from anything.wire.json_wire import json_string
+
+_LISTED: int = 100
+
+
+def simulate_port(root: str, weight: str, offset: int, limit: int) -> str:
+    """One page of items: every task (`ready` or `blocked`) followed by every `unanalyzed`
+    file. Raise ValueError for a bad root or weight."""
+    project: Project = load_simulation(root)
+    plan: PortPlan = port_plan(project, weight)
+    ready: int = 0
+    blocked: int = 0
+    total_weight: int = 0
+    counts: list[int] = []
+    for number in range(plan.waves):
+        counts.append(0)
+    for task in plan.tasks:
+        counts[task.wave] += 1
+        total_weight += task.weight
+        if task.blocker == "":
+            ready += 1
+        else:
+            blocked += 1
+    page: Page = Page(offset, limit, len(plan.tasks) + len(plan.unanalyzed))
+    items: list[str] = []
+    for number in range(page.first, page.last):
+        if number >= len(plan.tasks):
+            skipped: int = number - len(plan.tasks)
+            item: str = "{\"status\":\"unanalyzed\",\"path\":" + json_string(plan.unanalyzed[skipped].path)
+            items.append(item + ",\"reason\":" + json_string(plan.unanalyzed[skipped].reason) + "}")
+            continue
+        task: Task = plan.tasks[number]
+        state: str = "ready" if task.blocker == "" else "blocked"
+        needed: list[str] = []
+        for dependency in range(min(len(task.deps), _LISTED)):
+            needed.append(str(task.deps[dependency]))
+        item: str = "{\"status\":" + json_string(state) + ",\"task\":" + str(number) + ",\"wave\":" + str(task.wave)
+        item += ",\"weight\":" + str(task.weight) + ",\"fileCount\":" + str(len(task.files))
+        item += ",\"files\":" + strings(task.files, _LISTED) + ",\"dependencyCount\":" + str(len(task.deps))
+        item += ",\"dependsOn\":[" + ",".join(needed) + "]"
+        if task.blocker != "":
+            item += ",\"blocker\":" + json_string(task.blocker)
+        items.append(item + "}")
+    waves: list[str] = []
+    for number in range(min(plan.waves, _LISTED)):
+        waves.append(str(counts[number]))
+    text: str = header("port", "simulation", project.inventory.root)
+    text += ",\"weight\":" + json_string(weight)
+    text += ",\"summary\":{\"tasks\":" + str(len(plan.tasks)) + ",\"ready\":" + str(ready)
+    text += ",\"blocked\":" + str(blocked) + ",\"unanalyzedFiles\":" + str(len(plan.unanalyzed))
+    text += ",\"totalWeight\":" + str(total_weight) + ",\"waveCount\":" + str(plan.waves)
+    text += ",\"tasksPerWave\":[" + ",".join(waves) + "]}"
+    text += ",\"items\":[" + ",".join(items) + "],\"page\":" + page.json()
+    text += ",\"coverage\":" + coverage(project.graph)
+    return text + ",\"notes\":\"dry run: nothing is ported; weights are declared units, not time; a ready task can still miss edges (unresolved or dynamic imports, Python test files), see coverage\"}"

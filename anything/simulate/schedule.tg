@@ -1,0 +1,171 @@
+"""List scheduling of the ready port tasks on N workers. The task with the longest chain of
+dependants starts first. Time is counted in the declared weight units, never in seconds."""
+
+from anything.simulate.model import Project, load_simulation
+from anything.simulate.plan import PortPlan, Task, port_plan
+from anything.simulate.report import Page, coverage, header, padded, strings
+from anything.wire.json_wire import json_string
+
+_LISTED: int = 20
+_PATH: int = 100
+_WORKERS: int = 256
+_SLOT: int = 1024
+
+
+class _Heap:
+    """A minimum heap of integers."""
+    values: list[int]
+
+    def __init__(self) -> None:
+        self.values = []
+
+    def push(self, value: int) -> None:
+        self.values.append(value)
+        child: int = len(self.values) - 1
+        while child > 0:
+            parent: int = (child - 1) // 2
+            if self.values[parent] <= value:
+                break
+            self.values[child] = self.values[parent]
+            child = parent
+        self.values[child] = value
+
+    def pop(self) -> int:
+        top: int = self.values[0]
+        last: int = self.values.pop()
+        size: int = len(self.values)
+        if size == 0:
+            return top
+        parent: int = 0
+        while 2 * parent + 1 < size:
+            child: int = 2 * parent + 1
+            if child + 1 < size and self.values[child + 1] < self.values[child]:
+                child += 1
+            if self.values[child] >= last:
+                break
+            self.values[parent] = self.values[child]
+            parent = child
+        self.values[parent] = last
+        return top
+
+
+def simulate_agents(root: str, agents: int, weight: str, offset: int, limit: int) -> str:
+    """One page of the schedule in start order. Raise ValueError for a bad root, weight or a
+    worker count outside 1..256."""
+    if agents < 1 or agents > _WORKERS:
+        raise ValueError("agents is 1 to " + str(_WORKERS))
+    project: Project = load_simulation(root)
+    plan: PortPlan = port_plan(project, weight)
+    count: int = len(plan.tasks)
+    dependants: list[list[int]] = []
+    waiting: list[int] = []
+    chain: list[int] = []
+    follower: list[int] = []
+    for number in range(count):
+        dependants.append([])
+        waiting.append(0)
+        chain.append(0)
+        follower.append(-1)
+    for number in range(count):
+        task: Task = plan.tasks[number]
+        if task.blocker == "":
+            for dependency in task.deps:
+                dependants[dependency].append(number)
+            waiting[number] = len(task.deps)
+    ranked: list[str] = []
+    total: int = 0
+    critical: int = 0
+    start: int = -1
+    for number in range(count - 1, -1, -1):
+        if plan.tasks[number].blocker != "":
+            continue
+        longest: int = 0
+        for user in dependants[number]:
+            if chain[user] > longest:
+                longest = chain[user]
+                follower[number] = user
+        chain[number] = plan.tasks[number].weight + longest
+        total += plan.tasks[number].weight
+        if chain[number] >= critical:
+            critical = chain[number]
+            start = number
+        ranked.append(padded(999999999999 - chain[number]) + padded(number))
+    ranked.sort()
+    task_of: list[int] = []
+    rank: list[int] = []
+    for number in range(count):
+        rank.append(-1)
+    for position in range(len(ranked)):
+        number: int = int(ranked[position][12:])
+        task_of.append(number)
+        rank[number] = position
+    ready: _Heap = _Heap()
+    for number in range(count):
+        if rank[number] >= 0 and waiting[number] == 0:
+            ready.push(rank[number])
+    idle: _Heap = _Heap()
+    busy: list[int] = []
+    for worker in range(agents):
+        idle.push(worker)
+        busy.append(0)
+    running: _Heap = _Heap()
+    holder: list[int] = []
+    for worker in range(agents):
+        holder.append(-1)
+    placed: list[int] = []
+    workers: list[int] = []
+    starts: list[int] = []
+    now: int = 0
+    while len(ready.values) > 0 or len(running.values) > 0:
+        while len(ready.values) > 0 and len(idle.values) > 0:
+            number: int = task_of[ready.pop()]
+            worker: int = idle.pop()
+            placed.append(number)
+            workers.append(worker)
+            starts.append(now)
+            holder[worker] = number
+            busy[worker] += plan.tasks[number].weight
+            running.push((now + plan.tasks[number].weight) * _SLOT + worker)
+        now = running.values[0] // _SLOT
+        while len(running.values) > 0 and running.values[0] // _SLOT == now:
+            worker: int = running.pop() % _SLOT
+            idle.push(worker)
+            done: int = holder[worker]
+            for user in dependants[done]:
+                waiting[user] -= 1
+                if waiting[user] == 0:
+                    ready.push(rank[user])
+    page: Page = Page(offset, limit, len(placed))
+    items: list[str] = []
+    for position in range(page.first, page.last):
+        number: int = placed[position]
+        task: Task = plan.tasks[number]
+        item: str = "{\"task\":" + str(number) + ",\"worker\":" + str(workers[position])
+        item += ",\"start\":" + str(starts[position]) + ",\"end\":" + str(starts[position] + task.weight)
+        item += ",\"wave\":" + str(task.wave) + ",\"fileCount\":" + str(len(task.files))
+        items.append(item + ",\"files\":" + strings(task.files, _LISTED) + "}")
+    path: list[str] = []
+    length: int = 0
+    step: int = start
+    while step >= 0:
+        length += 1
+        if len(path) < _PATH:
+            item: str = "{\"task\":" + str(step) + ",\"weight\":" + str(plan.tasks[step].weight)
+            path.append(item + ",\"file\":" + json_string(plan.tasks[step].files[0]) + "}")
+        step = follower[step]
+    loads: list[str] = []
+    for worker in range(agents):
+        loads.append(str(busy[worker]))
+    share: int = total * 1000 // (agents * now) if now > 0 else 0
+    text: str = header("agents", "simulation", project.inventory.root)
+    text += ",\"agents\":" + str(agents) + ",\"weight\":" + json_string(weight)
+    text += ",\"summary\":{\"scheduledTasks\":" + str(len(placed))
+    text += ",\"blockedTasks\":" + str(count - len(placed)) + ",\"unanalyzedFiles\":" + str(len(plan.unanalyzed))
+    text += ",\"totalWeight\":" + str(total) + ",\"makespanUnits\":" + str(now)
+    text += ",\"lowerBoundUnits\":" + str(max(critical, (total + agents - 1) // agents))
+    text += ",\"utilizationPermille\":" + str(share) + ",\"busyUnits\":[" + ",".join(loads) + "]}"
+    text += ",\"criticalPath\":{\"units\":" + str(critical) + ",\"taskCount\":" + str(length)
+    text += ",\"tasks\":[" + ",".join(path) + "]}"
+    text += ",\"items\":[" + ",".join(items) + "],\"page\":" + page.json()
+    text += ",\"coverage\":" + coverage(project.graph)
+    return text + ",\"notes\":\"list scheduling over declared weights; units are not time, and coordination, failures and rework are not modelled; utilizationPermille = totalWeight*1000/(agents*makespanUnits)\"}"

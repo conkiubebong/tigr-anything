@@ -1,0 +1,427 @@
+"""Statement rules. Each statement that matches no rule becomes one Issue and is skipped, so a
+function reports all of its unsupported statements at once."""
+
+from anything.port.cursor import Issue, State, Value, accept, advance, at_line_end, check_name, end_line, expect, is_name, is_string, operator, string_value, tigr_string, use, word
+from anything.port.expr import expression, truth
+from anything.symbols.lexer import Tokens
+
+
+def block(state: State, header: int, indent: str, out: list[str], issues: list[Issue]) -> bool:
+    """Translate the suite under the header statement at token `header`. Return True when every
+    path through it leaves the enclosing block."""
+    expect(state, ":")
+    tokens: Tokens = state.tokens
+    if state.pos >= tokens.count or not tokens.bol[state.pos] or tokens.column[state.pos] <= tokens.column[header]:
+        raise ValueError("one-line or empty block has no rule")
+    column: int = tokens.column[state.pos]
+    ends: bool = False
+    while state.pos < tokens.count and tokens.bol[state.pos] and tokens.column[state.pos] >= column:
+        start: int = state.pos
+        if tokens.column[start] != column:
+            raise ValueError("inconsistent indentation")
+        if ends:
+            issues.append(_issue(state, start, "unreachable statement"))
+            skip(state, start)
+            continue
+        try:
+            ends = _statement(state, indent, out, issues)
+        except ValueError as error:
+            issues.append(_issue(state, start, str(error)))
+            skip(state, start)
+    return ends
+
+
+def _issue(state: State, start: int, reason: str) -> Issue:
+    tokens: Tokens = state.tokens
+    stop: int = start + 1
+    while stop < tokens.count and not tokens.bol[stop]:
+        stop += 1
+    return Issue(tokens.line[start], tokens.between(start, stop), reason)
+
+
+def skip(state: State, start: int) -> None:
+    """Move past the statement at `start` with its suite and any elif/else/except clauses."""
+    tokens: Tokens = state.tokens
+    column: int = tokens.column[start]
+    position: int = start + 1
+    while position < tokens.count:
+        if tokens.bol[position] and tokens.column[position] <= column:
+            clause: str = tokens.at(position)
+            if tokens.column[position] < column or clause not in ["elif", "else", "except", "finally"]:
+                break
+        position += 1
+    state.pos = position
+
+
+def _statement(state: State, indent: str, out: list[str], issues: list[Issue]) -> bool:
+    start: int = state.pos
+    keyword: str = word(state)
+    if is_string(state):
+        string_value_end: int = state.pos + 1
+        if string_value_end >= state.tokens.count or state.tokens.bol[string_value_end]:
+            state.pos = string_value_end
+            return False
+    if keyword == "return":
+        state.pos += 1
+        _return(state, indent, out)
+        return True
+    if keyword == "if":
+        state.pos += 1
+        return _if(state, start, indent, out, issues)
+    if keyword == "while":
+        state.pos += 1
+        return _while(state, start, indent, out, issues)
+    if keyword == "for":
+        state.pos += 1
+        _for(state, start, indent, out, issues)
+        return False
+    if keyword == "pass" or keyword == "break" or keyword == "continue":
+        state.pos += 1
+        end_line(state)
+        if keyword != "pass" and state.loops == 0:
+            raise ValueError(keyword + " outside a loop")
+        if keyword == "break":
+            state.breaks += 1
+        use(state, "PY-LOOP-CONTROL-001")
+        out.append(indent + keyword)
+        return keyword != "pass"
+    if keyword == "raise":
+        state.pos += 1
+        _raise(state, indent, out)
+        return True
+    if keyword in ["try", "with", "def", "class", "import", "from", "global", "nonlocal", "del", "assert", "async", "match"]:
+        raise ValueError(keyword + " statement has no rule")
+    _assignment(state, indent, out)
+    return False
+
+
+def _return(state: State, indent: str, out: list[str]) -> None:
+    if at_line_end(state):
+        raise ValueError("bare return has no rule")
+    value: Value = expression(state)
+    end_line(state)
+    # The scope's first entry holds the return type under the empty name.
+    returns: str = state.types[0]
+    if value.type == "list[]":
+        value.type = returns
+    if value.type != returns:
+        raise ValueError("return type " + value.type + " does not match " + returns)
+    if returns.startswith("list") and not value.fresh and (not value.name or _is_param(state, value.code)):
+        raise ValueError("returning a parameter list would alias the caller's list")
+    use(state, "PY-RETURN-001")
+    out.append(indent + "return " + value.code)
+
+
+def _raise(state: State, indent: str, out: list[str]) -> None:
+    if word(state) != "ValueError":
+        raise ValueError("only raise ValueError(\"text\") has a rule")
+    state.pos += 1
+    expect(state, "(")
+    if not is_string(state):
+        raise ValueError("raise needs one string literal")
+    text: str = string_value(state)
+    expect(state, ")")
+    end_line(state)
+    use(state, "PY-RAISE-001")
+    out.append(indent + "raise ValueError(" + tigr_string(text) + ")")
+
+
+def _common(first: list[str], second: list[str]) -> list[str]:
+    result: list[str] = []
+    for name in first:
+        if name in second:
+            result.append(name)
+    return result
+
+
+def _if(state: State, start: int, indent: str, out: list[str], issues: list[Issue]) -> bool:
+    condition: Value = truth(state, expression(state))
+    use(state, "PY-IF-001")
+    out.append(indent + "if " + condition.code + ":")
+    inner: str = indent + "    "
+    before: list[str] = state.assigned[:]
+    merged: list[str] = []
+    reached: bool = False
+    ends: bool = block(state, start, inner, out, issues)
+    if not ends:
+        merged = state.assigned[:]
+        reached = True
+    complete: bool = False
+    tokens: Tokens = state.tokens
+    while state.pos < tokens.count and tokens.bol[state.pos] and tokens.column[state.pos] == tokens.column[start] and (word(state) == "elif" or word(state) == "else"):
+        clause: int = state.pos
+        state.assigned = before[:]
+        state.pos += 1
+        if tokens.at(clause) == "elif":
+            test: Value = truth(state, expression(state))
+            out.append(indent + "elif " + test.code + ":")
+        else:
+            out.append(indent + "else:")
+            complete = True
+        leaves: bool = block(state, clause, inner, out, issues)
+        if not leaves:
+            ends = False
+            if reached:
+                merged = _common(merged, state.assigned)
+            else:
+                merged = state.assigned[:]
+                reached = True
+        if complete:
+            break
+    if not complete:
+        if reached:
+            merged = _common(merged, before)
+        else:
+            merged = before[:]
+        state.assigned = merged[:]
+        return False
+    state.assigned = merged[:] if reached else before[:]
+    return ends
+
+
+def _while(state: State, start: int, indent: str, out: list[str], issues: list[Issue]) -> bool:
+    forever: bool = word(state) == "True"
+    condition: Value = truth(state, expression(state))
+    use(state, "PY-WHILE-001")
+    out.append(indent + "while " + condition.code + ":")
+    before: list[str] = state.assigned[:]
+    breaks: int = state.breaks
+    state.breaks = 0
+    state.loops += 1
+    inner: str = indent + "    "
+    block(state, start, inner, out, issues)
+    state.loops -= 1
+    left: bool = state.breaks > 0
+    state.breaks = breaks
+    state.assigned = before[:]
+    if word(state) == "else" and state.tokens.column[state.pos] == state.tokens.column[start]:
+        raise ValueError("while-else has no rule")
+    return forever and not left
+
+
+def _for(state: State, start: int, indent: str, out: list[str], issues: list[Issue]) -> None:
+    if not is_name(state):
+        raise ValueError("unsupported loop target")
+    name: str = word(state)
+    check_name(name)
+    state.pos += 1
+    if not accept(state, "in"):
+        raise ValueError("tuple loop target has no rule")
+    if name in state.names and name not in state.loop_names:
+        raise ValueError("loop variable \"" + name + "\" is also an ordinary local")
+    if name in state.assigned:
+        raise ValueError("nested loops reuse the variable \"" + name + "\"")
+    element: str = ""
+    source: str = ""
+    frozen: str = ""
+    if word(state) == "range" and state.tokens.at(state.pos + 1) == "(":
+        state.pos += 2
+        source = _range(state)
+        element = "int"
+        use(state, "PY-FOR-RANGE-001")
+    else:
+        value: Value = expression(state)
+        source = value.code
+        if value.name:
+            frozen = value.code
+        if value.type == "str":
+            element = "str"
+            use(state, "PY-STR-ITER-001")
+        elif value.type.startswith("list[") and value.type != "list[]" and (value.name or source.find(".split(") >= 0):
+            element = value.type[5:len(value.type) - 1]
+            use(state, "PY-LIST-ITER-001")
+        else:
+            raise ValueError("for needs range, a str, a local list or str.split")
+    if name in state.names:
+        for index in range(len(state.names)):
+            if state.names[index] == name and state.types[index] != element:
+                raise ValueError("loop variable \"" + name + "\" changes type")
+    else:
+        state.names.append(name)
+        state.types.append(element)
+        state.loop_names.append(name)
+    out.append(indent + "for " + name + " in " + source + ":")
+    before: list[str] = state.assigned[:]
+    state.assigned.append(name)
+    locked: list[str] = state.frozen[:]
+    if frozen != "":
+        state.frozen.append(frozen)
+    state.frozen.append(name)
+    breaks: int = state.breaks
+    state.loops += 1
+    inner: str = indent + "    "
+    block(state, start, inner, out, issues)
+    state.loops -= 1
+    state.breaks = breaks
+    state.frozen = locked[:]
+    state.assigned = before[:]
+    if word(state) == "else" and state.tokens.column[state.pos] == state.tokens.column[start]:
+        raise ValueError("for-else has no rule")
+
+
+def _range(state: State) -> str:
+    codes: list[str] = []
+    step: bool = True
+    while not accept(state, ")"):
+        value: Value = expression(state)
+        if value.type != "int":
+            raise ValueError("range needs int arguments")
+        codes.append(value.code)
+        step = value.literal and value.number != 0
+        if not accept(state, ","):
+            expect(state, ")")
+            break
+    if len(codes) < 1 or len(codes) > 3 or (len(codes) == 3 and not step):
+        raise ValueError("range needs 1 or 2 arguments, or a literal non-zero step")
+    return "range(" + ", ".join(codes) + ")"
+
+
+def _is_param(state: State, name: str) -> bool:
+    for index in range(1, state.params + 1):
+        if state.names[index] == name:
+            return True
+    return False
+
+
+def _mutable(state: State, name: str) -> None:
+    if _is_param(state, name):
+        raise ValueError("mutating the parameter list \"" + name + "\" is not a pure function")
+    if name in state.frozen:
+        raise ValueError("\"" + name + "\" is changed while a loop iterates it")
+
+
+def _type_of(state: State, name: str) -> str:
+    for index in range(1, len(state.names)):
+        if state.names[index] == name:
+            return state.types[index]
+    return ""
+
+
+def annotation(state: State) -> str:
+    """Read `int`, `str`, `bool` or `list[...]` of one of them."""
+    kind: str = word(state)
+    if kind == "int" or kind == "str" or kind == "bool":
+        state.pos += 1
+        return kind
+    if kind == "list":
+        state.pos += 1
+        if accept(state, "["):
+            element: str = word(state)
+            if element == "int" or element == "str" or element == "bool":
+                state.pos += 1
+                expect(state, "]")
+                return "list[" + element + "]"
+    raise ValueError("unsupported type annotation (int, str, bool and list of them only)")
+
+
+def _assignment(state: State, indent: str, out: list[str]) -> None:
+    if not is_name(state):
+        raise ValueError("unsupported statement")
+    name: str = word(state)
+    state.pos += 1
+    sign: str = operator(state)
+    known: str = _type_of(state, name)
+    if sign == ".":
+        advance(state, sign)
+        _append(state, name, known, indent, out)
+        return
+    if sign == "[":
+        advance(state, sign)
+        _store(state, name, known, indent, out)
+        return
+    if sign in ["+=", "-=", "*=", "//=", "%="]:
+        advance(state, sign)
+        _augment(state, name, known, sign, indent, out)
+        return
+    if sign != "=" and sign != ":":
+        raise ValueError("unsupported statement")
+    check_name(name)
+    declared: str = ""
+    if sign == ":":
+        advance(state, sign)
+        declared = annotation(state)
+        if operator(state) != "=":
+            raise ValueError("annotation without a value has no rule")
+    advance(state, "=")
+    value: Value = expression(state)
+    if operator(state) == "=" or operator(state) == ",":
+        raise ValueError("chained or tuple assignment has no rule")
+    end_line(state)
+    if value.type == "list[]":
+        value.type = declared if declared != "" else known
+    if value.type == "" or value.type == "list[]":
+        raise ValueError("an empty list needs a type annotation")
+    if declared != "" and declared != value.type:
+        raise ValueError("value type " + value.type + " does not match annotation " + declared)
+    if known != "" and known != value.type:
+        raise ValueError("\"" + name + "\" changes type from " + known + " to " + value.type)
+    if value.type.startswith("list") and not value.fresh:
+        raise ValueError("binding a second name to a list would alias it")
+    for signature in state.signatures:
+        if signature.name == name:
+            raise ValueError("\"" + name + "\" shadows a function")
+    if name in state.frozen or name in state.loop_names:
+        raise ValueError("assigning to a loop variable or an iterated list has no rule")
+    use(state, "PY-ASSIGN-001")
+    if known == "":
+        state.names.append(name)
+        state.types.append(value.type)
+        out.append(indent + name + ": " + value.type + " = " + value.code)
+    else:
+        out.append(indent + name + " = " + value.code)
+    if name not in state.assigned:
+        state.assigned.append(name)
+
+
+def _append(state: State, name: str, known: str, indent: str, out: list[str]) -> None:
+    if name not in state.assigned or not known.startswith("list[") or word(state) != "append":
+        raise ValueError("only append on a local list has a rule")
+    state.pos += 1
+    expect(state, "(")
+    value: Value = expression(state)
+    expect(state, ")")
+    end_line(state)
+    if "list[" + value.type + "]" != known:
+        raise ValueError("appending " + value.type + " to " + known)
+    _mutable(state, name)
+    use(state, "PY-LIST-APPEND-001")
+    out.append(indent + name + ".append(" + value.code + ")")
+
+
+def _store(state: State, name: str, known: str, indent: str, out: list[str]) -> None:
+    if name not in state.assigned or not known.startswith("list["):
+        raise ValueError("item assignment needs a local list")
+    index: Value = expression(state)
+    expect(state, "]")
+    sign: str = operator(state)
+    if index.type != "int" or sign not in ["=", "+=", "-=", "*="]:
+        raise ValueError("unsupported item assignment")
+    advance(state, sign)
+    value: Value = expression(state)
+    end_line(state)
+    if "list[" + value.type + "]" != known or (sign != "=" and value.type != "int"):
+        raise ValueError("item type mismatch in " + name)
+    _mutable(state, name)
+    # Python evaluates a plain store value-first and an augmented store target-first; Tigr keeps
+    # the same order for plain stores, and augmented stores here have no side effects to reorder.
+    if sign != "=" and (index.code.find("(") >= 0 or value.code.find(name) >= 0):
+        raise ValueError("augmented item assignment with a computed index has no rule")
+    use(state, "PY-LIST-SET-001")
+    out.append(indent + name + "[" + index.code + "] " + sign + " " + value.code)
+
+
+def _augment(state: State, name: str, known: str, sign: str, indent: str, out: list[str]) -> None:
+    if name not in state.assigned:
+        raise ValueError("\"" + name + "\" may be unassigned here")
+    value: Value = expression(state)
+    end_line(state)
+    if name in state.frozen or name in state.loop_names:
+        raise ValueError("assigning to a loop variable has no rule")
+    if known == "str" and sign == "+=" and value.type == "str":
+        use(state, "PY-STR-CONCAT-001")
+    elif known == "int" and value.type == "int":
+        use(state, "PY-INT-DIV-001" if sign == "//=" or sign == "%=" else "PY-INT-ARITH-001")
+    else:
+        raise ValueError("augmented assignment " + sign + " on " + known + " has no rule")
+    use(state, "PY-ASSIGN-001")
+    out.append(indent + name + " " + sign + " " + value.code)

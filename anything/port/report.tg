@@ -1,0 +1,78 @@
+"""JSON reports and generated file text for a translation."""
+
+from anything.port.cursor import Issue
+from anything.port.rules import Rule, is_verified, rule_table
+from anything.port.translate import Function, Translation
+from anything.wire.json_wire import json_string
+
+
+def _strings(values: list[str]) -> str:
+    items: list[str] = []
+    for value in values:
+        items.append(json_string(value))
+    return "[" + ",".join(items) + "]"
+
+
+def verified_ids() -> list[str]:
+    result: list[str] = []
+    table: list[Rule] = rule_table()
+    for rule in table:
+        if is_verified(rule):
+            result.append(rule.id)
+    return result
+
+
+def _unverified(function: Function, verified: list[str]) -> list[str]:
+    result: list[str] = []
+    for rule in function.rules:
+        if rule not in verified:
+            result.append(rule)
+    return result
+
+
+def _issue(function: str, issue: Issue, context: str) -> str:
+    return ("{\"function\":" + json_string(function) + ",\"line\":" + str(issue.line)
+            + ",\"node\":" + json_string(issue.node) + ",\"reason\":" + json_string(issue.reason)
+            + ",\"context\":" + json_string(context) + "}")
+
+
+def unresolved_json(translation: Translation) -> str:
+    """Every construct left for a human or AI, with the text of its function."""
+    items: list[str] = []
+    for issue in translation.module:
+        items.append(_issue("", issue, issue.node))
+    for function in translation.functions:
+        if not function.ported:
+            for issue in function.issues:
+                items.append(_issue(function.name, issue, function.context))
+    return "[" + ",".join(items) + "]"
+
+
+def plan_json(source: str, translation: Translation) -> str:
+    verified: list[str] = verified_ids()
+    items: list[str] = []
+    ported: int = 0
+    for function in translation.functions:
+        status: str = "unresolved"
+        if function.ported:
+            status = "ported"
+            ported += 1
+        open: list[str] = _unverified(function, verified)
+        items.append("{\"name\":" + json_string(function.name) + ",\"line\":" + str(function.line)
+                     + ",\"status\":" + json_string(status) + ",\"rules\":" + _strings(function.rules)
+                     + ",\"unverified_rules\":" + _strings(open) + "}")
+    return ("{\"source\":" + json_string(source) + ",\"functions_total\":" + str(len(translation.functions))
+            + ",\"functions_ported\":" + str(ported) + ",\"functions\":[" + ",".join(items)
+            + "],\"unresolved\":" + unresolved_json(translation) + "}")
+
+
+def generated_source(translation: Translation) -> str:
+    """The Tigr module holding the ported functions, or "" when there are none."""
+    parts: list[str] = []
+    for function in translation.functions:
+        if function.ported:
+            parts.append(function.code)
+    if len(parts) == 0:
+        return ""
+    return ("\"\"\"Translated from Python by `tigr-anything port`. Integers are 64-bit: overflow traps.\"\"\"\n\n\n"
+            + "\n\n\n".join(parts) + "\n")

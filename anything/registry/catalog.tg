@@ -1,0 +1,203 @@
+"""Load the module catalog and answer keyword, API, dependency and target queries. The catalog
+records export names only: signatures and build status are reported as not recorded."""
+
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+from anything.wire.json_wire import json_string, json_text
+
+
+class Module:
+    name: str
+    latest: str
+    domain: str
+    summary: str
+    use_when: str
+    description: str
+    install: str
+    docs: str
+    keywords: list[str]
+    imports: list[str]
+    dependencies: list[str]
+    targets: list[str]
+    api: list[str]
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.latest = ""
+        self.domain = ""
+        self.summary = ""
+        self.use_when = ""
+        self.description = ""
+        self.install = ""
+        self.docs = ""
+        self.keywords = []
+        self.imports = []
+        self.dependencies = []
+        self.targets = []
+        self.api = []
+
+
+def _list(item: JsonObject, key: str) -> list[str]:
+    values: list[str] = []
+    raw: str = item.raw(key, "[]")
+    array: JsonArray = parse_array(raw)
+    if array.error_code != 0:
+        raise ValueError("catalog field " + key + " is not an array")
+    for index in range(array.size()):
+        token: str = array.raw(index, "\"\"")
+        values.append(json_text(token))
+    return values
+
+
+def parse_catalog(text: str) -> list[Module]:
+    """Read the catalog array. Raise ValueError for anything that is not one."""
+    trimmed: str = text.strip()
+    array: JsonArray = parse_array(trimmed, 16777216)
+    if array.error_code != 0 or not trimmed.startswith("["):
+        raise ValueError("catalog is not a JSON array")
+    modules: list[Module] = []
+    for index in range(array.size()):
+        token: str = array.raw(index, "{}")
+        item: JsonObject = parse_object(token)
+        if item.error_code != 0 or not item.has("name"):
+            raise ValueError("catalog entry " + str(index) + " is not a module object")
+        module: Module = Module(item.text("name", ""))
+        module.latest = item.text("latest", "")
+        module.domain = item.text("domain", "")
+        module.summary = item.text("summary", "")
+        module.use_when = item.text("use_when", "")
+        module.description = item.text("description", "")
+        module.install = item.text("install", "")
+        module.docs = item.text("docs", "")
+        module.keywords = _list(item, "keywords")
+        module.imports = _list(item, "imports")
+        module.dependencies = _list(item, "dependencies")
+        module.targets = _list(item, "verified_targets")
+        module.api = _list(item, "api")
+        modules.append(module)
+    return modules
+
+
+def _score(module: Module, term: str) -> int:
+    score: int = 0
+    if term in module.name.lower():
+        score += 8
+    for keyword in module.keywords:
+        if term in keyword.lower():
+            score += 6
+            break
+    for name in module.api:
+        if term in name.lower():
+            score += 4
+            break
+    if term in module.domain.lower():
+        score += 3
+    if term in module.summary.lower() or term in module.use_when.lower() or term in module.description.lower():
+        score += 2
+    return score
+
+
+def find_modules(modules: list[Module], terms: list[str], target: str) -> list[int]:
+    """Indexes of modules matching every term (and `target` when given), best first."""
+    found: list[int] = []
+    scores: list[int] = []
+    for index in range(len(modules)):
+        if target != "" and target not in modules[index].targets:
+            continue
+        total: int = 0
+        for term in terms:
+            lowered: str = term.lower()
+            score: int = _score(modules[index], lowered)
+            if score == 0:
+                total = 0
+                break
+            total += score
+        if total > 0:
+            place: int = 0
+            while place < len(scores) and scores[place] >= total:
+                place += 1
+            scores.insert(place, total)
+            found.insert(place, index)
+    return found
+
+
+def _strings(values: list[str]) -> str:
+    items: list[str] = []
+    for value in values:
+        items.append(json_string(value))
+    return "[" + ",".join(items) + "]"
+
+
+def _summary(module: Module) -> str:
+    return ("{\"name\":" + json_string(module.name) + ",\"latest\":" + json_string(module.latest)
+            + ",\"domain\":" + json_string(module.domain) + ",\"summary\":" + json_string(module.summary)
+            + ",\"verified_targets\":" + _strings(module.targets) + ",\"build_status\":\"not_recorded\"}")
+
+
+def find_json(modules: list[Module], terms: list[str], target: str, limit: int) -> str:
+    found: list[int] = find_modules(modules, terms, target)
+    items: list[str] = []
+    for index in found:
+        if len(items) >= limit:
+            break
+        items.append(_summary(modules[index]))
+    return "{\"matches\":" + str(len(found)) + ",\"modules\":[" + ",".join(items) + "]}"
+
+
+def _named(modules: list[Module], name: str) -> int:
+    for index in range(len(modules)):
+        if modules[index].name == name:
+            return index
+    return -1
+
+
+def _required(modules: list[Module], name: str) -> int:
+    index: int = _named(modules, name)
+    if index < 0:
+        raise ValueError("unknown module " + name)
+    return index
+
+
+def show_json(modules: list[Module], name: str) -> str:
+    index: int = _required(modules, name)
+    module: Module = modules[index]
+    entries: int = 0
+    for other in modules:
+        if other.name == name:
+            entries += 1
+    return ("{\"name\":" + json_string(module.name) + ",\"latest\":" + json_string(module.latest)
+            + ",\"domain\":" + json_string(module.domain) + ",\"summary\":" + json_string(module.summary)
+            + ",\"use_when\":" + json_string(module.use_when) + ",\"install\":" + json_string(module.install)
+            + ",\"docs\":" + json_string(module.docs) + ",\"imports\":" + _strings(module.imports)
+            + ",\"keywords\":" + _strings(module.keywords) + ",\"dependencies\":" + _strings(module.dependencies)
+            + ",\"verified_targets\":" + _strings(module.targets) + ",\"api_names\":" + str(len(module.api))
+            + ",\"catalog_entries\":" + str(entries)
+            + ",\"signatures\":\"not_recorded\",\"build_status\":\"not_recorded\"}")
+
+
+def api_json(modules: list[Module], name: str) -> str:
+    index: int = _required(modules, name)
+    items: list[str] = []
+    for export in modules[index].api:
+        items.append("{\"name\":" + json_string(export) + ",\"signature\":null}")
+    return ("{\"module\":" + json_string(name) + ",\"signatures\":\"not_recorded\",\"api\":[" + ",".join(items) + "]}")
+
+
+def dependencies_json(modules: list[Module], name: str) -> str:
+    """Direct and transitive dependencies; names absent from the catalog are listed as missing."""
+    index: int = _required(modules, name)
+    direct: list[str] = modules[index].dependencies[:]
+    all: list[str] = direct[:]
+    missing: list[str] = []
+    position: int = 0
+    while position < len(all):
+        current: str = all[position]
+        position += 1
+        found: int = _named(modules, current)
+        if found < 0:
+            missing.append(current)
+            continue
+        for next in modules[found].dependencies:
+            if next != name and next not in all:
+                all.append(next)
+    return ("{\"module\":" + json_string(name) + ",\"direct\":" + _strings(direct)
+            + ",\"transitive\":" + _strings(all) + ",\"missing_from_catalog\":" + _strings(missing) + "}")

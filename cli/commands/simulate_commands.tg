@@ -1,0 +1,84 @@
+"""The `simulate` commands: impact, port, agents and tokens."""
+
+from scan_host import FsError
+from anything.simulate.impact import simulate_impact
+from anything.simulate.port import simulate_port
+from anything.simulate.schedule import simulate_agents
+from anything.simulate.tokens import simulate_tokens
+
+SIMULATE_USAGE: str = "       tigr-anything simulate impact <project-root> <file>... [--offset N] [--limit N]\n       tigr-anything simulate port <project-root> [--weight files|kib] [--offset N] [--limit N]\n       tigr-anything simulate agents <project-root> [--agents N] [--weight files|kib] [--offset N] [--limit N]\n       tigr-anything simulate tokens <project-root> <symbol-id> --state DIR [--budget BYTES] [--offset N] [--limit N]"
+
+
+def _count(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 10:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def simulate_command(args: list[str]) -> int:
+    """Run `simulate` with the arguments after the command name: 0 on success, 2 for invalid
+    input, a missing tool or a project that cannot be read."""
+    action: str = args[0] if len(args) > 0 else ""
+    weight: str = "files"
+    state: str = ""
+    agents: int = 4
+    budget: int = 16384
+    offset: int = 0
+    limit: int = 50
+    plain: list[str] = []
+    try:
+        position: int = 1
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if not item.startswith("--"):
+                plain.append(item)
+                continue
+            if position == len(args) or args[position] == "" or args[position].startswith("--"):
+                raise ValueError("missing value after " + item)
+            value: str = args[position]
+            position += 1
+            if item == "--offset":
+                offset = _count(value, 0, 2147483647, "offset")
+            elif item == "--limit":
+                limit = _count(value, 0, 1000, "limit (0 to 1000)")
+            elif item == "--weight" and (action == "port" or action == "agents"):
+                weight = value
+            elif item == "--agents" and action == "agents":
+                agents = _count(value, 1, 256, "agents (1 to 256)")
+            elif item == "--state" and action == "tokens":
+                state = value
+            elif item == "--budget" and action == "tokens":
+                budget = _count(value, 1, 1048576, "budget (1 to 1048576)")
+            else:
+                raise ValueError("unknown option " + item)
+        if action == "impact" and len(plain) >= 2:
+            files: list[str] = plain[1:]
+            print(simulate_impact(plain[0], files, offset, limit))
+            return 0
+        if action == "port" and len(plain) == 1:
+            print(simulate_port(plain[0], weight, offset, limit))
+            return 0
+        if action == "agents" and len(plain) == 1:
+            print(simulate_agents(plain[0], agents, weight, offset, limit))
+            return 0
+        if action == "tokens" and len(plain) == 2:
+            print(simulate_tokens(plain[0], state, plain[1], budget, offset, limit))
+            return 0
+        print("Usage: " + SIMULATE_USAGE.strip())
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

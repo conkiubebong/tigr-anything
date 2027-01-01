@@ -1,0 +1,138 @@
+"""The four simulations on a fixture with a diamond, a cycle and an unanalyzed file.
+
+daomai build tests/unit/simulate.tg --path . --path modules --path anything/scan/windows --path cli/windows -o simulate.exe
+TIGRGRAPH=<tigrgraph> ./simulate.exe tests/fixtures/simulate <work-dir> --mem-stats
+Use the `linux` directories on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.wire.json_wire import utf8_bytes
+from tigr_json import JsonObject, parse_object
+from anything.context.graph import graph_build
+from anything.simulate.impact import simulate_impact
+from anything.simulate.port import simulate_port
+from anything.simulate.schedule import simulate_agents
+from anything.simulate.tokens import simulate_tokens
+from cli.commands.simulate_commands import simulate_command
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def member(document: str, outer: str, name: str) -> int:
+    value: JsonObject = parse_object(document)
+    inner: JsonObject = parse_object(value.raw(outer, "{}"))
+    return inner.integer(name, -999999)
+
+
+def status(args: list[str], expected: int, label: str) -> None:
+    check(simulate_command(args) == expected, label)
+
+
+def impact(root: str) -> None:
+    files: list[str] = ["pkg/base.py"]
+    text: str = simulate_impact(root, files, 0, 50)
+    check("\"schema\":\"tigr-anything/simulate@1\"" in text and "\"kind\":\"simulation\"" in text, "impact kind")
+    check(member(text, "summary", "impacted") == 4, "impact count")
+    check(member(text, "summary", "testFiles") == 1 and member(text, "summary", "maxDepth") == 3, "impact depth")
+    check("ping.py" not in text and "file:pkg/app.py\",\"depth\":2" in text, "impact members")
+    first: str = simulate_impact(root, files, 0, 3)
+    check(member(first, "page", "next") == 3 and member(first, "page", "total") == 4, "impact page")
+    last: str = simulate_impact(root, files, 3, 3)
+    check("\"next\":null" in last and "tests/test_app.py" in last, "impact last page")
+    refused: bool = False
+    try:
+        missing: list[str] = ["pkg/none.py"]
+        simulate_impact(root, missing, 0, 50)
+    except ValueError as error:
+        refused = True
+    check(refused, "unknown file")
+
+
+def port(root: str) -> None:
+    text: str = simulate_port(root, "files", 0, 50)
+    check("\"kind\":\"simulation\"" in text and "not time" in text, "port kind")
+    # __init__, base, the ping/pong cycle, left, right, app, test_app
+    check(member(text, "summary", "tasks") == 7, "port tasks")
+    check(member(text, "summary", "unanalyzedFiles") == 1 and "no import extraction for c" in text, "unanalyzed")
+    check("\"files\":[\"pkg/ping.py\",\"pkg/pong.py\"]" in text, "cycle is one task")
+    check(member(text, "summary", "blocked") == 0 and member(text, "summary", "totalWeight") == 8, "weights")
+    check(text == simulate_port(root, "files", 0, 50), "deterministic")
+    sized: str = simulate_port(root, "kib", 0, 1)
+    check(member(sized, "page", "next") == 1 and member(sized, "summary", "totalWeight") == 8, "kib weight")
+
+
+def agents(root: str) -> None:
+    one: str = simulate_agents(root, 1, "files", 0, 50)
+    check(member(one, "summary", "makespanUnits") == 8, "one worker is the total")
+    check(member(one, "summary", "utilizationPermille") == 1000, "one worker is busy")
+    two: str = simulate_agents(root, 2, "files", 0, 50)
+    check(member(two, "criticalPath", "units") == 4, "critical path")
+    check(member(two, "summary", "makespanUnits") == 4, "two workers")
+    check(member(two, "summary", "lowerBoundUnits") == 4 and member(two, "summary", "utilizationPermille") == 1000, "bound")
+    many: str = simulate_agents(root, 8, "files", 2, 2)
+    check(member(many, "summary", "makespanUnits") == 4 and member(many, "page", "next") == 4, "many workers")
+    check(member(many, "summary", "utilizationPermille") == 250, "utilization")
+
+
+def tokens(root: str, work: str) -> None:
+    built: str = graph_build(root, work)
+    check("graph-build@1" in built, "graph")
+    text: str = simulate_tokens(root, work, "pkg/app.py::run", 16384, 0, 50)
+    check("\"kind\":\"estimate\"" in text and "ceil(utf8Bytes/4)" in text, "tokens kind")
+    check(member(text, "baseline", "files") == 4, "target, package file and two dependencies")
+    size: int = member(text, "baseline", "bytes")
+    check(member(text, "baseline", "tokens") == (size + 3) // 4, "formula")
+    whole: int = member(text, "packet", "tokens")
+    check(member(text, "difference", "tokens") == member(text, "baseline", "tokens") - whole, "difference")
+
+
+def blocked(work: str) -> None:
+    create_dir_all(work)
+    script: list[int] = utf8_bytes("import './look.css'\n")
+    user: list[int] = utf8_bytes("import './main.js'\n")
+    style: list[int] = utf8_bytes("a { color: red; }\n")
+    write_atomic(work + "/main.js", script)
+    write_atomic(work + "/user.js", user)
+    write_atomic(work + "/look.css", style)
+    text: str = simulate_port(work, "files", 0, 50)
+    check(member(text, "summary", "blocked") == 2 and member(text, "summary", "ready") == 0, "blocked")
+    check("needs unanalyzed look.css" in text and "needs blocked main.js" in text, "blockers")
+    plan: str = simulate_agents(work, 2, "files", 0, 50)
+    check(member(plan, "summary", "blockedTasks") == 2 and member(plan, "summary", "makespanUnits") == 0, "nothing to schedule")
+
+
+def commands(root: str, work: str) -> None:
+    status(["impact", root, "pkg/base.py", "--limit", "2"], 0, "impact command")
+    status(["port", root, "--weight", "kib"], 0, "port command")
+    status(["agents", root, "--agents", "3"], 0, "agents command")
+    status(["tokens", root, "pkg/app.py::run", "--state", work], 0, "tokens command")
+    status(["agents", root, "--agents", "0"], 2, "no workers")
+    status(["port", root, "--weight", "hours"], 2, "unknown weight")
+    status(["impact", root], 2, "no file")
+    status(["impact", root, "pkg/none.py"], 2, "unknown file command")
+    status(["tokens", root, "pkg/app.py::run"], 2, "no state")
+    status(["port", root + "/none"], 2, "no project")
+    status(["port", root, "--state", work], 2, "unknown option")
+
+
+def main(fixture: str, work: str) -> None:
+    check(not exists(work), "work directory must not exist")
+    try:
+        for round in range(3):
+            impact(fixture)
+            port(fixture)
+            agents(fixture)
+            tokens(fixture, work)
+        commands(fixture, work)
+        remove_all(work)
+        blocked(work)
+        print("simulate tests passed")
+    finally:
+        remove_all(work)
+
+
+count: int = len(sys.argv)
+main(sys.argv[count - 2], sys.argv[count - 1])
