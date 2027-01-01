@@ -1,0 +1,115 @@
+"""File-to-file import dependencies, built with the edge builders of `anything.index`."""
+
+from anything.scan.model import ScanFile
+from anything.index.model import GraphNode, LanguageCoverage, ProjectGraph
+from anything.index.imports import add_go_imports, add_python_imports, add_rust_imports
+from anything.index.script_imports import add_script_imports, add_tigr_imports
+
+
+class Deps:
+    """`edges[i]` lists the files that `paths[i]` imports."""
+    paths: list[str]
+    number: dict[str, int]
+    edges: list[list[int]]
+    errors: list[str]
+
+    def __init__(self) -> None:
+        self.paths = []
+        self.number = {}
+        self.edges = []
+        self.errors = []
+
+    def add_file(self, path: str) -> None:
+        if path not in self.number:
+            self.number[path] = len(self.paths)
+            self.paths.append(path)
+            self.edges.append([])
+
+    def link(self, source: str, target: str) -> None:
+        if source == target or source not in self.number or target not in self.number:
+            return
+        left: int = self.number[source]
+        right: int = self.number[target]
+        if right not in self.edges[left]:
+            self.edges[left].append(right)
+
+    def imports(self, path: str) -> list[str]:
+        """The direct imports of `path`, sorted."""
+        result: list[str] = []
+        if path in self.number:
+            for target in self.edges[self.number[path]]:
+                result.append(self.paths[target])
+        result.sort()
+        return result
+
+
+def build_deps(root: str, files: list[ScanFile]) -> Deps:
+    """The Go, Python, Rust, Tigr, JavaScript and TypeScript imports between `files`, which
+    must already be free of vendor and build output."""
+    graph: ProjectGraph = ProjectGraph(root)
+    go_files: list[str] = []
+    go_modules: list[str] = []
+    python_files: list[str] = []
+    rust_files: list[str] = []
+    tigr_files: list[str] = []
+    script_files: list[str] = []
+    script_languages: list[str] = []
+    script_configs: list[str] = []
+    paths: list[str] = []
+    result: Deps = Deps()
+    for file in files:
+        name: str = file.path[file.path.rfind("/") + 1:]
+        graph.add_node(GraphNode("file:" + file.path, "file", name, file.path, file.hash, file.kind))
+        paths.append(file.path)
+        if name == "go.mod":
+            go_modules.append(file.path)
+        if name.endswith(".json") and (name.startswith("tsconfig") or name.startswith("jsconfig")):
+            script_configs.append(file.path)
+        if file.note != "":
+            continue
+        language: str = file.language
+        if language == "go" and name.endswith(".go"):
+            go_files.append(file.path)
+        elif language == "python" and name.endswith(".py"):
+            python_files.append(file.path)
+        elif language == "rust":
+            rust_files.append(file.path)
+        elif language == "tigr" and name.endswith(".tg"):
+            tigr_files.append(file.path)
+        elif language in ["javascript", "typescript", "jsx", "tsx"]:
+            script_files.append(file.path)
+            script_languages.append(language)
+        else:
+            continue
+        if language not in graph.coverage:
+            graph.coverage[language] = LanguageCoverage(language)
+        result.add_file(file.path)
+    if len(go_files) > 0:
+        add_go_imports(graph, go_files, go_modules)
+    if len(python_files) > 0:
+        add_python_imports(graph, python_files)
+    if len(rust_files) > 0:
+        add_rust_imports(graph, rust_files)
+    if len(tigr_files) > 0:
+        add_tigr_imports(graph, tigr_files, paths)
+    if len(script_files) > 0:
+        add_script_imports(graph, script_files, script_languages, script_configs, paths)
+    members: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if edge.kind == "CONTAINS" and edge.source.startswith("package:"):
+            if edge.source not in members:
+                members[edge.source] = []
+            members[edge.source].append(edge.target[5:])
+    for edge in graph.edges:
+        if edge.kind != "IMPORTS" or not edge.source.startswith("file:"):
+            continue
+        source: str = edge.source[5:]
+        if edge.target.startswith("file:"):
+            result.link(source, edge.target[5:])
+        elif edge.target in members:
+            for member in members[edge.target]:
+                result.link(source, member)
+    for language in graph.coverage:
+        for message in graph.coverage[language].errors:
+            result.errors.append(language + ": " + message)
+    return result

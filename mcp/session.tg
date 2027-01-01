@@ -10,6 +10,8 @@ from anything.wire.toolkit_version import TOOLKIT_VERSION
 from mcp.tools.context import CONTEXT_TOOLS, context_catalog, context_tool
 from mcp.tools.card import CARD_TOOLS, card_catalog, card_tool
 from mcp.tools.go import go_plan_fields
+from mcp.tools.map import MAP_TOOLS, map_catalog, map_tool
+from mcp.tools.portplan import PORTPLAN_TOOLS, portplan_catalog, portplan_tool
 from mcp.tools.plan import path_array
 from mcp.tools.python import python_plan_fields
 from anything.wire.python_profile_json import python_profile_fields
@@ -70,6 +72,12 @@ def _tool_result(text: str, fields: str, failed: bool) -> str:
 
 def _tool(name: str, args: JsonObject) -> str:
     try:
+        if name in MAP_TOOLS:
+            mapped: str = map_tool(name, args)
+            return '{"content":[{"type":"text","text":' + json_string(mapped) + '}]}'
+        if name in PORTPLAN_TOOLS:
+            planned: str = portplan_tool(name, args)
+            return '{"content":[{"type":"text","text":' + json_string(planned) + '}]}'
         if name in CARD_TOOLS:
             shown: str = card_tool(name, args)
             return '{"content":[{"type":"text","text":' + json_string(shown) + '}]}'
@@ -217,12 +225,12 @@ class McpSession:
                 return rpc_error(identifier, -32002, "Server not initialized")
             if method == "tools/list":
                 framed_object(envelope.raw("params", "{}"))
-                catalog: str = '{"tools":[' + _ANALYSIS_TOOLS + "," + context_catalog() + "," + card_catalog() + "]}"
+                catalog: str = '{"tools":[' + _ANALYSIS_TOOLS + "," + context_catalog() + "," + card_catalog() + "," + map_catalog() + "," + portplan_catalog() + "]}"
                 return _rpc_result(identifier, catalog)
             if method == "tools/call":
                 params: JsonObject = framed_object(envelope.raw("params", ""))
                 name: str = params.text("name", "")
-                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS and name not in CARD_TOOLS:
+                if name not in ["analyze_rust", "analyze_go", "analyze_python", "rank_python_profile", "diff_recordings", "diff_library_recordings", "compiler_capabilities"] and name not in CONTEXT_TOOLS and name not in CARD_TOOLS and name not in MAP_TOOLS and name not in PORTPLAN_TOOLS:
                     return rpc_error(identifier, -32602, "Unknown tool")
                 args: JsonObject = framed_object(params.raw("arguments", "{}"))
                 return _rpc_result(identifier, _tool(name, args))

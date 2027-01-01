@@ -1,0 +1,1 @@
+"""Cut a source project into small port packets for several agents. See `service.tg`."""

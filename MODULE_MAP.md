@@ -31,6 +31,8 @@ Temporary lists that are never freed; check with `--mem-stats` (`live=0`):
 | Functions and types of Tigr, Python, Rust and Go source | CLI `symbols` | `anything/symbols/`, `cli/commands/symbol_commands.tg` |
 | Call graph, port cards, port order, status and original-to-port match | CLI `card`, MCP `port_card`, `port_next` | `anything/calls/`, `anything/card/`, `cli/commands/card_commands.tg` |
 | Web layout capture, DaoMaiUI generation and layout diff (Windows) | CLI `ui` | `anything/ui/`, `cli/commands/ui_commands.tg`, `cli/*/ui_host.tg` |
+| Entry files by kind, project map with Mermaid diagram and "where is X" table | CLI `entries`, `map`; MCP `project_entries`, `project_map` | `anything/entry/`, `anything/map/`, `cli/commands/entry_commands.tg` |
+| Phased port plan: work packets per function group, target file split, claim/done state | CLI `port-plan`; MCP tools | `anything/portplan/`, `cli/commands/portplan_commands.tg` |
 | Simulation: impact, port dry run, agent schedule, token estimate | CLI `simulate` | `anything/simulate/`, `cli/commands/simulate_commands.tg` |
 | Module registry queries and verified Python-to-Tigr port rules | CLI `registry`, `port` | `anything/registry/`, `anything/port/`, `cli/commands/port_commands.tg` |
 | Tigr and JavaScript/TypeScript imports, web and cross-language links | CLI `graph build` | `anything/analysis/{tigr,javascript,web,link}/` |

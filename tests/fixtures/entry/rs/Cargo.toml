@@ -1,0 +1,6 @@
+[package]
+name = "fixture"
+
+[[bin]]
+name = "extra"
+path = "src/extra.rs"

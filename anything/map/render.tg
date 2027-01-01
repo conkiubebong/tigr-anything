@@ -1,0 +1,130 @@
+"""The map as Markdown with one Mermaid folder graph, cut to a line budget."""
+
+from anything.entry.model import EntryPoint, clip
+from anything.entry.report import entry_line, totals_line
+from anything.map.facts import folder_of
+from anything.map.layers import LAYERS, LAYER_LABELS
+from anything.map.view import MapView
+
+
+def _more(lines: list[str], total: int, shown: int) -> None:
+    if total > shown:
+        lines.append("- ... +" + str(total - shown) + " more (map.json has all)")
+
+
+def _listed(files: list[str]) -> str:
+    quoted: list[str] = []
+    for path in files:
+        quoted.append("`" + path + "`")
+    return ", ".join(quoted)
+
+
+def _mermaid(view: MapView, limit: int) -> list[str]:
+    lines: list[str] = ["", "## Folder graph", "", "```mermaid", "flowchart LR"]
+    ids: dict[str, str] = {}
+    arcs: list[str] = []
+    for link in view.facts.links:
+        if len(arcs) >= limit:
+            break
+        parts: list[str] = link.split("\t")
+        for name in [parts[1], parts[2]]:
+            if name not in ids:
+                ids[name] = "d" + str(len(ids))
+                lines.append("  " + ids[name] + "[\"" + name.replace("\"", "'") + "\"]")
+        arcs.append("  " + ids[parts[1]] + " -->|" + parts[0] + "| " + ids[parts[2]])
+    for number in range(min(len(view.trees), limit // 2 + 1)):
+        root: str = view.trees[number].root
+        folder: str = folder_of(root)
+        if folder not in ids:
+            ids[folder] = "d" + str(len(ids))
+            lines.append("  " + ids[folder] + "[\"" + folder + "\"]")
+        arcs.append("  e" + str(number) + "([\"" + root + "\"]) --> " + ids[folder])
+    for arc in arcs:
+        lines.append(arc)
+    lines.append("```")
+    return lines
+
+
+def _render(view: MapView, limit: int) -> list[str]:
+    project = view.project
+    root: str = project.root
+    name: str = root[root.rstrip("/").rfind("/") + 1:]
+    lines: list[str] = ["# Map of " + name, "", str(len(project.files)) + " files, " + str(len(project.sources)) + " code files. " + totals_line(project.entries)]
+    lines.extend(["", "## Where it starts", ""])
+    starts: list[EntryPoint] = view.starts
+    # The first two sections are what a reader needs most: keep a few rows at any budget.
+    floor: int = max(limit, 5)
+    for number in range(min(len(starts), floor)):
+        lines.append("- " + starts[number].kind + ": " + entry_line(starts[number])[2:])
+    _more(lines, len(starts), floor)
+    if len(view.topics) > 0:
+        lines.extend(["", "## To find X, open", ""])
+    for number in range(min(len(view.topics), floor)):
+        lines.append("- " + view.topics[number].label + ": " + _listed(view.topics[number].files))
+    lines.extend(["", "## Folders", ""])
+    for number in range(min(len(view.folders), limit)):
+        row = view.folders[number]
+        note: str = " - " + row.note if row.note != "" else ""
+        lines.append("- `" + row.label + "`: " + _listed(row.files) + note)
+    _more(lines, len(view.folders), limit)
+    lines.extend(["", "## Layers", ""])
+    width: int = min(8, limit // 2 + 1)
+    for number in range(len(LAYERS)):
+        files: list[str] = view.layers[LAYERS[number]]
+        top: list[str] = files[:width]
+        tail: str = " +" + str(len(files) - len(top)) if len(files) > len(top) else ""
+        lines.append("- " + LAYER_LABELS[number] + " (" + str(len(files)) + "): " + _listed(top) + tail)
+    lines.extend(["", "## Central modules (importers)", ""])
+    for number in range(min(len(view.facts.ranked), limit)):
+        path: str = view.facts.ranked[number]
+        if view.facts.users[path] < 2:
+            break
+        doc: str = view.project.sources[path].doc
+        lines.append("- `" + path + "` " + str(view.facts.users[path]) + (" - " + clip(doc, 80) if doc != "" else ""))
+    lines.extend(["", "## Dependency cycles (" + str(len(view.facts.cycles)) + ")", ""])
+    for number in range(min(len(view.facts.cycles), limit // 2 + 1)):
+        cycle: list[str] = view.facts.cycles[number]
+        tail: str = " +" + str(len(cycle) - 5) if len(cycle) > 5 else ""
+        lines.append("- " + _listed(cycle[:5]) + tail)
+    lines.extend(["", "## Import trees", ""])
+    used: int = 0
+    most: int = limit * 3
+    for tree in view.trees:
+        if used >= most:
+            lines.append("- ... +" + str(len(view.trees)) + " trees in total (map.json has all)")
+            break
+        lines.append("- **" + tree.root + "** (" + tree.entry.kind + ")")
+        used += 1
+        for number in range(min(len(tree.lines), limit)):
+            lines.append(tree.lines[number])
+            used += 1
+        if len(tree.lines) > limit:
+            lines.append("  - ... +" + str(len(tree.lines) - limit) + " lines")
+    if len(view.facts.links) > 0 or len(view.trees) > 0:
+        drawn: list[str] = _mermaid(view, limit)
+        lines.extend(drawn)
+    if len(project.deps.errors) > 0:
+        lines.extend(["", "## Not analyzed", ""])
+        for number in range(min(len(project.deps.errors), 5)):
+            lines.append("- " + clip(project.deps.errors[number], 160))
+        _more(lines, len(project.deps.errors), 5)
+    return lines
+
+
+def map_markdown(view: MapView, budget: int) -> str:
+    """At most `budget` lines: every section is narrowed together until the map fits."""
+    limit: int = 40
+    lines: list[str] = _render(view, limit)
+    while len(lines) > budget and limit > 1:
+        limit = limit - 1 if limit <= 8 else limit * 4 // 5
+        lines = _render(view, limit)
+    if len(lines) > budget:
+        lines = lines[:budget - 1]
+        fences: int = 0
+        for line in lines:
+            if line.startswith("```"):
+                fences += 1
+        if fences % 2 == 1:
+            lines[len(lines) - 1] = "```"
+        lines.append("... cut at the budget; see map.json")
+    return "\n".join(lines) + "\n"

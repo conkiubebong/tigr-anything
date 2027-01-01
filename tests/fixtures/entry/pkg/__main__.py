@@ -1,0 +1,2 @@
+"""Package entry."""
+print("run")

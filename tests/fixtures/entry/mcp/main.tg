@@ -1,0 +1,10 @@
+"""Fixture MCP server: started by a bare module-level call."""
+
+from mcp.session import handle
+
+
+def _serve() -> None:
+    handle("")
+
+
+_serve()

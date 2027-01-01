@@ -1,0 +1,193 @@
+"""The port plan operations the CLI and MCP share: build, next, done, fail, reset, status.
+
+Only the plan folder is written: `<root>/.tigr-anything/port/plan` unless another is given.
+Needs `scan_host` (`--path anything/scan/windows` or `anything/scan/linux`)."""
+
+from scan_host import FsError, absolute, exists, is_dir, read_file, read_range
+from anything.card.state import read_table, write_table
+from anything.portplan.collect import collect
+from anything.portplan.model import Item, Plan
+from anything.portplan.pack import build_packets, cut_packets
+from anything.portplan.render import summary_json, write_plan
+from anything.portplan.split import assign_targets
+from anything.portplan.state import check_evidence, lock, put_state, unlock
+from anything.wire.json_wire import json_string, utf8_line
+
+
+def _root(root: str) -> str:
+    if root == "" or not is_dir(root):
+        raise ValueError("project directory does not exist: " + root)
+    return absolute(root).replace("\\", "/")
+
+
+def plan_folder(root: str, out: str) -> str:
+    if out != "":
+        return absolute(out).replace("\\", "/")
+    full: str = _root(root)
+    return full + "/.tigr-anything/port/plan"
+
+
+def _line_counts(plan: Plan) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in plan.items:
+        if item.path not in counts:
+            data: list[int] = read_range(plan.root + "/" + item.path, 0, 4194304)
+            lines: int = 0
+            for byte in data:
+                if byte == 10:
+                    lines += 1
+            counts[item.path] = lines
+    return counts
+
+
+def make_plan(root: str, order: str, budget: int, max_lines: int) -> Plan:
+    if order != "ui-first" and order != "deps":
+        raise ValueError("order must be ui-first or deps")
+    full: str = _root(root)
+    plan: Plan = Plan(full, order, budget, max_lines)
+    collect(plan)
+    phase: list[int] = build_packets(plan)
+    counts: dict[str, int] = _line_counts(plan)
+    assign_targets(plan, counts)
+    cut_packets(plan, phase)
+    return plan
+
+
+def build(root: str, order: str, budget: int, max_lines: int, out: str) -> str:
+    plan: Plan = make_plan(root, order, budget, max_lines)
+    folder: str = plan_folder(root, out)
+    write_plan(plan, folder)
+    return summary_json(plan, folder)
+
+
+def _packets(folder: str) -> list[list[str]]:
+    """Rows of `packets.tsv` in plan order: id, phase, fingerprint, deps, targets, item ids."""
+    if not exists(folder + "/packets.tsv"):
+        raise ValueError("no plan in " + folder + "; run port-plan first")
+    data: list[int] = read_file(folder + "/packets.tsv")
+    text: str = utf8_line(data)
+    rows: list[list[str]] = []
+    for line in text.split("\n"):
+        columns: list[str] = line.split("\t")
+        if len(columns) >= 6:
+            rows.append(columns)
+    return rows
+
+
+def _status(states: dict[str, list[str]], row: list[str]) -> str:
+    """A record made for other source counts as todo."""
+    if row[0] not in states or states[row[0]][2] != row[2]:
+        return "todo"
+    return states[row[0]][1]
+
+
+def _entry(folder: str, states: dict[str, list[str]], row: list[str]) -> str:
+    targets: list[str] = row[4].split("|")
+    parts: list[str] = []
+    for target in targets:
+        if target != "":
+            parts.append(json_string(target))
+    return "{\"id\":\"" + row[0] + "\",\"file\":" + json_string(folder + "/packets/" + row[0] + ".md") + ",\"write\":[" + ",".join(parts) + "]}"
+
+
+def next_packets(root: str, out: str, limit: int, claim: bool) -> str:
+    """Packets whose dependencies are done and whose target files nobody else holds."""
+    folder: str = plan_folder(root, out)
+    rows: list[list[str]] = _packets(folder)
+    held_lock: str = lock(folder)
+    try:
+        states: dict[str, list[str]] = read_table(folder, "state.tsv")
+        done: set[str] = set()
+        busy: set[str] = set()
+        counts: dict[str, int] = {"todo": 0, "doing": 0, "done": 0, "failed": 0}
+        for row in rows:
+            status: str = _status(states, row)
+            counts[status] += 1
+            if status == "done":
+                done.add(row[0])
+            elif status == "doing":
+                for target in row[4].split("|"):
+                    busy.add(target)
+        items: list[str] = []
+        for row in rows:
+            if len(items) >= limit:
+                break
+            if _status(states, row) != "todo":
+                continue
+            free: bool = True
+            for need in row[3].split(","):
+                if need != "" and need not in done:
+                    free = False
+            targets: list[str] = row[4].split("|")
+            for target in targets:
+                if target != "" and target in busy:
+                    free = False
+            if not free:
+                continue
+            for target in targets:
+                busy.add(target)
+            entry: str = _entry(folder, states, row)
+            items.append(entry)
+            if claim:
+                put_state(folder, states, row[0], "doing", row[2], "")
+                counts["todo"] -= 1
+                counts["doing"] += 1
+        if claim and len(items) > 0:
+            write_table(folder, "state.tsv", states)
+        text: str = "{\"schema\":\"tigr-anything/port-next@1\",\"claimed\":" + ("true" if claim else "false")
+        for name in ["todo", "doing", "done", "failed"]:
+            text += ",\"" + name + "\":" + str(counts[name])
+        return text + ",\"packets\":[" + ",".join(items) + "]}"
+    finally:
+        unlock(held_lock)
+
+
+def set_status(root: str, out: str, identifier: str, status: str, proof: str, reference: str, candidate: str) -> str:
+    """`done` needs `proof` (an evidence file) or two recordings; `failed` and `todo` do not."""
+    folder: str = plan_folder(root, out)
+    rows: list[list[str]] = _packets(folder)
+    chosen: int = -1
+    for number in range(len(rows)):
+        if rows[number][0] == identifier:
+            chosen = number
+    if chosen < 0:
+        raise ValueError("no packet " + identifier + " in this plan")
+    row: list[str] = rows[chosen]
+    note: str = proof
+    if status == "done":
+        ids: list[str] = row[5:]
+        note = check_evidence(proof, reference, candidate, ids)
+    held_lock: str = lock(folder)
+    try:
+        states: dict[str, list[str]] = read_table(folder, "state.tsv")
+        if status == "done":
+            done: set[str] = set()
+            for other in rows:
+                if _status(states, other) == "done":
+                    done.add(other[0])
+            for need in row[3].split(","):
+                if need != "" and need not in done:
+                    raise ValueError(identifier + " depends on " + need + ", which is not done")
+        put_state(folder, states, identifier, status, row[2], note)
+        write_table(folder, "state.tsv", states)
+        return "{\"schema\":\"tigr-anything/port-mark@1\",\"id\":" + json_string(identifier) + ",\"status\":\"" + status + "\",\"note\":" + json_string(note) + "}"
+    finally:
+        unlock(held_lock)
+
+
+def status_report(root: str, out: str) -> str:
+    folder: str = plan_folder(root, out)
+    rows: list[list[str]] = _packets(folder)
+    states: dict[str, list[str]] = read_table(folder, "state.tsv")
+    counts: dict[str, int] = {"todo": 0, "doing": 0, "done": 0, "failed": 0}
+    open_ids: list[str] = []
+    for row in rows:
+        status: str = _status(states, row)
+        counts[status] += 1
+        if status == "doing" or status == "failed":
+            note: str = states[row[0]][3] if len(states[row[0]]) > 3 else ""
+            open_ids.append("{\"id\":\"" + row[0] + "\",\"status\":\"" + status + "\",\"note\":" + json_string(note) + "}")
+    text: str = "{\"schema\":\"tigr-anything/port-status@1\",\"packets\":" + str(len(rows))
+    for name in ["todo", "doing", "done", "failed"]:
+        text += ",\"" + name + "\":" + str(counts[name])
+    return text + ",\"open\":[" + ",".join(open_ids) + "]}"

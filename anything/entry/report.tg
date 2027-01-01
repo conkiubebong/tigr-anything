@@ -1,0 +1,75 @@
+"""The entry list as Markdown or as the `tigr-anything/entries@1` JSON document."""
+
+from anything.wire.json_wire import json_string
+from anything.entry.model import KINDS, EntryPoint
+
+KIND_LABELS: list[str] = ["app/GUI", "CLI", "server", "web page", "MCP", "worker", "script", "build", "test", "example/fixture"]
+
+
+def kind_label(kind: str) -> str:
+    return KIND_LABELS[KINDS.index(kind)]
+
+
+def entry_totals(entries: list[EntryPoint]) -> list[int]:
+    """The number of entries of each kind, in `KINDS` order."""
+    totals: list[int] = []
+    for kind in KINDS:
+        totals.append(0)
+    for entry in entries:
+        totals[KINDS.index(entry.kind)] += 1
+    return totals
+
+
+def totals_line(entries: list[EntryPoint]) -> str:
+    totals: list[int] = entry_totals(entries)
+    parts: list[str] = []
+    for number in range(len(KINDS)):
+        if totals[number] > 0:
+            parts.append(KIND_LABELS[number] + " " + str(totals[number]))
+    return "Total " + str(len(entries)) + ": " + ", ".join(parts)
+
+
+def entry_line(entry: EntryPoint) -> str:
+    text: str = "- `" + entry.path + ":" + str(entry.line) + "` [" + entry.confidence + "] `" + entry.evidence.replace("`", "'") + "`"
+    if entry.target != "" and entry.target != entry.path:
+        text += " -> `" + entry.target + "`"
+    return text
+
+
+def entries_markdown(root: str, entries: list[EntryPoint]) -> str:
+    """Every entry, grouped by kind."""
+    name: str = root[root.rstrip("/").rfind("/") + 1:]
+    lines: list[str] = ["# Entry points of " + name, "", totals_line(entries)]
+    current: str = ""
+    totals: list[int] = entry_totals(entries)
+    for entry in entries:
+        if entry.kind != current:
+            current = entry.kind
+            lines.append("")
+            lines.append("## " + kind_label(current) + " (" + str(totals[KINDS.index(current)]) + ")")
+        lines.append(entry_line(entry))
+    return "\n".join(lines) + "\n"
+
+
+def entries_array(entries: list[EntryPoint]) -> str:
+    rows: list[str] = []
+    for entry in entries:
+        row: str = "{\"kind\":" + json_string(entry.kind) + ",\"path\":" + json_string(entry.path)
+        row += ",\"line\":" + str(entry.line) + ",\"confidence\":" + json_string(entry.confidence)
+        row += ",\"evidence\":" + json_string(entry.evidence) + ",\"target\":" + json_string(entry.target) + "}"
+        rows.append(row)
+    return "[" + ",".join(rows) + "]"
+
+
+def totals_object(entries: list[EntryPoint]) -> str:
+    totals: list[int] = entry_totals(entries)
+    rows: list[str] = []
+    for number in range(len(KINDS)):
+        rows.append(json_string(KINDS[number]) + ":" + str(totals[number]))
+    return "{" + ",".join(rows) + "}"
+
+
+def entries_json(root: str, entries: list[EntryPoint]) -> str:
+    text: str = "{\"schema\":\"tigr-anything/entries@1\",\"root\":" + json_string(root)
+    text += ",\"total\":" + str(len(entries)) + ",\"totals\":" + totals_object(entries)
+    return text + ",\"entries\":" + entries_array(entries) + "}"

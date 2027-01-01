@@ -1,0 +1,7 @@
+"""Second half of an import cycle."""
+
+from app.core.store import load_items
+
+
+def other() -> None:
+    pass

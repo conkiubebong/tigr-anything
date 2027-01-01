@@ -1,0 +1,123 @@
+"""The "to find X, open these files" table: fixed topics matched on the words of paths and
+declared names, and one purpose line per folder from its most imported file."""
+
+from anything.entry.find import Project
+from anything.entry.roles import role_of
+from anything.map.facts import Facts
+
+
+class Row:
+    """A topic or folder with the files or the sentence that answer it."""
+    label: str
+    files: list[str]
+    note: str
+
+    def __init__(self, label: str, files: list[str], note: str) -> None:
+        self.label = label
+        self.files = files
+        self.note = note
+
+
+_TOPICS: str = "UI, screens, windows=ui,widget,view,screen,page,window,layout,theme,dialog,panel,component|CLI commands, arguments=cli,command,args,argv|MCP tools=mcp|HTTP, API, routes, server=http,api,route,server,endpoint,request|Network, sockets=net,socket,tcp,udp,websocket,ws,stream,proxy|Storage, database, cache, state=db,database,store,storage,cache,index,state,repo|Config, settings=config,settings,options,preferences|Auth, login, tokens=auth,login,token,session,password,license|Parsing, analysis=parse,parser,lexer,scan,analyze,analysis,decode|Reports, export, JSON=report,render,export,json,format,markdown|Process, OS, platform=process,platform,windows,linux,win32,host,adapter,adb|Update, release, packaging=update,updater,release,package,packaging,bundle,install|Logging, errors=log,logger,logging,error,errors|Media, screen capture=image,video,audio,frame,capture,mirror,codec"
+
+
+def words(text: str) -> set[str]:
+    """Lowercase words of a path or a declared name, split on punctuation and camel case."""
+    result: set[str] = set()
+    current: list[str] = []
+    lower_before: bool = False
+    for char in text:
+        code: int = ord(char)
+        upper: bool = code >= 65 and code <= 90
+        letter: bool = upper or (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code >= 128
+        if not letter or (upper and lower_before):
+            if len(current) > 0:
+                result.add("".join(current))
+                current = []
+        if letter:
+            current.append(char.lower())
+        lower_before = letter and not upper
+    if len(current) > 0:
+        result.add("".join(current))
+    return result
+
+
+def _hits(found: set[str], wanted: list[str]) -> int:
+    count: int = 0
+    for word in wanted:
+        if word in found or word + "s" in found:
+            count += 1
+    return count
+
+
+def topic_rows(project: Project, facts: Facts, width: int) -> list[Row]:
+    """Up to `width` files per topic; a path word outweighs a declared name."""
+    path_words: list[set[str]] = []
+    name_words: list[set[str]] = []
+    for path in facts.ranked:
+        cut: int = path.rfind(".")
+        path_words.append(words(path[:cut] if cut > 0 else path))
+        joined: str = " ".join(project.sources[path].names)
+        name_words.append(words(joined))
+    rows: list[Row] = []
+    for topic in _TOPICS.split("|"):
+        parts: list[str] = topic.split("=")
+        wanted: list[str] = parts[1].split(",")
+        best: list[list[str]] = [[], [], []]
+        for number in range(len(facts.ranked)):
+            in_path: int = _hits(path_words[number], wanted)
+            in_names: int = _hits(name_words[number], wanted)
+            if in_path > 1 or (in_path > 0 and in_names > 0):
+                best[0].append(facts.ranked[number])
+            elif in_path > 0:
+                best[1].append(facts.ranked[number])
+            elif in_names > 1:
+                best[2].append(facts.ranked[number])
+        files: list[str] = []
+        for group in best:
+            for path in group:
+                if len(files) < width:
+                    files.append(path)
+        if len(files) > 0:
+            rows.append(Row(parts[0], files, ""))
+    tests: list[str] = []
+    for path in project.files:
+        if role_of(path) == "test" and path in project.sources and len(tests) < width:
+            tests.append(path)
+    if len(tests) > 0:
+        rows.append(Row("Tests", tests, ""))
+    return rows
+
+
+def folder_rows(project: Project, facts: Facts) -> list[Row]:
+    """One row per folder, most used first: its main files and what they say they do."""
+    names: list[str] = []
+    for folder in facts.folders:
+        names.append(folder)
+    weights: dict[str, int] = {}
+    for folder in names:
+        total: int = 0
+        for path in facts.folders[folder]:
+            total += 1 + facts.users[path]
+        weights[folder] = total
+    keys: list[str] = []
+    for folder in names:
+        keys.append(str(1000000000 - weights[folder]) + "\t" + folder)
+    keys.sort()
+    rows: list[Row] = []
+    for key in keys:
+        folder: str = key[key.find("\t") + 1:]
+        files: list[str] = []
+        note: str = ""
+        package: str = (folder + "/" if folder != "." else "") + "__init__.tg"
+        if package in project.sources:
+            note = project.sources[package].doc
+        for path in facts.ranked:
+            if path not in facts.folders[folder]:
+                continue
+            if note == "":
+                note = project.sources[path].doc
+            if len(files) < 3:
+                files.append(path)
+        rows.append(Row(folder + " (" + str(len(facts.folders[folder])) + ")", files, note))
+    return rows

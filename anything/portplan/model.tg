@@ -1,0 +1,108 @@
+"""Records of a port plan. Pure data with no file access."""
+
+from anything.wire.json_wire import utf8_bytes
+from xxhash import u64_hex, xxh64
+
+
+class Item:
+    """One thing to port: a function, a type, the module-level code of a file, or a span of a
+    markup or style file. `block` is the declaration that may not be cut across target files."""
+    id: str
+    kind: str
+    path: str
+    language: str
+    block: str
+    unit: int
+    line: int
+    end_line: int
+    own_phase: int
+    phase: int
+    tokens: int
+    deps: list[int]
+    fingerprint: str
+    target: str
+    card: str
+    source: str
+
+    def __init__(self, identifier: str, kind: str, path: str, language: str) -> None:
+        self.id = identifier
+        self.kind = kind
+        self.path = path
+        self.language = language
+        self.block = ""
+        self.unit = -1
+        self.line = 1
+        self.end_line = 1
+        self.own_phase = 3
+        self.phase = 3
+        self.tokens = 0
+        self.deps = []
+        self.fingerprint = ""
+        self.target = ""
+        self.card = ""
+        self.source = ""
+
+
+class Packet:
+    """Items one agent ports together. `deps` are earlier packets; packets of one `level` do not
+    depend on each other."""
+    id: str
+    phase: int
+    level: int
+    items: list[int]
+    deps: list[int]
+    tokens: int
+    targets: list[str]
+    skills: list[str]
+    fingerprint: str
+    oversize: bool
+
+    def __init__(self, phase: int) -> None:
+        self.id = ""
+        self.phase = phase
+        self.level = 0
+        self.items = []
+        self.deps = []
+        self.tokens = 0
+        self.targets = []
+        self.skills = []
+        self.fingerprint = ""
+        self.oversize = False
+
+
+class Plan:
+    root: str
+    order: str
+    budget: int
+    max_lines: int
+    items: list[Item]
+    packets: list[Packet]
+    splits: list[str]
+    warnings: list[str]
+    unanalyzed: dict[str, int]
+
+    def __init__(self, root: str, order: str, budget: int, max_lines: int) -> None:
+        self.root = root
+        self.order = order
+        self.budget = budget
+        self.max_lines = max_lines
+        self.items = []
+        self.packets = []
+        self.splits = []
+        self.warnings = []
+        self.unanalyzed = {}
+
+
+def phase_name(phase: int) -> str:
+    names: list[str] = ["", "ui-skeleton", "ui-logic", "backend-core", "wire-verify"]
+    return names[phase]
+
+
+def digest(text: str) -> str:
+    data: list[int] = utf8_bytes(text)
+    return u64_hex(xxh64(data, 0))
+
+
+def estimate(size: int) -> int:
+    """Rough token count of `size` bytes of source."""
+    return (size + 3) // 4

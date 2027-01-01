@@ -1,0 +1,8 @@
+"""Main window of the fixture app."""
+
+from daomaiui import Window
+from app.core.store import load_items
+
+
+def show() -> None:
+    load_items()

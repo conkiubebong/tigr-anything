@@ -1,0 +1,53 @@
+"""The complete map as the `tigr-anything/map@1` JSON document."""
+
+from anything.wire.json_wire import json_string
+from anything.entry.report import entries_array, totals_object
+from anything.map.layers import LAYERS
+from anything.map.view import MapView
+from anything.map.topics import Row
+
+
+def _strings(values: list[str]) -> str:
+    quoted: list[str] = []
+    for value in values:
+        quoted.append(json_string(value))
+    return "[" + ",".join(quoted) + "]"
+
+
+def _rows(rows: list[Row]) -> str:
+    out: list[str] = []
+    for row in rows:
+        out.append("{\"label\":" + json_string(row.label) + ",\"files\":" + _strings(row.files) + ",\"note\":" + json_string(row.note) + "}")
+    return "[" + ",".join(out) + "]"
+
+
+def map_json(view: MapView) -> str:
+    project = view.project
+    text: str = "{\"schema\":\"tigr-anything/map@1\",\"root\":" + json_string(project.root)
+    text += ",\"files\":" + str(len(project.files)) + ",\"totals\":" + totals_object(project.entries)
+    text += ",\"entries\":" + entries_array(project.entries)
+    trees: list[str] = []
+    for tree in view.trees:
+        trees.append("{\"entry\":" + json_string(tree.root) + ",\"kind\":" + json_string(tree.entry.kind) + ",\"tree\":" + _strings(tree.lines) + "}")
+    text += ",\"trees\":[" + ",".join(trees) + "]"
+    layers: list[str] = []
+    for layer in LAYERS:
+        layers.append(json_string(layer) + ":" + _strings(view.layers[layer]))
+    text += ",\"layers\":{" + ",".join(layers) + "}"
+    central: list[str] = []
+    for path in view.facts.ranked:
+        if view.facts.users[path] < 2 or len(central) >= 50:
+            break
+        central.append("{\"path\":" + json_string(path) + ",\"importers\":" + str(view.facts.users[path]) + "}")
+    text += ",\"central\":[" + ",".join(central) + "]"
+    cycles: list[str] = []
+    for cycle in view.facts.cycles:
+        cycles.append(_strings(cycle))
+    text += ",\"cycles\":[" + ",".join(cycles) + "]"
+    text += ",\"topics\":" + _rows(view.topics) + ",\"folders\":" + _rows(view.folders)
+    links: list[str] = []
+    for link in view.facts.links:
+        parts: list[str] = link.split("\t")
+        links.append("{\"from\":" + json_string(parts[1]) + ",\"to\":" + json_string(parts[2]) + ",\"imports\":" + parts[0] + "}")
+    text += ",\"folderLinks\":[" + ",".join(links) + "]"
+    return text + ",\"errors\":" + _strings(project.deps.errors) + "}"

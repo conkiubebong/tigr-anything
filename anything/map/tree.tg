@@ -1,0 +1,88 @@
+"""The import tree below each application entry, to a depth limit."""
+
+from anything.entry.find import Project
+from anything.entry.model import EntryPoint, padded
+from anything.entry.roles import role_of, stem_of
+
+
+class Tree:
+    """One entry file and the indented lines of what it imports."""
+    entry: EntryPoint
+    root: str
+    lines: list[str]
+
+    def __init__(self, entry: EntryPoint, root: str) -> None:
+        self.entry = entry
+        self.root = root
+        self.lines = []
+
+
+def _grow(project: Project, tree: Tree, path: str, level: int, depth: int, width: int, seen: set[str]) -> None:
+    children: list[str] = project.deps.imports(path)
+    shown: int = 0
+    pad: str = "  " * level
+    for child in children:
+        if role_of(child) == "test":
+            continue
+        if shown == width:
+            tree.lines.append(pad + "- ... +" + str(len(children) - shown) + " more")
+            return
+        shown += 1
+        below: list[str] = project.deps.imports(child)
+        if child in seen:
+            tree.lines.append(pad + "- " + child + " (above)")
+        elif level >= depth and len(below) > 0:
+            seen.add(child)
+            tree.lines.append(pad + "- " + child + " (+" + str(len(below)) + " imports)")
+        else:
+            seen.add(child)
+            tree.lines.append(pad + "- " + child)
+            _grow(project, tree, child, level + 1, depth, width, seen)
+
+
+def main_entries(project: Project) -> list[EntryPoint]:
+    """The application entries, best first: one of each kind in turn, so a long run of one
+    kind cannot push another out of a short map. Within a kind: certainty, a `main` or
+    `index` file, then the shallower path."""
+    result: list[EntryPoint] = []
+    queues: list[list[str]] = []
+    positions: dict[str, int] = {}
+    for kind in ["app", "cli", "server", "web", "mcp", "worker"]:
+        keys: list[str] = []
+        for number in range(len(project.entries)):
+            entry: EntryPoint = project.entries[number]
+            if entry.kind != kind or entry.confidence == "low":
+                continue
+            rank: str = "1" if entry.confidence == "high" else "2"
+            named: str = "1" if stem_of(entry.path) in ["main", "index", "app", "__main__"] else "2"
+            key: str = rank + named + padded(len(entry.path.split("/"))) + entry.path + "\t" + padded(entry.line) + padded(number)
+            keys.append(key)
+            positions[key] = number
+        keys.sort()
+        queues.append(keys)
+    turn: int = 0
+    more: bool = True
+    while more:
+        more = False
+        for keys in queues:
+            if turn < len(keys):
+                result.append(project.entries[positions[keys[turn]]])
+                more = True
+        turn += 1
+    return result
+
+
+def entry_trees(project: Project, starts: list[EntryPoint], depth: int, width: int) -> list[Tree]:
+    """A tree per distinct file of `starts` that imports something."""
+    trees: list[Tree] = []
+    done: set[str] = set()
+    for entry in starts:
+        root: str = entry.target if entry.target != "" else entry.path
+        if root in done or len(project.deps.imports(root)) == 0:
+            continue
+        done.add(root)
+        tree: Tree = Tree(entry, root)
+        seen: set[str] = set([root])
+        _grow(project, tree, root, 1, depth, width, seen)
+        trees.append(tree)
+    return trees

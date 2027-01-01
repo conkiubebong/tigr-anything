@@ -1,0 +1,107 @@
+"""Central modules, dependency cycles and the folder graph of the application code. Tests,
+examples and fixtures are left out."""
+
+from anything.analysis.graph import CondensedGraph, condense_dependencies
+from anything.entry.deps import Deps
+from anything.entry.find import Project
+from anything.entry.model import padded
+from anything.entry.roles import role_of
+
+
+class Facts:
+    """`ranked` are the application files, most imported first; `users` counts their
+    importers among application files. `links` are `count<TAB>from<TAB>to` folder arcs."""
+    ranked: list[str]
+    users: dict[str, int]
+    cycles: list[list[str]]
+    folders: dict[str, list[str]]
+    links: list[str]
+
+    def __init__(self) -> None:
+        self.ranked = []
+        self.users = {}
+        self.cycles = []
+        self.folders = {}
+        self.links = []
+
+
+def folder_of(path: str) -> str:
+    """The folder of a file, cut to two levels, or deeper past a level that only wraps the
+    code (`src`, `internal`); "." for the root."""
+    parts: list[str] = path.split("/")
+    parts.pop()
+    if len(parts) == 0:
+        return "."
+    keep: int = 2
+    while keep < 4 and keep < len(parts) and parts[keep - 1] in ["src", "internal", "lib", "java", "packages"]:
+        keep += 1
+    return "/".join(parts[:keep])
+
+
+def by_count(names: list[str], counts: dict[str, int]) -> list[str]:
+    """`names` ordered by falling count, then name."""
+    keys: list[str] = []
+    for name in names:
+        value: int = counts[name] if name in counts else 0
+        keys.append(padded(10000000 - value) + "\t" + name)
+    keys.sort()
+    result: list[str] = []
+    for key in keys:
+        result.append(key[9:])
+    return result
+
+
+def _cycles(deps: Deps, facts: Facts) -> None:
+    condensed: CondensedGraph = condense_dependencies(deps.edges)
+    found: list[str] = []
+    for members in condensed.components:
+        if len(members) < 2:
+            continue
+        names: list[str] = []
+        for node in members:
+            if role_of(deps.paths[node]) == "":
+                names.append(deps.paths[node])
+        if len(names) > 1:
+            names.sort()
+            found.append("\t".join(names))
+    found.sort()
+    for joined in found:
+        facts.cycles.append(joined.split("\t"))
+
+
+def collect_facts(project: Project) -> Facts:
+    facts: Facts = Facts()
+    deps: Deps = project.deps
+    names: list[str] = []
+    for path in project.files:
+        if path in project.sources and role_of(path) == "":
+            names.append(path)
+            facts.users[path] = 0
+            folder: str = folder_of(path)
+            if folder not in facts.folders:
+                facts.folders[folder] = []
+            facts.folders[folder].append(path)
+    arcs: dict[str, int] = {}
+    for number in range(len(deps.paths)):
+        source: str = deps.paths[number]
+        if role_of(source) != "":
+            continue
+        for target in deps.edges[number]:
+            name: str = deps.paths[target]
+            if name in facts.users:
+                facts.users[name] += 1
+            if role_of(name) != "":
+                continue
+            left: str = folder_of(source)
+            right: str = folder_of(name)
+            if left != right:
+                arc: str = left + "\t" + right
+                arcs[arc] = arcs[arc] + 1 if arc in arcs else 1
+    facts.ranked = by_count(names, facts.users)
+    keys: list[str] = []
+    for arc in arcs:
+        keys.append(arc)
+    for arc in by_count(keys, arcs):
+        facts.links.append(str(arcs[arc]) + "\t" + arc)
+    _cycles(deps, facts)
+    return facts

@@ -1,0 +1,99 @@
+"""Start evidence of JavaScript, TypeScript and HTML."""
+
+from anything.entry.mask import has_word
+from anything.entry.script_like import Start
+
+
+class WebStart(Start):
+    """Start evidence with the kind its content shows; "" leaves the kind to the path."""
+    kind: str
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.kind = ""
+
+    def show(self, kind: str, line: int, confidence: str, weight: int) -> None:
+        if weight > self.weight:
+            self.kind = kind
+        self.offer(line, confidence, weight)
+
+
+def script_web_start(lines: list[str], raw: list[str]) -> WebStart:
+    """The start evidence of one JavaScript or TypeScript file."""
+    result: WebStart = WebStart()
+    if len(raw) > 0 and raw[0].startswith("#!") and "node" in raw[0]:
+        result.show("cli", 1, "high", 70)
+    for number in range(len(lines)):
+        line: str = lines[number]
+        if line == "":
+            continue
+        if has_word(line, "createRoot(") or has_word(line, "createApp(") or "ReactDOM.render(" in line or has_word(line, "hydrateRoot(") or has_word(line, "new Vue("):
+            # Inside a function it usually mounts a popup; it starts a program only in a file nobody imports.
+            if line.startswith(" ") or line.startswith("\t"):
+                result.show("web", number + 1, "low", 20)
+            else:
+                result.show("web", number + 1, "high", 90)
+        elif "app.whenReady(" in line:
+            result.show("app", number + 1, "high", 90)
+        elif "server.listen(" in line or "app.listen(" in line or has_word(line, "createServer("):
+            result.show("server", number + 1, "medium", 60)
+        elif line.startswith("self.onmessage") or line.startswith("onmessage =") or line.startswith("addEventListener(") and "\"fetch\"" in raw[number].replace("'", "\""):
+            result.show("worker", number + 1, "medium", 55)
+        elif line.startswith("main(") or line.startswith("await main("):
+            result.show("", number + 1, "medium", 50)
+    return result
+
+
+def html_scripts(raw: list[str]) -> list[str]:
+    """`line<TAB>src` of every script tag; `src` is "" for an inline script."""
+    found: list[str] = []
+    for number in range(len(raw)):
+        line: str = raw[number]
+        lower: str = line.lower()
+        start: int = lower.find("<script")
+        while start >= 0:
+            end: int = lower[start:].find(">")
+            tag: str = line[start:start + end] if end > 0 else line[start:]
+            source: str = ""
+            at: int = tag.find("src=")
+            if at >= 0 and at + 5 < len(tag):
+                quote: str = tag[at + 4]
+                value: str = tag[at + 5:]
+                if quote == "\"" or quote == "'":
+                    close: int = value.find(quote)
+                    if close > 0:
+                        source = value[:close]
+            if "application/ld+json" not in tag and "importmap" not in tag:
+                found.append(str(number + 1) + "\t" + source)
+            rest: str = lower[start + 7:]
+            step: int = rest.find("<script")
+            start = start + 7 + step if step >= 0 else -1
+    return found
+
+
+def local_target(page: str, source: str, files: set[str]) -> str:
+    """The project file a script `src` of `page` names, or ""."""
+    if source == "" or "://" in source or source.startswith("//"):
+        return ""
+    text: str = source
+    for mark in ["?", "#"]:
+        cut: int = text.find(mark)
+        if cut >= 0:
+            text = text[:cut]
+    parts: list[str] = page.split("/")
+    parts.pop()
+    rooted: bool = text.startswith("/")
+    for part in text.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            if len(parts) > 0:
+                parts.pop()
+        else:
+            parts.append(part)
+    joined: str = "/".join(parts)
+    if joined in files:
+        return joined
+    if rooted and text[1:] in files:
+        return text[1:]
+    return ""

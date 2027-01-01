@@ -1,0 +1,7 @@
+"""Dispatch of the fixture MCP server."""
+
+
+def handle(method: str) -> str:
+    if method == "tools/list":
+        return "[]"
+    return ""

@@ -1,0 +1,33 @@
+"""Everything a map shows, computed once from a loaded project."""
+
+from anything.entry.find import Project
+from anything.map.facts import Facts, collect_facts
+from anything.map.layers import LAYERS, layer_of
+from anything.map.topics import Row, folder_rows, topic_rows
+from anything.entry.model import EntryPoint
+from anything.map.tree import Tree, entry_trees, main_entries
+
+
+class MapView:
+    project: Project
+    facts: Facts
+    layers: dict[str, list[str]]
+    starts: list[EntryPoint]
+    trees: list[Tree]
+    topics: list[Row]
+    folders: list[Row]
+
+    def __init__(self, project: Project, depth: int) -> None:
+        self.project = project
+        self.facts = collect_facts(project)
+        self.layers = {}
+        for layer in LAYERS:
+            self.layers[layer] = []
+        for path in self.facts.ranked:
+            language: str = project.sources[path].language
+            tags: set[str] = project.sources[path].tags
+            self.layers[layer_of(path, language, tags)].append(path)
+        self.starts = main_entries(project)
+        self.trees = entry_trees(project, self.starts, depth, 8)
+        self.topics = topic_rows(project, self.facts, 4)
+        self.folders = folder_rows(project, self.facts)

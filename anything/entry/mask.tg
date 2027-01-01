@@ -1,0 +1,103 @@
+"""Blank comments and string contents so that source text inside a literal is never taken
+for code. Line numbers are kept. `style` is `hash` (Tigr, Python), `c` (JavaScript, Go, C,
+Java) or `rust`, where `'` opens only a character literal."""
+
+
+def code_lines(source: str, style: str) -> list[str]:
+    """The lines of `source` with comments removed and literals reduced to their quotes."""
+    lines: list[str] = []
+    current: list[str] = []
+    size: int = len(source)
+    cursor: int = 0
+    quote: str = ""
+    triple: bool = False
+    block: bool = False
+    while cursor < size:
+        char: str = source[cursor]
+        if char == "\n":
+            lines.append("".join(current))
+            current = []
+            if quote != "" and not triple and quote != "`":
+                quote = ""
+            cursor += 1
+            continue
+        after: str = source[cursor + 1] if cursor + 1 < size else ""
+        if block:
+            if char == "*" and after == "/":
+                block = False
+                cursor += 2
+            else:
+                cursor += 1
+            continue
+        if quote != "":
+            if char == "\\":
+                # A continued line must still count as a line.
+                cursor += 1 if after == "\n" else 2
+                continue
+            if char == quote:
+                if not triple:
+                    current.append(char)
+                    quote = ""
+                elif after == quote and cursor + 2 < size and source[cursor + 2] == quote:
+                    # Alone on a later line, a closing quote would look like a statement at column 0.
+                    if len(current) > 0:
+                        current.append(char)
+                    quote = ""
+                    triple = False
+                    cursor += 2
+            cursor += 1
+            continue
+        if style == "hash":
+            if char == "#":
+                while cursor < size and source[cursor] != "\n":
+                    cursor += 1
+                continue
+        elif char == "/" and after == "/":
+            while cursor < size and source[cursor] != "\n":
+                cursor += 1
+            continue
+        elif char == "/" and after == "*":
+            block = True
+            cursor += 2
+            continue
+        if char == "\"" or (char == "'" and (style != "rust" or _char_literal(source, cursor))) or (char == "`" and style == "c"):
+            quote = char
+            current.append(char)
+            if style == "hash" and after == char and cursor + 2 < size and source[cursor + 2] == char:
+                triple = True
+                cursor += 3
+                continue
+            cursor += 1
+            continue
+        if char != "\r":
+            current.append(char)
+        cursor += 1
+    lines.append("".join(current))
+    return lines
+
+
+def _char_literal(source: str, start: int) -> bool:
+    size: int = len(source)
+    if start + 2 < size and source[start + 1] != "\\":
+        return source[start + 2] == "'"
+    return start + 1 < size and source[start + 1] == "\\"
+
+
+def name_char(char: str) -> bool:
+    """True for a character of an identifier."""
+    code: int = ord(char)
+    return code == 95 or (code >= 97 and code <= 122) or (code >= 65 and code <= 90) or (code >= 48 and code <= 57) or code >= 128
+
+
+def has_word(line: str, word: str) -> bool:
+    """True when `word` appears in `line` without an identifier character before it."""
+    start: int = line.find(word)
+    while start >= 0:
+        if start == 0 or not name_char(line[start - 1]):
+            return True
+        rest: str = line[start + 1:]
+        step: int = rest.find(word)
+        if step < 0:
+            return False
+        start = start + 1 + step
+    return False

@@ -1,0 +1,35 @@
+"""The kind of an application entry from its path and from the tags of what it loads."""
+
+from anything.entry.roles import build_name, segments, stem_of
+
+
+def entry_kind(path: str, own: set[str], near: set[str], shown: str, weight: int) -> str:
+    """`own` are the tags of the file, `near` those of the files it imports up to two steps
+    away, `shown` a kind the content already states."""
+    parts: list[str] = segments(path)
+    stem: str = stem_of(path)
+    if build_name(path):
+        return "build"
+    if "mcp" in parts or "mcp" in stem:
+        return "mcp"
+    for word in ["worker", "daemon", "consumer"]:
+        if word in stem:
+            return "worker"
+    if shown != "":
+        return shown
+    for tag in ["gui", "web", "server", "mcp"]:
+        if tag in own:
+            return "app" if tag == "gui" else tag
+    if "cli" in parts or stem == "cli":
+        return "cli"
+    if "server" in stem:
+        return "server"
+    for folder in ["tools", "scripts", "bench", "benchmarks"]:
+        if folder in parts[:len(parts) - 1]:
+            return "script"
+    for tag in ["gui", "web", "mcp", "server"]:
+        if tag in near:
+            return "app" if tag == "gui" else tag
+    if "args" in own or "args" in near or stem == "main" or weight >= 80:
+        return "cli"
+    return "script"

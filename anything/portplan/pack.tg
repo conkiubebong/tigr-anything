@@ -1,0 +1,240 @@
+"""Order items so that what is needed comes first, then cut the order into packets. With
+`ui-first` the phases go skeleton, interface logic, core, wiring; a dependency always wins, so an
+item an earlier phase needs is pulled forward."""
+
+from anything.analysis.graph import CondensedGraph, condense_dependencies
+from anything.portplan.model import Item, Packet, Plan, digest
+
+_MAX_ITEMS: int = 8
+
+
+def _phases(plan: Plan, graph: CondensedGraph) -> list[int]:
+    """The phase of each call group: its own earliest, or that of the earliest item needing it."""
+    groups: int = len(graph.components)
+    phase: list[int] = []
+    highest: int = 0
+    for group in range(groups):
+        best: int = 4
+        for position in graph.components[group]:
+            best = min(best, plan.items[position].own_phase)
+        phase.append(best)
+        highest = max(highest, graph.waves[group])
+    by_wave: list[list[int]] = []
+    for wave in range(highest + 1):
+        empty: list[int] = []
+        by_wave.append(empty)
+    for group in range(groups):
+        by_wave[graph.waves[group]].append(group)
+    # Dependants have higher waves, so walking down settles them before what they need.
+    for step in range(highest + 1):
+        for group in by_wave[highest - step]:
+            for other in graph.dependencies[group]:
+                phase[other] = min(phase[other], phase[group])
+    for group in range(groups):
+        for position in graph.components[group]:
+            plan.items[position].phase = phase[group]
+    return phase
+
+
+def _key(plan: Plan, graph: CondensedGraph, group: int) -> str:
+    first: Item = plan.items[graph.components[group][0]]
+    return str(100000 + graph.waves[group]) + "\n" + first.path + "\n" + str(10000000 + first.line) + "\n" + str(10000000 + group)
+
+
+def _group_of_key(key: str) -> int:
+    return int(key[key.rfind("\n") + 1:]) - 10000000
+
+
+def _path_of_key(key: str) -> str:
+    return key.split("\n")[1]
+
+
+def _order(plan: Plan, graph: CondensedGraph, phase: list[int]) -> list[int]:
+    """Groups in dependency order, phase by phase, staying in one file while it has ready work."""
+    groups: int = len(graph.components)
+    waiting: list[int] = []
+    users: list[list[int]] = []
+    for group in range(groups):
+        waiting.append(len(graph.dependencies[group]))
+        empty: list[int] = []
+        users.append(empty)
+    for group in range(groups):
+        for other in graph.dependencies[group]:
+            users[other].append(group)
+    phased: bool = plan.order == "ui-first"
+    rounds: int = 4 if phased else 1
+    ready: list[list[str]] = []
+    for number in range(rounds):
+        slot_keys: list[str] = []
+        ready.append(slot_keys)
+    for group in range(groups):
+        if waiting[group] == 0:
+            slot: int = phase[group] - 1 if phased else 0
+            key: str = _key(plan, graph, group)
+            ready[slot].append(key)
+    output: list[int] = []
+    path: str = ""
+    for slot in range(rounds):
+        while len(ready[slot]) > 0:
+            best: int = -1
+            best_key: str = ""
+            best_same: bool = False
+            for index in range(len(ready[slot])):
+                key: str = ready[slot][index]
+                same: bool = _path_of_key(key) == path
+                if best < 0 or (same and not best_same) or (same == best_same and key < best_key):
+                    best = index
+                    best_key = key
+                    best_same = same
+            ready[slot].pop(best)
+            group: int = _group_of_key(best_key)
+            path = _path_of_key(best_key)
+            output.append(group)
+            for user in users[group]:
+                waiting[user] -= 1
+                if waiting[user] == 0:
+                    target: int = phase[user] - 1 if phased else 0
+                    key: str = _key(plan, graph, user)
+                    ready[target].append(key)
+    return output
+
+
+def _directory(path: str) -> str:
+    cut: int = path.rfind("/")
+    return path[:cut] if cut > 0 else ""
+
+
+def _related(plan: Plan, packet: Packet, members: list[int]) -> bool:
+    for position in members:
+        item: Item = plan.items[position]
+        for other in packet.items:
+            held: Item = plan.items[other]
+            if held.path == item.path or other in item.deps:
+                return True
+            if packet.tokens < plan.budget // 3 and _directory(held.path) == _directory(item.path):
+                return True
+    return False
+
+
+def _cut(plan: Plan, graph: CondensedGraph, order: list[int]) -> None:
+    for group in order:
+        members: list[int] = graph.components[group]
+        size: int = 0
+        for position in members:
+            size += plan.items[position].tokens
+        phase: int = plan.items[members[0]].phase
+        joins: bool = False
+        if len(plan.packets) > 0:
+            last: Packet = plan.packets[len(plan.packets) - 1]
+            if last.phase == phase and len(last.items) + len(members) <= _MAX_ITEMS and last.tokens + size <= plan.budget:
+                joins = _related(plan, last, members)
+        if not joins:
+            plan.packets.append(Packet(phase))
+        packet: Packet = plan.packets[len(plan.packets) - 1]
+        packet.items.extend(members)
+        packet.tokens += size
+        if packet.tokens > plan.budget:
+            packet.oversize = True
+
+
+def _skills(plan: Plan, packet: Packet) -> None:
+    by_phase: list[str] = ["", "port-ui-skeleton", "port-ui-logic", "port-backend", "port-backend"]
+    packet.skills.append(by_phase[packet.phase])
+    for position in packet.items:
+        language: str = plan.items[position].language
+        names: list[str] = []
+        if language in ["html", "css", "scss"]:
+            names = ["port-html-css"]
+        elif language in ["vue", "svelte"]:
+            names = ["port-html-css", "port-js-ts"]
+        elif language in ["javascript", "typescript", "jsx", "tsx"]:
+            names = ["port-js-ts"]
+        elif language in ["rust", "go", "python"]:
+            names = ["port-" + language]
+        for name in names:
+            if name not in packet.skills:
+                packet.skills.append(name)
+
+
+def _finish(plan: Plan) -> None:
+    """Ids, dependencies between packets, levels, targets and fingerprints."""
+    packet_of: dict[int, int] = {}
+    for number in range(len(plan.packets)):
+        for position in plan.packets[number].items:
+            packet_of[position] = number
+    for number in range(len(plan.packets)):
+        packet: Packet = plan.packets[number]
+        ids: list[str] = []
+        prints: list[str] = []
+        found: set[int] = set()
+        for position in packet.items:
+            item: Item = plan.items[position]
+            ids.append(item.id)
+            prints.append(item.fingerprint)
+            if item.target not in packet.targets:
+                packet.targets.append(item.target)
+            for other in item.deps:
+                if packet_of[other] != number:
+                    found.add(packet_of[other])
+        for other in found:
+            packet.deps.append(other)
+        packet.deps.sort()
+        level: int = 0
+        for other in packet.deps:
+            level = max(level, plan.packets[other].level)
+        packet.level = level + 1
+        ids.sort()
+        prints.sort()
+        names: str = "\n".join(ids)
+        code: str = digest(names)
+        packet.id = "P" + str(packet.phase) + "-" + code[:8]
+        joined: str = " ".join(prints)
+        packet.fingerprint = digest(joined)
+        _skills(plan, packet)
+
+
+def _verification(plan: Plan) -> None:
+    """The last packet: wire everything and run the whole checklist."""
+    if len(plan.packets) == 0:
+        return
+    used: set[int] = set()
+    for packet in plan.packets:
+        for other in packet.deps:
+            used.add(other)
+    final: Packet = Packet(4)
+    level: int = 0
+    prints: list[str] = []
+    for number in range(len(plan.packets)):
+        if number not in used:
+            final.deps.append(number)
+            level = max(level, plan.packets[number].level)
+    for packet in plan.packets:
+        prints.append(packet.fingerprint)
+    final.level = level + 1
+    final.id = "P4-verify"
+    joined: str = " ".join(prints)
+    final.fingerprint = digest(joined)
+    final.skills = ["port-backend"]
+    plan.packets.append(final)
+
+
+def build_packets(plan: Plan) -> list[int]:
+    """Set the phase of every item; return nothing useful until `cut_packets` runs."""
+    edges: list[list[int]] = []
+    for item in plan.items:
+        edges.append(item.deps)
+    graph: CondensedGraph = condense_dependencies(edges)
+    phase: list[int] = _phases(plan, graph)
+    return phase
+
+
+def cut_packets(plan: Plan, phase: list[int]) -> None:
+    """Call after the targets are assigned."""
+    edges: list[list[int]] = []
+    for item in plan.items:
+        edges.append(item.deps)
+    graph: CondensedGraph = condense_dependencies(edges)
+    order: list[int] = _order(plan, graph, phase)
+    _cut(plan, graph, order)
+    _finish(plan)
+    _verification(plan)

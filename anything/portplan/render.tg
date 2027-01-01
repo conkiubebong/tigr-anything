@@ -1,0 +1,206 @@
+"""Write a plan: `plan.md` (index), `plan.json`, one self-contained Markdown file per packet and
+`packets.tsv`, which `next` and `done` read."""
+
+from scan_host import create_dir_all, exists, read_dir, remove_file, write_atomic, DirEntry
+from anything.portplan.model import Item, Packet, Plan, phase_name
+from anything.wire.json_wire import json_string, utf8_bytes
+
+
+def _put(path: str, text: str) -> None:
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def _check(phase: int) -> str:
+    texts: list[str] = [
+        "",
+        "Build, capture the same viewport on both sides and compare the UI tree and picture (porting-standard U1, V1-V8).",
+        "Replay the same events on both sides; compare request logs and the UI tree after each step (U2-U5).",
+        "Record the original and replay the port, or tigr-unit diff and gate (L1-L10); build with --mem-stats and reach live=0 (L11).",
+        "Wire the entry point, run the whole observation checklist; no open row in PORT_DEVIATIONS.md."]
+    return texts[phase]
+
+
+def _ids(plan: Plan, packets: list[int]) -> list[str]:
+    output: list[str] = []
+    for number in packets:
+        output.append(plan.packets[number].id)
+    return output
+
+
+def _short(item: Item) -> str:
+    """`sig:` of an item, without the label."""
+    end: int = item.card.find("\n")
+    line: str = item.card if end < 0 else item.card[:end]
+    return line[5:] if line.startswith("sig: ") else line
+
+
+def _packet_text(plan: Plan, packet: Packet) -> str:
+    deps: list[str] = _ids(plan, packet.deps)
+    lines: list[str] = ["# " + packet.id + ": " + phase_name(packet.phase) + ", level " + str(packet.level)]
+    lines.append("Skills: " + ", ".join(packet.skills))
+    lines.append("Depends on: " + (", ".join(deps) if len(deps) > 0 else "none"))
+    if len(packet.targets) > 0:
+        lines.append("Write: " + ", ".join(packet.targets))
+    lines.append("Check: " + _check(packet.phase))
+    lines.append("Done: `port-plan done " + packet.id + " <root> --evidence FILE`, FILE holding one `PASS <item-id> <how checked>` line per item" + (" (`PASS verify ...`)" if len(packet.items) == 0 else "") + ", or --reference/--candidate recordings.")
+    inside: set[int] = set()
+    for position in packet.items:
+        inside.add(position)
+    needed: list[int] = []
+    for position in packet.items:
+        for other in plan.items[position].deps:
+            if other not in inside and other not in needed:
+                needed.append(other)
+    if len(needed) > 0:
+        lines.append("")
+        lines.append("Already ported, call these:")
+        for other in needed:
+            item: Item = plan.items[other]
+            lines.append("- " + item.target + " `" + _short(item) + "` (from " + item.id + ")")
+    for position in packet.items:
+        item: Item = plan.items[position]
+        lines.append("")
+        lines.append("## " + item.id)
+        lines.append(item.path + " lines " + str(item.line) + "-" + str(item.end_line) + " -> " + item.target)
+        if item.phase < item.own_phase:
+            lines.append("pulled forward from " + phase_name(item.own_phase) + ": an earlier item needs it")
+        lines.append(item.card)
+        if item.source != "":
+            fence: str = "~~~~" if "```" in item.source else "```"
+            lines.append(fence)
+            lines.append(item.source)
+            lines.append(fence)
+    return "\n".join(lines) + "\n"
+
+
+def _strings(values: list[str]) -> str:
+    parts: list[str] = []
+    for value in values:
+        parts.append(json_string(value))
+    return "[" + ",".join(parts) + "]"
+
+
+def function_count(plan: Plan) -> int:
+    count: int = 0
+    for item in plan.items:
+        if item.kind == "function":
+            count += 1
+    return count
+
+
+def token_count(plan: Plan) -> int:
+    total: int = 0
+    for packet in plan.packets:
+        total += packet.tokens
+    return total
+
+
+def summary_json(plan: Plan, folder: str) -> str:
+    counts: list[int] = [0, 0, 0, 0, 0]
+    oversize: int = 0
+    level: int = 0
+    for packet in plan.packets:
+        counts[packet.phase] += 1
+        level = max(level, packet.level)
+        if packet.oversize:
+            oversize += 1
+    text: str = "{\"schema\":\"tigr-anything/port-plan@1\",\"out\":" + json_string(folder)
+    text += ",\"order\":\"" + plan.order + "\",\"functions\":" + str(function_count(plan))
+    text += ",\"items\":" + str(len(plan.items)) + ",\"packets\":" + str(len(plan.packets))
+    text += ",\"phases\":[" + str(counts[1]) + "," + str(counts[2]) + "," + str(counts[3]) + "," + str(counts[4]) + "]"
+    text += ",\"tokens\":" + str(token_count(plan)) + ",\"levels\":" + str(level)
+    text += ",\"oversize\":" + str(oversize) + ",\"splits\":" + str(len(plan.splits))
+    return text + ",\"warnings\":" + str(len(plan.warnings)) + "}"
+
+
+def _json(plan: Plan, folder: str) -> str:
+    packets: list[str] = []
+    for packet in plan.packets:
+        items: list[str] = []
+        for position in packet.items:
+            item: Item = plan.items[position]
+            entry: str = "{\"id\":" + json_string(item.id) + ",\"kind\":\"" + item.kind + "\",\"source\":" + json_string(item.path)
+            entry += ",\"lines\":\"" + str(item.line) + "-" + str(item.end_line) + "\",\"target\":" + json_string(item.target) + "}"
+            items.append(entry)
+        deps: list[str] = _ids(plan, packet.deps)
+        text: str = "{\"id\":\"" + packet.id + "\",\"phase\":\"" + phase_name(packet.phase) + "\",\"level\":" + str(packet.level)
+        text += ",\"tokens\":" + str(packet.tokens) + ",\"oversize\":" + ("true" if packet.oversize else "false")
+        text += ",\"depends\":" + _strings(deps) + ",\"targets\":" + _strings(packet.targets)
+        text += ",\"skills\":" + _strings(packet.skills) + ",\"items\":[" + ",".join(items) + "]}"
+        packets.append(text)
+    languages: list[str] = []
+    for language in plan.unanalyzed:
+        languages.append(json_string(language) + ":" + str(plan.unanalyzed[language]))
+    head: str = summary_json(plan, folder)
+    body: str = head[:len(head) - 1]
+    body += ",\"budget\":" + str(plan.budget) + ",\"maxLines\":" + str(plan.max_lines)
+    body += ",\"notAnalyzed\":{" + ",".join(languages) + "}"
+    body += ",\"splitFiles\":" + _strings(plan.splits) + ",\"warningList\":" + _strings(plan.warnings)
+    return body + ",\"packetList\":[" + ",".join(packets) + "]}\n"
+
+
+def _index(plan: Plan) -> str:
+    lines: list[str] = ["# Port plan (" + plan.order + ")"]
+    lines.append(str(function_count(plan)) + " functions, " + str(len(plan.items)) + " items, " + str(len(plan.packets)) + " packets, about " + str(token_count(plan)) + " source tokens; budget " + str(plan.budget) + " per packet.")
+    lines.append("Packets of one level are independent and may run in parallel when they write different files.")
+    lines.append("Phases and calls come from lexical reading: callbacks passed by name and dynamic calls are not dependencies.")
+    lines.append("")
+    lines.append("| packet | level | items | tokens | depends | write |")
+    lines.append("|---|---|---|---|---|---|")
+    for packet in plan.packets:
+        deps: list[str] = _ids(plan, packet.deps)
+        if len(deps) > 6:
+            more: int = len(deps) - 6
+            deps = deps[:6]
+            deps.append("+" + str(more))
+        size: str = str(packet.tokens) + (" (over budget)" if packet.oversize else "")
+        lines.append("| " + packet.id + " | " + str(packet.level) + " | " + str(len(packet.items)) + " | " + size + " | " + ", ".join(deps) + " | " + ", ".join(packet.targets) + " |")
+    if len(plan.splits) > 0:
+        lines.append("")
+        lines.append("## Proposed file splits")
+        for split in plan.splits:
+            lines.append("- " + split)
+    if len(plan.warnings) > 0:
+        lines.append("")
+        lines.append("## Warnings")
+        for warning in plan.warnings:
+            lines.append("- " + warning)
+    if len(plan.unanalyzed) > 0:
+        lines.append("")
+        lines.append("## Not analyzed (plan these by hand)")
+        for language in plan.unanalyzed:
+            lines.append("- " + language + ": " + str(plan.unanalyzed[language]) + " files")
+    return "\n".join(lines) + "\n"
+
+
+def _table(plan: Plan) -> str:
+    lines: list[str] = []
+    for packet in plan.packets:
+        deps: list[str] = _ids(plan, packet.deps)
+        ids: list[str] = []
+        for position in packet.items:
+            ids.append(plan.items[position].id)
+        if len(ids) == 0:
+            ids.append("verify")
+        columns: list[str] = [packet.id, str(packet.phase), packet.fingerprint, ",".join(deps), "|".join(packet.targets), "\t".join(ids)]
+        lines.append("\t".join(columns))
+    return "\n".join(lines) + "\n"
+
+
+def write_plan(plan: Plan, folder: str) -> None:
+    """Replace the plan files in `folder`; recorded packet states are kept."""
+    create_dir_all(folder + "/packets")
+    entries: list[DirEntry] = read_dir(folder + "/packets")
+    for entry in entries:
+        if entry.name.startswith("P") and entry.name.endswith(".md"):
+            remove_file(folder + "/packets/" + entry.name)
+    for packet in plan.packets:
+        text: str = _packet_text(plan, packet)
+        _put(folder + "/packets/" + packet.id + ".md", text)
+    index: str = _index(plan)
+    _put(folder + "/plan.md", index)
+    document: str = _json(plan, folder)
+    _put(folder + "/plan.json", document)
+    table: str = _table(plan)
+    _put(folder + "/packets.tsv", table)

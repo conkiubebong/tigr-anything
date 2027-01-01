@@ -1,0 +1,11 @@
+"""Items kept by the fixture app."""
+
+from app.core.cycle import other
+
+
+def load_items() -> None:
+    other()
+
+
+def main() -> None:
+    pass

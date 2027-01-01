@@ -1,0 +1,13 @@
+"""Fixture desktop app entry."""
+
+import sys
+from app.ui.window import show
+
+
+def main() -> int:
+    show()
+    return 0
+
+
+status: int = main()
+sys.exit(status)

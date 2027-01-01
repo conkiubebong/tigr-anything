@@ -1,0 +1,44 @@
+"""Start evidence of compiled languages: the `main` the linker or runtime calls."""
+
+from anything.entry.mask import has_word
+from anything.entry.script_like import Start
+
+
+def compiled_start(language: str, lines: list[str], path: str) -> Start:
+    """The `main` of one Go, Rust, C, C++, Java, Kotlin, C# or Zig file, from masked lines."""
+    result: Start = Start()
+    package_main: bool = False
+    for number in range(len(lines)):
+        line: str = lines[number]
+        text: str = line.strip()
+        if text == "":
+            continue
+        if language == "go":
+            if text == "package main":
+                package_main = True
+            if package_main and line.startswith("func main("):
+                result.offer(number + 1, "high", 90)
+        elif language == "rust":
+            if line.startswith("fn main(") or line.startswith("pub fn main(") or line.startswith("async fn main("):
+                name: str = path[path.rfind("/") + 1:]
+                usual: bool = name == "main.rs" or name == "build.rs" or "/bin/" in "/" + path
+                result.offer(number + 1, "high" if usual else "medium", 90)
+        elif language == "c" or language == "cpp":
+            if path.endswith(".h") or path.endswith(".hpp"):
+                break
+            plain: bool = line.startswith("int main(") or line.startswith("void main(") or line.startswith("main(") or line.startswith("int wmain(")
+            if plain or has_word(line, "WinMain(") or has_word(line, "wWinMain("):
+                result.offer(number + 1, "high", 90)
+        elif language == "java":
+            if "static void main(" in text:
+                result.offer(number + 1, "high", 90)
+        elif language == "kotlin":
+            if line.startswith("fun main("):
+                result.offer(number + 1, "high", 90)
+        elif language == "csharp":
+            if "static " in text and " Main(" in text:
+                result.offer(number + 1, "high", 90)
+        elif language == "zig":
+            if line.startswith("pub fn main("):
+                result.offer(number + 1, "high", 90)
+    return result

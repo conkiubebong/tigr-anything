@@ -1,0 +1,105 @@
+"""The `entries` and `map` commands: where a project starts and where to look in it."""
+
+from anything.entry.find import Project, load_project
+from anything.entry.report import entries_json, entries_markdown
+from anything.map.document import map_json
+from anything.map.render import map_markdown
+from anything.map.view import MapView
+from anything.wire.json_wire import utf8_bytes
+from scan_host import FsError, create_dir_all, write_atomic
+
+ENTRIES_USAGE: str = "       tigr-anything entries <project-root> [--json]"
+MAP_USAGE: str = "       tigr-anything map <project-root> [--json] [--budget LINES] [--depth N]"
+
+_OUTPUT: str = "/.tigr-anything/map"
+
+
+def _count(token: str, minimum: int, maximum: int, name: str) -> int:
+    if len(token) == 0 or len(token) > 7:
+        raise ValueError("invalid " + name)
+    for character in token:
+        if character < "0" or character > "9":
+            raise ValueError("invalid " + name)
+    number: int = int(token)
+    if number < minimum or number > maximum:
+        raise ValueError("invalid " + name)
+    return number
+
+
+def entries_command(args: list[str]) -> int:
+    """Run `entries` with the arguments after the command name: 0 on success, 2 for invalid
+    input. Nothing is written."""
+    root: str = ""
+    as_json: bool = False
+    try:
+        for item in args:
+            if item == "--json":
+                as_json = True
+            elif item.startswith("--") or root != "":
+                raise ValueError("unknown argument " + item)
+            else:
+                root = item
+        if root == "":
+            print("Usage: " + ENTRIES_USAGE.strip())
+            return 2
+        project: Project = load_project(root)
+        if as_json:
+            print(entries_json(project.root, project.entries))
+        else:
+            print(entries_markdown(project.root, project.entries))
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2
+
+
+def map_command(args: list[str]) -> int:
+    """Run `map`: print the map and save `map.md` and `map.json` under
+    `<root>/.tigr-anything/map/`. Return 0 on success, 2 for invalid input or a failed write."""
+    root: str = ""
+    as_json: bool = False
+    budget: int = 150
+    depth: int = 2
+    try:
+        position: int = 0
+        while position < len(args):
+            item: str = args[position]
+            position += 1
+            if item == "--json":
+                as_json = True
+            elif item == "--budget" or item == "--depth":
+                if position == len(args):
+                    raise ValueError("missing value after " + item)
+                if item == "--budget":
+                    budget = _count(args[position], 20, 100000, "budget (20 or more lines)")
+                else:
+                    depth = _count(args[position], 1, 8, "depth (1 to 8)")
+                position += 1
+            elif item.startswith("--") or root != "":
+                raise ValueError("unknown argument " + item)
+            else:
+                root = item
+        if root == "":
+            print("Usage: " + MAP_USAGE.strip())
+            return 2
+        project: Project = load_project(root)
+        view: MapView = MapView(project, depth)
+        shown: str = map_markdown(view, budget)
+        document: str = map_json(view)
+        folder: str = project.root.rstrip("/") + _OUTPUT
+        create_dir_all(folder)
+        data: list[int] = utf8_bytes(shown)
+        write_atomic(folder + "/map.md", data)
+        data = utf8_bytes(document)
+        write_atomic(folder + "/map.json", data)
+        print(document if as_json else shown)
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

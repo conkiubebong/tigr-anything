@@ -1,0 +1,13 @@
+"""Only text, never started:
+
+def main():
+    main()
+if __name__ == "__main__":
+"""
+
+SAMPLE: str = "def main():\n    pass\nmain()\n"
+
+def quiet() -> None:
+    """Docstring closing on its own line.
+    """
+    helper()

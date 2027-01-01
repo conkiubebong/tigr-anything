@@ -1,0 +1,56 @@
+"""The `project_entries` and `project_map` tools. Both only read."""
+
+from tigr_json import JsonObject
+from anything.context.files import project_root
+from anything.entry.find import Project, load_project
+from anything.entry.report import entries_markdown
+from anything.map.render import map_markdown
+from anything.map.view import MapView
+from anything.wire.json_wire import json_text
+from scan_host import FsError
+
+MAP_TOOLS: list[str] = ["project_entries", "project_map"]
+
+
+def map_catalog() -> str:
+    """The tool objects of this module, comma separated."""
+    entries: str = '{"name":"project_entries","description":"Every file where a project starts (app, CLI, server, web page, MCP, worker, script, build, test) with totals, file:line evidence and confidence.",'
+    entries += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"}},"required":["root"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}'
+    shown: str = '{"name":"project_map","description":"Compact map of a project: entries, import trees, layers, central modules, cycles and which files to open for a topic. Read this before opening source files.",'
+    shown += '"inputSchema":{"type":"object","properties":{"root":{"type":"string"},"budgetLines":{"type":"integer","minimum":20,"maximum":600,"default":150}},'
+    shown += '"required":["root"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}'
+    return entries + "," + shown
+
+
+def map_tool(name: str, args: JsonObject) -> str:
+    """The Markdown of one tool call. Raise ValueError for bad arguments or input."""
+    allowed: list[str] = ["root"]
+    if name == "project_map":
+        allowed.append("budgetLines")
+    for key in args.values:
+        if key not in allowed:
+            raise ValueError("unknown argument " + key)
+    if not args.has("root"):
+        raise ValueError("missing argument root")
+    given: str = json_text(args.raw("root", ""))
+    if given == "" or "\0" in given:
+        raise ValueError("expected non-empty text for root")
+    budget: int = 150
+    if args.has("budgetLines"):
+        token: str = args.raw("budgetLines", "")
+        valid: bool = token != "" and len(token) <= 4
+        for char in token:
+            if char < "0" or char > "9":
+                valid = False
+        budget = int(token) if valid else -1
+        if budget < 20 or budget > 600:
+            raise ValueError("budgetLines must be an integer from 20 to 600")
+    root: str = project_root(given)
+    try:
+        project: Project = load_project(root)
+        if name == "project_entries":
+            return entries_markdown(project.root, project.entries)
+        view: MapView = MapView(project, 2)
+        return map_markdown(view, budget)
+    except FsError as failure:
+        raise ValueError(failure.text)

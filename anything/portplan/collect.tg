@@ -1,0 +1,320 @@
+"""Every item of a project with its dependencies: functions and types from the call graph,
+module-level code, and markup files."""
+
+from anything.calls.load import inventory_calls
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.card.card import Facts, facts_of, file_globals
+from anything.card.order import Order, build_order, is_test_source, port_unit
+from anything.portplan.markup import add_markup, is_markup
+from anything.portplan.model import Item, Plan, digest, estimate
+from anything.portplan.phase import module_phase, ui_file, unit_phase
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.symbols.lexer import Tokens
+from anything.wire.json_wire import utf8_bytes, utf8_line
+
+_TYPES: str = " class struct enum interface trait "
+_NO_ANALYZER: str = " c cpp java kotlin csharp ruby php lua zig sql shell powershell batch glsl hlsl wgsl "
+_IMPORTS: str = " import from use package include require export "
+
+
+def _left_out(path: str, kind: str) -> bool:
+    if kind in ["vendor", "build-output", "generated", "test", "fixture", "sensitive"] or is_test_source(path):
+        return True
+    wrapped: str = "/" + path
+    for part in ["/.tigr-anything/", "/modules/", "/vendor/", "/node_modules/", "/third_party/", "/work/", "/dist/", "/.claude/"]:
+        if part in wrapped:
+            return True
+    return path.endswith(".min.js") or path.endswith(".d.ts")
+
+
+def _type_kind(kind: str) -> bool:
+    return " " + kind + " " in _TYPES
+
+
+def _root_name(qualified: str) -> str:
+    """The outermost declaration, which keeps its members in one target file."""
+    cut: int = len(qualified)
+    for mark in [".", ":"]:
+        found: int = qualified.find(mark)
+        if found > 0:
+            cut = min(cut, found)
+    return qualified[:cut]
+
+
+def _line_text(source: SourceFile, index: int) -> str:
+    """The source line of token `index`."""
+    tokens: Tokens = source.tokens
+    low: int = tokens.start[index]
+    high: int = tokens.end[index]
+    while low > 0 and source.data[low - 1] != 10:
+        low -= 1
+    while high < len(source.data) and source.data[high] != 10 and source.data[high] != 13:
+        high += 1
+    part: list[int] = source.data[low:high]
+    return utf8_line(part)
+
+
+def _declarations(source: SourceFile, names: list[str]) -> list[str]:
+    """The first module-level line that names each global."""
+    tokens: Tokens = source.tokens
+    output: list[str] = []
+    wanted: set[str] = set()
+    for name in names:
+        if not name.startswith("self."):
+            wanted.add(name)
+    for index in range(tokens.count):
+        if len(wanted) == 0:
+            break
+        if source.owner[index] < 0 and tokens.text[index] in wanted:
+            wanted.remove(tokens.text[index])
+            line: str = _line_text(source, index)
+            output.append(line.strip())
+    return output
+
+
+def _facts_text(facts: Facts, source: SourceFile) -> str:
+    lines: list[str] = ["sig: " + facts.signature]
+    labels: list[str] = ["reads", "writes", "io", "raises", "external", "unresolved", "uncertain"]
+    groups: list[list[str]] = [facts.reads, facts.writes, facts.io, facts.raises, facts.external, facts.unresolved, facts.uncertain]
+    for position in range(len(labels)):
+        values: list[str] = groups[position]
+        if len(values) == 0:
+            continue
+        shown: list[str] = values[:16]
+        lines.append(labels[position] + ": " + ", ".join(shown))
+    touched: list[str] = []
+    touched.extend(facts.reads)
+    touched.extend(facts.writes)
+    declared: list[str] = _declarations(source, touched)
+    for line in declared:
+        lines.append("global: " + line)
+    return "\n".join(lines)
+
+
+def _members(project: CallProject, number: int) -> list[int]:
+    """The functions declared inside the type `number`."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    output: list[int] = []
+    for other in range(source.first, source.first + source.count):
+        inner: Unit = project.units[other]
+        if other != number and inner.function() and inner.symbol.start >= unit.symbol.start and inner.symbol.end <= unit.symbol.end:
+            output.append(other)
+    return output
+
+
+def _type_source(project: CallProject, number: int) -> str:
+    """A type declaration without the bodies of its methods, which are items of their own."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    inner: list[int] = _members(project, number)
+    data: list[int] = []
+    position: int = unit.symbol.start
+    for other in inner:
+        start: int = project.units[other].symbol.start
+        end: int = project.units[other].symbol.end
+        if start >= position:
+            part: list[int] = source.data[position:start]
+            data.extend(part)
+            position = end
+    rest: list[int] = source.data[position:unit.symbol.end]
+    data.extend(rest)
+    return utf8_line(data).strip()
+
+
+def _own_source(project: CallProject, number: int) -> str:
+    """A function without the bodies of the functions declared inside it, which are items of
+    their own and would otherwise be read twice."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    inner: list[int] = _members(project, number)
+    data: list[int] = []
+    position: int = unit.symbol.start
+    for other in inner:
+        child: Unit = project.units[other]
+        if child.symbol.start <= unit.symbol.start or child.symbol.start < position or child.symbol.end_line - child.symbol.line < 3 or not port_unit(project, other):
+            continue
+        before: list[int] = source.data[position:child.symbol.start]
+        data.extend(before)
+        marker: list[int] = utf8_bytes("[nested: " + child.symbol.id + "]")
+        data.extend(marker)
+        position = child.symbol.end
+    rest: list[int] = source.data[position:unit.symbol.end]
+    data.extend(rest)
+    return utf8_line(data)
+
+
+def _unit_item(project: CallProject, order: Order, number: int, names: set[str], ui: bool) -> Item:
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    kind: str = "type" if _type_kind(unit.symbol.kind) else "function"
+    item: Item = Item(unit.symbol.id, kind, source.path, source.language)
+    item.unit = number
+    item.block = _root_name(unit.symbol.qualified)
+    item.line = unit.symbol.line
+    item.end_line = unit.symbol.end_line
+    item.fingerprint = order.fingerprints[number]
+    if kind == "type":
+        item.source = _type_source(project, number)
+        item.card = "sig: " + unit.symbol.kind + " " + unit.symbol.qualified
+        item.own_phase = 3
+        if ui and source.family == "script":
+            item.own_phase = 2
+    else:
+        item.source = _own_source(project, number)
+        facts: Facts = facts_of(project, number, names)
+        item.card = _facts_text(facts, source)
+        item.own_phase = unit_phase(project, number, ui)
+    item.tokens = estimate(len(item.source) + len(item.card) + 80)
+    return item
+
+
+def _module_item(plan: Plan, project: CallProject, file: int, ui: bool, local: dict[str, int]) -> None:
+    """The code of a file outside every declaration, when there is enough of it to matter."""
+    source: SourceFile = project.files[file]
+    tokens: Tokens = source.tokens
+    lines: list[str] = []
+    seen: set[int] = set()
+    skipped: set[int] = set()
+    count: int = 0
+    used: list[int] = []
+    for index in range(tokens.count):
+        if source.owner[index] >= 0:
+            continue
+        row: int = tokens.line[index]
+        if tokens.bol[index] and " " + tokens.text[index] + " " in _IMPORTS:
+            skipped.add(row)
+        if row in skipped:
+            continue
+        count += 1
+        if tokens.text[index] in local and local[tokens.text[index]] not in used:
+            used.append(local[tokens.text[index]])
+        if row not in seen:
+            seen.add(row)
+            line: str = _line_text(source, index)
+            lines.append(line)
+    if count == 0 or (count < 60 and source.count > 0):
+        return
+    item: Item = Item(source.path + "::<module>", "module", source.path, source.language)
+    item.block = "<module>"
+    item.source = "\n".join(lines)
+    item.card = "sig: module-level code (globals, registration, start-up)"
+    item.tokens = estimate(len(item.source) + 80)
+    item.fingerprint = digest(item.source)
+    item.own_phase = module_phase(source, ui)
+    item.deps = used
+    plan.items.append(item)
+
+
+def _resolve_type(project: CallProject, candidates: list[int], path: str) -> int:
+    """The type a name in `path` most likely means, or -1."""
+    for number in candidates:
+        if project.units[number].symbol.path == path:
+            return number
+    if path in project.imports:
+        targets: list[str] = project.imports[path]
+        for number in candidates:
+            if project.units[number].symbol.path in targets:
+                return number
+    folder: str = path[:path.rfind("/") + 1]
+    for number in candidates:
+        other: str = project.units[number].symbol.path
+        if other[:other.rfind("/") + 1] == folder:
+            return number
+    return -1
+
+
+def _link(plan: Plan, project: CallProject, item_of: dict[int, int], types: dict[str, list[int]]) -> None:
+    """Calls, the types a declaration names, and the type that owns a method."""
+    for position in range(len(plan.items)):
+        item: Item = plan.items[position]
+        if item.unit < 0:
+            continue
+        number: int = item.unit
+        unit: Unit = project.units[number]
+        source: SourceFile = project.files[unit.file]
+        tokens: Tokens = source.tokens
+        found: set[int] = set()
+        for callee in unit.callees:
+            if callee in item_of:
+                found.add(item_of[callee])
+        for index in range(unit.low, unit.high):
+            if source.owner[index] != number or not tokens.is_word(index):
+                continue
+            word: str = tokens.text[index]
+            if source.family + "\n" + word in types:
+                other: int = _resolve_type(project, types[source.family + "\n" + word], source.path)
+                if other >= 0:
+                    found.add(item_of[other])
+        owner: str = unit.symbol.parent
+        if owner != "" and item.kind == "function":
+            cut: int = max(owner.rfind("."), owner.rfind(":"))
+            short: str = owner[cut + 1:]
+            if source.family + "\n" + short in types:
+                other: int = _resolve_type(project, types[source.family + "\n" + short], source.path)
+                if other >= 0:
+                    found.add(item_of[other])
+        for target in found:
+            if target != position:
+                item.deps.append(target)
+        item.deps.sort()
+
+
+def collect(plan: Plan) -> None:
+    """Fill `plan.items` from the sources under `plan.root`."""
+    scanned: ScanInventory = scan_project(plan.root, ScanOptions())
+    project: CallProject = inventory_calls(plan.root, scanned)
+    order: Order = build_order(project)
+    markup: list[str] = []
+    kinds: dict[str, str] = {}
+    for entry in scanned.files:
+        kinds[entry.path] = entry.kind
+        if _left_out(entry.path, entry.kind) or entry.binary_content:
+            continue
+        if is_markup(entry.path, entry.language):
+            markup.append(entry.path)
+        elif " " + entry.language + " " in _NO_ANALYZER:
+            if entry.language not in plan.unanalyzed:
+                plan.unanalyzed[entry.language] = 0
+            plan.unanalyzed[entry.language] += 1
+    for problem in project.problems:
+        plan.warnings.append("not analyzed: " + problem)
+    item_of: dict[int, int] = {}
+    types: dict[str, list[int]] = {}
+    for file in range(len(project.files)):
+        source: SourceFile = project.files[file]
+        if _left_out(source.path, kinds[source.path] if source.path in kinds else ""):
+            continue
+        ui: bool = ui_file(source)
+        names: set[str] = file_globals(project, file)
+        local: dict[str, int] = {}
+        for number in range(source.first, source.first + source.count):
+            unit: Unit = project.units[number]
+            wanted: bool = port_unit(project, number) or (_type_kind(unit.symbol.kind) and unit.symbol.body_hash != "")
+            if not wanted:
+                continue
+            item: Item = _unit_item(project, order, number, names, ui)
+            item_of[number] = len(plan.items)
+            if item.kind == "function":
+                local[unit.symbol.name] = len(plan.items)
+            else:
+                key: str = source.family + "\n" + unit.symbol.name
+                if key not in types:
+                    types[key] = []
+                types[key].append(number)
+            plan.items.append(item)
+        _module_item(plan, project, file, ui, local)
+    _link(plan, project, item_of, types)
+    first: int = len(plan.items)
+    add_markup(plan, scanned, markup)
+    # A script a page loads waits for that page's skeleton.
+    for page in range(first, len(plan.items)):
+        markup_item: Item = plan.items[page]
+        if markup_item.language != "html":
+            continue
+        for item in plan.items:
+            if item.unit >= 0 and item.own_phase == 2 and item.language in ["javascript", "typescript", "jsx", "tsx"]:
+                name: str = item.path[item.path.rfind("/") + 1:]
+                if "/" + name + "\"" in markup_item.source or "\"" + name + "\"" in markup_item.source:
+                    item.deps.append(page)

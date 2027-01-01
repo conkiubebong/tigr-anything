@@ -1,0 +1,104 @@
+"""Read one project file: its lines, tags, one-line purpose and start evidence."""
+
+import fs
+from anything.entry.mask import code_lines
+from anything.entry.model import clip
+from anything.entry.signals import file_tags
+
+
+class Source:
+    """What is kept of a code file after its text is dropped."""
+    path: str
+    language: str
+    tags: set[str]
+    doc: str
+    names: list[str]
+
+    def __init__(self, path: str, language: str) -> None:
+        self.path = path
+        self.language = language
+        self.tags = set()
+        self.doc = ""
+        self.names = []
+
+
+def raw_lines(root: str, path: str) -> list[str]:
+    """The lines of a text file; no lines when it cannot be read as text."""
+    try:
+        text: str = fs.read_text(root + "/" + path)
+    except ValueError as error:
+        del error
+        return []
+    except OSError as error:
+        del error
+        return []
+    if len(text) > 0 and ord(text[0]) == 65279:
+        text = text[1:]
+    return text.replace("\r", "").split("\n")
+
+
+def mask_style(language: str) -> str:
+    """The comment and literal rules of `language`, "" for a language without code lines."""
+    if language in ["tigr", "python"]:
+        return "hash"
+    if language == "rust":
+        return "rust"
+    if language in ["go", "c", "cpp", "java", "kotlin", "csharp", "zig", "javascript", "typescript", "jsx", "tsx", "vue", "svelte"]:
+        return "c"
+    return ""
+
+
+def _purpose(raw: list[str]) -> str:
+    """The first sentence-like text of the leading docstring or comment."""
+    count: int = min(len(raw), 12)
+    for number in range(count):
+        line: str = raw[number].strip()
+        if line == "" or line.startswith("#!") or line.startswith("# -*-") or line.startswith("#include") or line.startswith("//go:"):
+            continue
+        marked: bool = False
+        for mark in ["\"\"\"", "'''", "//!", "///", "//", "/**", "/*", "<!--", "#", "*"]:
+            if line.startswith(mark):
+                line = line[len(mark):]
+                marked = True
+                break
+        if not marked:
+            return ""
+        for mark in ["\"\"\"", "'''", "*/", "-->"]:
+            line = line.replace(mark, "")
+        line = line.strip()
+        if line != "" and "Copyright" not in line and "SPDX" not in line and not line.startswith("eslint") and not line.startswith("@"):
+            return clip(line, 110)
+    return ""
+
+
+def _declared(line: str) -> str:
+    """The name a top-level definition line declares."""
+    text: str = line
+    for lead in ["export default ", "export ", "pub ", "async "]:
+        if text.startswith(lead):
+            text = text[len(lead):]
+    for word in ["def ", "class ", "func ", "fn ", "struct ", "function ", "interface ", "enum ", "trait "]:
+        if text.startswith(word):
+            rest: str = text[len(word):]
+            end: int = 0
+            while end < len(rest) and rest[end] != "(" and rest[end] != ":" and rest[end] != " " and rest[end] != "<" and rest[end] != "{":
+                end += 1
+            return rest[:end]
+    return ""
+
+
+def describe(path: str, language: str, raw: list[str], lines: list[str]) -> Source:
+    """The kept facts of a code file."""
+    result: Source = Source(path, language)
+    result.tags = file_tags(lines, raw)
+    result.doc = _purpose(raw)
+    for line in lines:
+        name: str = _declared(line)
+        if name != "" and not name.startswith("_") and name != "main" and len(result.names) < 40:
+            result.names.append(name)
+    return result
+
+
+def masked(raw: list[str], language: str) -> list[str]:
+    """`raw` with comments and literal contents removed."""
+    return code_lines("\n".join(raw), mask_style(language))

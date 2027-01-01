@@ -1,0 +1,39 @@
+"""Records of the entry point search. Pure data."""
+
+
+KINDS: list[str] = ["app", "cli", "server", "web", "mcp", "worker", "script", "build", "test", "example"]
+
+
+class EntryPoint:
+    """One place where something starts. `line` is 1-based, `confidence` is high, medium or
+    low, `kind` is one of `KINDS`."""
+    kind: str
+    path: str
+    line: int
+    evidence: str
+    confidence: str
+    target: str
+
+    def __init__(self, kind: str, path: str, line: int, evidence: str, confidence: str) -> None:
+        self.kind = kind
+        self.path = path
+        self.line = line
+        self.evidence = evidence
+        self.confidence = confidence
+        self.target = ""
+
+
+def clip(text: str, width: int) -> str:
+    """One line of at most `width` characters."""
+    flat: str = text.replace("\t", " ").replace("\r", "").strip()
+    if len(flat) <= width:
+        return flat
+    return flat[:width - 3] + "..."
+
+
+def padded(number: int) -> str:
+    """Eight digits, so numbers sort as text."""
+    text: str = str(number)
+    while len(text) < 8:
+        text = "0" + text
+    return text

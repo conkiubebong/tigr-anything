@@ -1,0 +1,175 @@
+"""Entry points that manifests, deployment files and shell scripts declare."""
+
+from tigr_json import JsonObject
+from anything.wire.json_wire import framed_object, json_text
+from anything.entry.model import EntryPoint, clip
+from anything.entry.roles import build_name, stem_of
+
+
+def _folder(path: str) -> str:
+    cut: int = path.rfind("/")
+    return path[:cut + 1] if cut >= 0 else ""
+
+
+def _below(manifest: str, name: str) -> str:
+    text: str = name
+    while text.startswith("./"):
+        text = text[2:]
+    return _folder(manifest) + text
+
+
+def _line_of(raw: list[str], needle: str, start: int) -> int:
+    for number in range(start, len(raw)):
+        if needle in raw[number]:
+            return number
+    return start
+
+
+def _entry(found: list[EntryPoint], kind: str, path: str, raw: list[str], number: int, confidence: str, target: str) -> None:
+    text: str = clip(raw[number], 100) if number < len(raw) else ""
+    item: EntryPoint = EntryPoint(kind, path, number + 1, text, confidence)
+    item.target = target
+    found.append(item)
+
+
+def _package_json(found: list[EntryPoint], path: str, raw: list[str], files: set[str]) -> None:
+    try:
+        root: JsonObject = framed_object("\n".join(raw))
+        for key in ["main", "module", "bin"]:
+            if not root.has(key):
+                continue
+            token: str = root.raw(key, "")
+            number: int = _line_of(raw, "\"" + key + "\"", 0)
+            names: list[str] = []
+            if token.startswith("{"):
+                table: JsonObject = framed_object(token)
+                for name in table.values:
+                    value: str = table.raw(name, "")
+                    if value.startswith("\""):
+                        names.append(json_text(value))
+            elif token.startswith("\""):
+                names.append(json_text(token))
+            for name in names:
+                target: str = _below(path, name)
+                kind: str = "cli" if key == "bin" else ""
+                _entry(found, kind, path, raw, number, "high" if target in files else "low", target if target in files else "")
+        if root.has("scripts") and root.raw("scripts", "").startswith("{"):
+            scripts: JsonObject = framed_object(root.raw("scripts", ""))
+            first: int = _line_of(raw, "\"scripts\"", 0)
+            for name in scripts.values:
+                kind: str = "script"
+                if name.startswith("test") or name.startswith("e2e"):
+                    kind = "test"
+                elif name.startswith("build") or name.startswith("pack") or name.startswith("dist") or name.startswith("release") or name.startswith("deploy"):
+                    kind = "build"
+                _entry(found, kind, path, raw, _line_of(raw, "\"" + name + "\"", first), "high", "")
+    except ValueError as error:
+        del error
+
+
+def _toml_value(line: str) -> str:
+    cut: int = line.find("=")
+    if cut < 0:
+        return ""
+    return line[cut + 1:].strip().strip("\"").strip("'")
+
+
+def _cargo(found: list[EntryPoint], path: str, raw: list[str], files: set[str]) -> None:
+    number: int = 0
+    while number < len(raw):
+        if raw[number].strip() != "[[bin]]":
+            number += 1
+            continue
+        start: int = number
+        name: str = ""
+        source: str = ""
+        number += 1
+        while number < len(raw) and not raw[number].strip().startswith("["):
+            line: str = raw[number].strip()
+            if line.startswith("name"):
+                name = _toml_value(line)
+            elif line.startswith("path"):
+                source = _toml_value(line)
+            number += 1
+        if source == "":
+            source = "src/bin/" + name + ".rs"
+        target: str = _below(path, source)
+        _entry(found, "cli", path, raw, start, "high" if target in files else "medium", target if target in files else "")
+
+
+def _pyproject(found: list[EntryPoint], path: str, raw: list[str], files: set[str]) -> None:
+    inside: bool = False
+    for number in range(len(raw)):
+        line: str = raw[number].strip()
+        if line.startswith("["):
+            inside = line in ["[project.scripts]", "[tool.poetry.scripts]", "[project.gui-scripts]"]
+            continue
+        if not inside or "=" not in line or line.startswith("#"):
+            continue
+        value: str = _toml_value(line)
+        cut: int = value.find(":")
+        module: str = (value[:cut] if cut >= 0 else value).replace(".", "/")
+        target: str = ""
+        for candidate in [module + ".py", "src/" + module + ".py", module + "/__init__.py", "src/" + module + "/__init__.py"]:
+            if target == "" and _below(path, candidate) in files:
+                target = _below(path, candidate)
+        _entry(found, "app" if "gui" in raw[number] else "cli", path, raw, number, "high" if target != "" else "medium", target)
+
+
+def _android(found: list[EntryPoint], path: str, raw: list[str]) -> None:
+    component: int = -1
+    for number in range(len(raw)):
+        line: str = raw[number]
+        if "<activity" in line or "<service" in line:
+            component = number
+            if "<service" in line:
+                _entry(found, "worker", path, raw, _line_of(raw, "android:name", number), "medium", "")
+        if "android.intent.action.MAIN" in line:
+            at: int = _line_of(raw, "android:name", component) if component >= 0 else number
+            _entry(found, "app", path, raw, at, "high", "")
+
+
+def _first(found: list[EntryPoint], path: str, raw: list[str], starts: list[str]) -> None:
+    """One build entry at the first line beginning with one of `starts`."""
+    for start in starts:
+        for number in range(len(raw)):
+            if raw[number].startswith(start):
+                _entry(found, "build", path, raw, number, "high", "")
+                return
+
+
+def manifest_entries(path: str, raw: list[str], files: set[str]) -> list[EntryPoint]:
+    """The entries `path` declares; none for an ordinary file. A kind of "" means the kind
+    of the target file."""
+    found: list[EntryPoint] = []
+    name: str = path[path.rfind("/") + 1:].lower()
+    if name == "package.json":
+        _package_json(found, path, raw, files)
+    elif name == "cargo.toml":
+        _cargo(found, path, raw, files)
+    elif name == "pyproject.toml":
+        _pyproject(found, path, raw, files)
+    elif name == "androidmanifest.xml":
+        _android(found, path, raw)
+    elif name == "dockerfile" or name.startswith("dockerfile."):
+        _first(found, path, raw, ["ENTRYPOINT", "CMD", "FROM"])
+    elif name in ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]:
+        _first(found, path, raw, ["services:"])
+    elif ".github/workflows/" in path and (name.endswith(".yml") or name.endswith(".yaml")):
+        _first(found, path, raw, ["on:", "name:", "jobs:"])
+    elif name == "makefile" or name == "gnumakefile":
+        _first(found, path, raw, ["all:", "build:", ".PHONY", "default:"])
+    elif name == "cmakelists.txt":
+        _first(found, path, raw, ["add_executable"])
+    elif name.endswith(".ps1") or name.endswith(".sh") or name.endswith(".bat") or name.endswith(".cmd"):
+        stem: str = stem_of(path)
+        kind: str = "script"
+        if stem.startswith("test") or stem.startswith("run_test") or stem.startswith("run-test") or stem.endswith("test") or stem.endswith("tests"):
+            kind = "test"
+        elif build_name(path):
+            kind = "build"
+        number: int = 0
+        while number + 1 < len(raw) and raw[number].strip() == "":
+            number += 1
+        _entry(found, kind, path, raw, number, "medium", "")
+    return found

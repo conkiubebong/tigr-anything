@@ -1,0 +1,63 @@
+"""Tags of one source file: what its imports and calls say it does. The tags are `gui`,
+`web`, `server`, `mcp`, `args` (reads a command line) and `io` (files, sockets, system)."""
+
+from anything.entry.mask import has_word
+
+
+def _imported(line: str, raw: str) -> str:
+    """The module names of one import line, space separated and surrounded by spaces."""
+    text: str = line.strip()
+    if text.startswith("from "):
+        cut: int = text.find(" import ")
+        return " " + text[5:cut if cut > 0 else len(text)] + " "
+    if text.startswith("import ") or text.startswith("use ") or "require(" in text or text.startswith("export "):
+        # JavaScript and Go name modules inside quotes, which the masked line does not keep.
+        source: str = raw.strip().replace("\"", " ").replace("'", " ")
+        return " " + source.replace(";", " ").replace(",", " ").replace("(", " ") + " "
+    if text == "\"\"" or (len(text) > 2 and text.endswith(" \"\"")):
+        return " " + raw.strip().replace("\"", " ") + " "
+    return ""
+
+
+def _names(modules: str, wanted: list[str]) -> bool:
+    for name in wanted:
+        for lead in [" " + name + " ", " " + name + ".", " " + name + "::", " " + name + "/", " " + name + "-", " " + name + "_"]:
+            if lead in modules:
+                return True
+    return False
+
+
+def file_tags(lines: list[str], raw: list[str]) -> set[str]:
+    """Tags of a file from its masked `lines` and original `raw` lines."""
+    tags: set[str] = set()
+    modules: list[str] = []
+    for number in range(len(lines)):
+        line: str = lines[number]
+        if line == "":
+            continue
+        original: str = raw[number] if number < len(raw) else ""
+        found: str = _imported(line, original)
+        if found != "":
+            modules.append(found)
+        if "ListenAndServe" in line or "TcpListener::bind" in line or ".listen(" in line or "serve_forever(" in line or "app.run(" in line or "createServer(" in line:
+            tags.add("server")
+        if "createRoot(" in line or "createApp(" in line or "ReactDOM.render(" in line:
+            tags.add("web")
+        if "BrowserWindow(" in line or "UiDebugServer(" in line:
+            tags.add("gui")
+        if has_word(line, "sys.argv") or has_word(line, "flag.Parse") or "env::args" in line or has_word(line, "process.argv"):
+            tags.add("args")
+        if "\"\"" in line and ("\"tools/list\"" in original or "\"tools/call\"" in original):
+            tags.add("mcp")
+    every: str = " ".join(modules)
+    if _names(every, ["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "kivy", "wx", "daomaiui", "eframe", "egui", "tauri", "iced", "gioui.org", "fyne.io", "electron"]):
+        tags.add("gui")
+    if _names(every, ["flask", "fastapi", "uvicorn", "django", "aiohttp.web", "socketserver", "http.server", "express", "koa", "axum", "actix_web", "warp", "tigr_http"]):
+        tags.add("server")
+    if _names(every, ["react-dom", "vue", "svelte"]):
+        tags.add("web")
+    if _names(every, ["argparse", "click", "typer", "clap", "commander", "yargs", "cobra"]):
+        tags.add("args")
+    if _names(every, ["fs", "mem", "net", "socket", "win32", "ctypes", "sqlite3", "shutil", "subprocess", "os", "std::fs", "std::net", "tigrfs", "tigrfs_windows", "scan_host"]):
+        tags.add("io")
+    return tags

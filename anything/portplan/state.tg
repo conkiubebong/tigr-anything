@@ -1,0 +1,91 @@
+"""Packet states in `state.tsv`, guarded by claim files so several agents can share a plan, and
+the evidence a finished packet needs."""
+
+import time
+from scan_host import FsError, DirEntry, FileInfo, create_dir_all, lstat, read_dir, read_range, remove_file, write_atomic
+from anything.card.state import evidence
+from anything.wire.json_wire import utf8_bytes, utf8_line
+from xxhash import u64_hex, xxh64
+from anything.portplan.model import digest
+
+_STALE_SECONDS: int = 60
+_MAX_EVIDENCE: int = 1048576
+
+
+def _try_lock(folder: str, mine: str) -> bool:
+    """Each contender writes its own file first and then looks: two can never both see only
+    their own."""
+    empty: list[int] = []
+    write_atomic(folder + "/" + mine, empty)
+    now: int = int(time.time())
+    alone: bool = True
+    entries: list[DirEntry] = read_dir(folder)
+    for entry in entries:
+        if entry.name == mine or not entry.name.endswith(".lock"):
+            continue
+        try:
+            info: FileInfo = lstat(folder + "/" + entry.name)
+            if now - info.mtime_sec > _STALE_SECONDS:
+                remove_file(folder + "/" + entry.name)
+                continue
+        except FsError as failure:
+            del failure
+            continue
+        alone = False
+    if not alone:
+        remove_file(folder + "/" + mine)
+    return alone
+
+
+def lock(plan_folder: str) -> str:
+    """Take the state lock; return the file to pass to `unlock`."""
+    folder: str = plan_folder + "/lock"
+    create_dir_all(folder)
+    seed: str = str(time.time()) + " " + str(time.perf_counter())
+    mine: str = digest(seed) + ".lock"
+    wait: int = 1 + int(mine[:1] >= "8")
+    for attempt in range(200):
+        if _try_lock(folder, mine):
+            return folder + "/" + mine
+        time.sleep(0.005 * (wait + attempt % 7))
+    raise ValueError("the plan state is locked by another process: " + folder)
+
+
+def unlock(held: str) -> None:
+    remove_file(held)
+
+
+def put_state(folder: str, rows: dict[str, list[str]], identifier: str, status: str, fingerprint: str, note: str) -> None:
+    clean: str = note.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    row: list[str] = [identifier, status, fingerprint, clean]
+    rows[identifier] = row
+
+
+def check_evidence(path: str, reference: str, candidate: str, ids: list[str]) -> str:
+    """The proof recorded for a finished packet. Recordings are compared; an evidence file must
+    name every item on a `PASS <id> <how>` line and hold no `FAIL` line."""
+    if reference != "" or candidate != "":
+        return "recordings " + evidence(reference, candidate)
+    if path == "":
+        raise ValueError("done needs --evidence FILE or --reference F --candidate F")
+    data: list[int] = []
+    try:
+        data = read_range(path, 0, _MAX_EVIDENCE)
+    except FsError as failure:
+        raise ValueError("cannot read evidence " + path + ": " + failure.text)
+    text: str = utf8_line(data)
+    passed: set[str] = set()
+    for raw in text.replace("\r", "").split("\n"):
+        line: str = raw.strip()
+        if line.startswith("FAIL"):
+            raise ValueError("the evidence file holds a failure: " + line)
+        if not line.startswith("PASS "):
+            continue
+        rest: str = line[5:]
+        for identifier in ids:
+            if rest.startswith(identifier + " ") and rest[len(identifier):].strip() != "":
+                passed.add(identifier)
+    for identifier in ids:
+        if identifier not in passed:
+            raise ValueError("no `PASS " + identifier + " <how checked>` line in " + path)
+    return "attested items=" + str(len(ids)) + " file=" + u64_hex(xxh64(data, 0))

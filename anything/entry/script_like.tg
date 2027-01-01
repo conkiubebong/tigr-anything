@@ -1,0 +1,132 @@
+"""Start evidence of Tigr and Python: a `__main__` guard, a call made while the module is
+loaded, or a `def main`. A module runs top to bottom, so a bare module-level call starts it."""
+
+from anything.entry.mask import name_char
+
+
+class Start:
+    """The best start evidence of one file; `line` is 0 when there is none."""
+    line: int
+    confidence: str
+    weight: int
+
+    def __init__(self) -> None:
+        self.line = 0
+        self.confidence = ""
+        self.weight = 0
+
+    def offer(self, line: int, confidence: str, weight: int) -> None:
+        if weight > self.weight:
+            self.line = line
+            self.confidence = confidence
+            self.weight = weight
+
+
+def _indent(line: str) -> int:
+    count: int = 0
+    while count < len(line) and (line[count] == " " or line[count] == "\t"):
+        count += 1
+    return count
+
+
+def _callee(text: str) -> str:
+    """The dotted name of a statement that is a call, else ""."""
+    end: int = 0
+    while end < len(text) and (name_char(text[end]) or text[end] == "."):
+        end += 1
+    if end == 0 or end >= len(text) or text[end] != "(" or not text.endswith(")"):
+        return ""
+    return text[:end]
+
+
+def _module_lines(lines: list[str]) -> list[int]:
+    """Indexes of the lines that run when the module is loaded: outside every def and class."""
+    result: list[int] = []
+    indents: list[int] = []
+    scopes: list[bool] = []
+    depth: int = 0
+    for number in range(len(lines)):
+        text: str = lines[number].strip()
+        if text == "":
+            continue
+        opened: int = depth
+        for char in text:
+            if char == "(" or char == "[" or char == "{":
+                depth += 1
+            elif (char == ")" or char == "]" or char == "}") and depth > 0:
+                depth -= 1
+        if opened > 0:
+            continue
+        width: int = _indent(lines[number])
+        while len(indents) > 0 and width <= indents[len(indents) - 1]:
+            indents.pop()
+            scopes.pop()
+        inside: bool = True in scopes
+        if not inside:
+            result.append(number)
+        if text.endswith(":") or (depth > 0 and (text.startswith("def ") or text.startswith("class "))):
+            indents.append(width)
+            scopes.append(text.startswith("def ") or text.startswith("class ") or text.startswith("async def "))
+    return result
+
+
+def _defined(text: str) -> str:
+    rest: str = text[6:] if text.startswith("async ") else text
+    if not rest.startswith("def "):
+        return ""
+    end: int = rest.find("(")
+    return rest[4:end].strip() if end > 4 else ""
+
+
+def _quiet(callee: str) -> bool:
+    """Calls that only configure an imported module."""
+    for start in ["sys.path.", "logging.", "warnings.", "os.environ.", "load_dotenv", "locale.", "signal.", "random.seed", "print"]:
+        if callee.startswith(start):
+            return True
+    last: str = callee[callee.rfind(".") + 1:]
+    return last.startswith("register") or last in ["append", "extend", "update", "add", "setLevel", "basicConfig"]
+
+
+def script_start(lines: list[str], raw: list[str], path: str) -> Start:
+    """The start evidence of one Tigr or Python file from its masked and original lines."""
+    result: Start = Start()
+    name: str = path[path.rfind("/") + 1:]
+    package: bool = name.startswith("__init__.")
+    body: list[int] = _module_lines(lines)
+    local: set[str] = set()
+    main_line: int = 0
+    for number in body:
+        defined: str = _defined(lines[number].strip())
+        if defined != "":
+            local.add(defined)
+        if defined == "main":
+            main_line = number + 1
+    last: int = body[len(body) - 1] if len(body) > 0 else -1
+    for number in body:
+        text: str = lines[number].strip()
+        if text.startswith("if __name__") and "__main__" in raw[number]:
+            result.offer(number + 1, "high", 90)
+            continue
+        if text.startswith("raise SystemExit("):
+            result.offer(number + 1, "high", 80)
+            continue
+        callee: str = _callee(text)
+        if callee == "" or package:
+            continue
+        tail: str = callee[callee.rfind(".") + 1:]
+        inner: str = text[len(callee):]
+        if callee == "main" or callee.endswith("_main") or callee == "sys.exit" or callee == "exit" or "main(" in inner:
+            result.offer(number + 1, "high", 85)
+        elif callee in local:
+            result.offer(number + 1, "high" if number == last else "medium", 70 if number == last else 60)
+        elif tail in ["run", "serve_forever", "mainloop", "exec", "exec_", "start", "run_forever"]:
+            result.offer(number + 1, "medium", 50)
+        elif not _quiet(callee):
+            result.offer(number + 1, "low", 20)
+    if name == "__main__.py" and result.weight < 80:
+        result.offer(1, "high", 80)
+    if main_line > 0:
+        stem: str = name[:name.rfind(".")]
+        named: bool = stem in ["main", "app", "cli", "__main__"]
+        result.offer(main_line, "medium" if named else "low", 40 if named else 15)
+    return result

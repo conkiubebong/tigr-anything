@@ -24,6 +24,8 @@ from cli.commands.symbol_commands import SYMBOL_USAGE, symbol_command
 from cli.commands.simulate_commands import SIMULATE_USAGE, simulate_command
 from cli.commands.port_commands import PORT_USAGE, port_command, registry_command
 from cli.commands.card_commands import CARD_USAGE, card_command
+from cli.commands.entry_commands import ENTRIES_USAGE, MAP_USAGE, entries_command, map_command
+from cli.commands.portplan_commands import PORTPLAN_USAGE, portplan_command
 from ui_host import ui_run, ui_usage
 
 
@@ -49,6 +51,9 @@ def _usage() -> None:
     print(SIMULATE_USAGE)
     print(PORT_USAGE)
     print(CARD_USAGE)
+    print(ENTRIES_USAGE)
+    print(MAP_USAGE)
+    print(PORTPLAN_USAGE)
     print(ui_usage())
     print("       tigr-anything --help | --version")
 
@@ -209,6 +214,15 @@ def main(args: list[str]) -> int:
     if command == "ui":
         rest: list[str] = args[1:]
         return ui_run(rest)
+    if command == "entries":
+        rest: list[str] = args[1:]
+        return entries_command(rest)
+    if command == "map":
+        rest: list[str] = args[1:]
+        return map_command(rest)
+    if command == "port-plan":
+        rest: list[str] = args[1:]
+        return portplan_command(rest)
     try:
         if command in ["analyze-rust","analyze-python", "analyze-go", "diff", "diff-http", "diff-library"]:
             return portable_main(args)
@@ -270,7 +284,7 @@ def main(args: list[str]) -> int:
 
 def _run() -> int:
     # Name the argument list: DaoMai 0.2.71 never frees it when it is passed to main() as a temporary.
-    args: list[str] = cli_arguments(sys.argv, ["analyze-c", "analyze-rust-workspace", "analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "scan", "graph", "symbols", "simulate", "registry", "port", "card", "ui", "--help", "--version"])
+    args: list[str] = cli_arguments(sys.argv, ["analyze-c", "analyze-rust-workspace", "analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "record", "replay", "record-library", "verify-library", "gate", "profile-python", "profile-go", "rank-go-profile", "record-http", "replay-http", "record-http-app", "replay-http-app", "--http-ready-worker", "--http-worker", "scan", "graph", "symbols", "simulate", "registry", "port", "card", "ui", "entries", "map", "port-plan", "--help", "--version"])
     return main(args)
 
 

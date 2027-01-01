@@ -1,0 +1,109 @@
+"""Which phase a declaration belongs to. Lexical hints only: paths, names and the words a body
+uses; dependencies may pull a phase forward later."""
+
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.symbols.lexer import Tokens
+
+_UI_DIRS: str = " ui view views component components widget widgets page pages screen screens frontend webui templates layouts "
+_CORE_DIRS: str = " server backend api core db database storage services repository models "
+_WEB_DIRS: str = " web static public client assets js "
+_UI_LIBS: str = " tkinter PyQt5 PyQt6 PySide2 PySide6 customtkinter egui eframe iced slint gtk gioui fyne walk daomaiui UiApp UiDebugServer "
+_DOM: str = " document querySelector querySelectorAll getElementById innerHTML textContent createElement appendChild addEventListener classList getContext requestAnimationFrame "
+_DRAW: list[str] = ["render", "draw", "build", "layout", "paint", "view", "style", "create", "make", "compose", "show"]
+_EVENTS: list[str] = ["click", "key", "drag", "drop", "select", "toggle", "submit", "change", "scroll", "event", "mouse", "touch", "press", "hover", "focus", "state"]
+_ENTRY_FILES: str = " main index app __main__ cli server "
+
+
+def _in(words: str, word: str) -> bool:
+    return " " + word + " " in words
+
+
+def stem_of(path: str) -> str:
+    name: str = path[path.rfind("/") + 1:]
+    dot: int = name.find(".")
+    return name[:dot] if dot > 0 else name
+
+
+def _directory_hit(path: str, words: str) -> bool:
+    parts: list[str] = path.lower().split("/")
+    for index in range(len(parts) - 1):
+        if _in(words, parts[index]):
+            return True
+    return False
+
+
+def ui_file(source: SourceFile) -> bool:
+    """A file that draws or drives a user interface."""
+    if source.language == "tsx" or source.language == "jsx":
+        return True
+    if _directory_hit(source.path, _CORE_DIRS):
+        return False
+    if _directory_hit(source.path, _UI_DIRS):
+        return True
+    script: bool = source.family == "script"
+    if script and _directory_hit(source.path, _WEB_DIRS):
+        return True
+    tokens: Tokens = source.tokens
+    for index in range(tokens.count):
+        if not tokens.is_word(index):
+            continue
+        word: str = tokens.text[index]
+        if _in(_UI_LIBS, word) or (script and (word == "document" or word == "window")):
+            return True
+    return False
+
+
+def _draw_name(name: str) -> bool:
+    low: str = name.lower().lstrip("_")
+    for prefix in _DRAW:
+        if low.startswith(prefix):
+            return True
+    return False
+
+
+def _event_name(name: str) -> bool:
+    bare: str = name.lstrip("_")
+    if bare.startswith("on_") or bare.startswith("handle") or (len(bare) > 2 and bare.startswith("on") and bare[2] >= "A" and bare[2] <= "Z"):
+        return True
+    low: str = bare.lower()
+    for word in _EVENTS:
+        if word in low:
+            return True
+    return False
+
+
+def unit_phase(project: CallProject, number: int, ui: bool) -> int:
+    """1 skeleton, 2 interface logic, 3 backend or core, 4 entry."""
+    unit: Unit = project.units[number]
+    source: SourceFile = project.files[unit.file]
+    name: str = unit.symbol.name
+    if (name == "main" or name == "_run") and unit.symbol.parent == "":
+        return 4
+    tokens: Tokens = source.tokens
+    dom: bool = False
+    jsx: bool = False
+    for index in range(unit.low, unit.high):
+        if source.owner[index] != number:
+            continue
+        word: str = tokens.text[index]
+        if source.family == "script":
+            if _in(_DOM, word):
+                dom = True
+            elif word == "<" and tokens.at(index + 1) != "" and (tokens.at(index - 1) == "(" or tokens.at(index - 1) == "return"):
+                jsx = True
+        elif _in(_UI_LIBS, word) or (word == "ui" and tokens.at(index + 1) == "."):
+            dom = True
+    if not ui and not dom and not jsx:
+        return 3
+    if _event_name(name):
+        return 2
+    if jsx or _draw_name(name):
+        return 1
+    return 2
+
+
+def module_phase(source: SourceFile, ui: bool) -> int:
+    stem: str = stem_of(source.path).lower()
+    if _in(_ENTRY_FILES, stem):
+        return 4
+    return 2 if ui else 3

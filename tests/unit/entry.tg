@@ -1,0 +1,124 @@
+"""Entry points and the project map.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/entry.tg -- <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.entry.find import Project, load_project
+from anything.entry.model import EntryPoint
+from anything.entry.report import entries_json, entries_markdown, totals_line
+from anything.map.document import map_json
+from anything.map.render import map_markdown
+from anything.map.view import MapView
+from anything.wire.json_wire import framed_object, utf8_bytes
+from cli.commands.entry_commands import entries_command, map_command
+from mcp.tools.map import map_catalog, map_tool
+from tigr_json import JsonObject, parse_object
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def found(project: Project, path: str) -> str:
+    """`kind:line:confidence` of every entry of `path`, space separated."""
+    rows: list[str] = []
+    for entry in project.entries:
+        if entry.path == path:
+            rows.append(entry.kind + ":" + str(entry.line) + ":" + entry.confidence)
+    return " ".join(rows)
+
+
+def expect(project: Project, path: str, wanted: str) -> None:
+    got: str = found(project, path)
+    check(got == wanted, path + " expected [" + wanted + "] got [" + got + "]")
+
+
+def entries() -> None:
+    project: Project = load_project("tests/fixtures/entry")
+    expect(project, "main.tg", "app:13:high")
+    expect(project, "mcp/main.tg", "mcp:10:high")
+    expect(project, "mcp/session.tg", "")
+    expect(project, "jobs/report.py", "script:8:high")
+    expect(project, "service/api.py", "server:7:high")
+    expect(project, "pkg/__main__.py", "cli:1:high")
+    expect(project, "noise.tg", "")
+    expect(project, "app/core/store.tg", "")
+    expect(project, "gosvc/main.go", "server:6:high")
+    expect(project, "rs/src/main.rs", "cli:1:high")
+    expect(project, "rs/src/extra.rs", "cli:1:high")
+    expect(project, "rs/Cargo.toml", "")
+    expect(project, "web/index.html", "web:3:high")
+    expect(project, "web/src/popup.tsx", "")
+    expect(project, "web/src/main.tsx", "web:3:high")
+    expect(project, "web/package.json", "script:4:high build:5:high test:6:high")
+    expect(project, "Dockerfile", "build:2:high")
+    expect(project, ".github/workflows/ci.yml", "build:2:high")
+    expect(project, "build.ps1", "build:1:medium")
+    expect(project, "tests/test_api.py", "test:5:high")
+    expect(project, "examples/demo.tg", "example:5:high")
+    total: str = totals_line(project.entries)
+    check("app/GUI 1" in total and "MCP 1" in total and "server 2" in total and "test 2" in total and "example/fixture 1" in total, total)
+    text: str = entries_markdown(project.root, project.entries)
+    check("## MCP (1)" in text and "`mcp/main.tg:10` [high] `_serve()`" in text, text)
+    document: str = entries_json(project.root, project.entries)
+    parsed: JsonObject = framed_object(document)
+    check(parsed.has("totals") and parsed.has("entries"), "entries JSON")
+
+    view: MapView = MapView(project, 2)
+    check(len(view.facts.cycles) == 1 and " ".join(view.facts.cycles[0]) == "app/core/cycle.tg app/core/store.tg", "cycle")
+    check("app/ui/window.tg" in view.layers["ui"], "ui layer")
+    check("app/core/store.tg" in view.layers["core"], "core layer")
+    shown: str = map_markdown(view, 400)
+    for part in ["## Where it starts", "## To find X, open", "## Layers", "```mermaid", "- **main.tg** (app)", "  - app/ui/window.tg", "    - app/core/store.tg"]:
+        check(part in shown, "map lacks " + part + "\n" + shown)
+    again: Project = load_project("tests/fixtures/entry")
+    second: MapView = MapView(again, 2)
+    check(map_markdown(second, 400) == shown, "map is deterministic")
+    for budget in [20, 40, 80]:
+        short: str = map_markdown(view, budget)
+        lines: list[str] = short.rstrip().split("\n")
+        fences: int = 0
+        for line in lines:
+            if line.startswith("```"):
+                fences += 1
+        check(len(lines) <= budget and fences % 2 == 0, "budget " + str(budget) + " gave " + str(len(lines)))
+    full: str = map_json(view)
+    whole: JsonObject = parse_object(full, 1048576)
+    check(whole.error_code == 0 and whole.has("trees") and whole.has("cycles"), "map JSON")
+
+
+def commands(work: str) -> None:
+    create_dir_all(work)
+    try:
+        data: list[int] = utf8_bytes("def main() -> None:\n    pass\n\n\nmain()\n")
+        write_atomic(work + "/main.tg", data)
+        args: list[str] = [work]
+        check(entries_command(args) == 0, "entries command")
+        args = [work, "--budget", "40"]
+        check(map_command(args) == 0, "map command")
+        check(exists(work + "/.tigr-anything/map/map.md") and exists(work + "/.tigr-anything/map/map.json"), "map files")
+        again: Project = load_project(work)
+        check(len(again.files) == 1, "own output is not mapped")
+        args = [work + "/missing"]
+        check(entries_command(args) == 2, "missing root")
+        args = [work, "--budget", "3"]
+        check(map_command(args) == 2, "small budget")
+        catalog: str = "[" + map_catalog() + "]"
+        check("project_entries" in catalog and "project_map" in catalog, "catalog")
+        call: JsonObject = framed_object("{\"root\":\"tests/fixtures/entry\",\"budgetLines\":60}")
+        answer: str = map_tool("project_map", call)
+        check("# Map of entry" in answer, answer)
+    finally:
+        remove_all(work)
+
+
+def main(work: str) -> None:
+    entries()
+    commands(work)
+    print("entry tests passed")
+
+
+main(sys.argv[len(sys.argv) - 1])

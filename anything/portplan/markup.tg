@@ -1,0 +1,95 @@
+"""Items for markup, layout and style files, which hold no functions. A file over the budget is
+cut at safe lines; each part depends on the one before it."""
+
+from scan_host import FsError, read_range
+from anything.portplan.model import Item, Plan, digest, estimate
+from anything.scan.model import ScanInventory
+from anything.wire.json_wire import utf8_line
+
+_MAX_BYTES: int = 1048576
+
+
+def is_markup(path: str, language: str) -> bool:
+    low: str = path.lower()
+    if low.endswith(".min.css"):
+        return False
+    if language in ["html", "css", "scss", "vue", "svelte"]:
+        return True
+    if low.endswith(".xaml") or low.endswith(".qml") or low.endswith(".ui"):
+        return True
+    return low.endswith(".xml") and ("/layout/" in "/" + low or "/layout-" in "/" + low)
+
+
+def _safe(line: str) -> bool:
+    """A line a part may end on."""
+    return line == "" or line == "}" or (line[0] != " " and line[0] != "\t")
+
+
+def _add(plan: Plan, path: str, language: str, lines: list[str], first: int, last: int, part: int, previous: int) -> int:
+    text: str = "\n".join(lines[first:last])
+    identifier: str = path if part == 0 else path + "#" + str(part)
+    item: Item = Item(identifier, "markup", path, language)
+    item.block = identifier
+    item.line = first + 1
+    item.end_line = last
+    item.own_phase = 1
+    item.source = text
+    item.tokens = estimate(len(text))
+    item.fingerprint = digest(text)
+    item.card = "sig: " + language + " markup, lines " + str(first + 1) + "-" + str(last)
+    if previous >= 0:
+        item.deps.append(previous)
+    plan.items.append(item)
+    return len(plan.items) - 1
+
+
+def _file(plan: Plan, path: str, language: str, text: str) -> None:
+    lines: list[str] = text.replace("\r", "").split("\n")
+    while len(lines) > 0 and lines[len(lines) - 1] == "":
+        lines.pop()
+    if len(lines) == 0:
+        return
+    part: int = 1 if estimate(len(text)) > plan.budget else 0
+    first: int = 0
+    size: int = 0
+    previous: int = -1
+    for number in range(len(lines)):
+        size += len(lines[number]) + 1
+        used: int = estimate(size)
+        if part > 0 and number + 1 < len(lines) and (used >= plan.budget or (used >= plan.budget * 3 // 4 and _safe(lines[number]))):
+            previous = _add(plan, path, language, lines, first, number + 1, part, previous)
+            part += 1
+            first = number + 1
+            size = 0
+    whole: int = _add(plan, path, language, lines, first, len(lines), part, previous)
+    if (language == "vue" or language == "svelte") and "<script" in text:
+        logic: Item = Item(path + "::<script>", "module", path, language)
+        logic.block = plan.items[whole].block
+        logic.own_phase = 2
+        logic.tokens = 40
+        logic.fingerprint = plan.items[whole].fingerprint
+        logic.card = "sig: logic in the <script> of this component; its source is in " + plan.items[whole].id
+        logic.deps.append(whole)
+        plan.items.append(logic)
+
+
+def add_markup(plan: Plan, scanned: ScanInventory, paths: list[str]) -> None:
+    """`paths` are the markup files to port, as chosen by the collector."""
+    for path in paths:
+        try:
+            data: list[int] = read_range(plan.root + "/" + path, 0, _MAX_BYTES + 1)
+            if len(data) > _MAX_BYTES:
+                plan.warnings.append("too large to read, not planned: " + path)
+                continue
+            text: str = utf8_line(data)
+            language: str = ""
+            for entry in scanned.files:
+                if entry.path == path:
+                    language = entry.language
+            if language != "html" and language != "css" and language != "scss" and language != "vue" and language != "svelte":
+                language = "layout"
+            _file(plan, path, language, text)
+        except ValueError as error:
+            plan.warnings.append(path + ": " + str(error))
+        except FsError as error:
+            plan.warnings.append(path + ": " + error.text)
