@@ -1,0 +1,726 @@
+"""Cards to port a screen widget by widget: regions, order, every measured and
+declared property, and how each side follows the window. Pure: takes what
+`spec_capture` collected and returns the files to write."""
+
+from tigr_json import JsonArray, JsonObject
+
+from anything.ui.diff import UiDiff
+from anything.ui.ir import ui_array, ui_item_text, ui_json_str, ui_object, ui_parse, UiDoc, UiNode
+from anything.ui.sizing import ui_conflict, ui_measure_side, UiMeasured, UiSample
+
+
+UI_SPEC_SCHEMA: str = "tigr-anything/ui-spec@1"
+
+
+class UiDecl:
+    """The winning declaration of one property."""
+    prop: str
+    value: str
+    selector: str
+    where: str           # file:line, or style=
+    important: bool
+
+    def __init__(self, prop: str, value: str, selector: str, where: str, important: bool) -> None:
+        self.prop = prop
+        self.value = value
+        self.selector = selector
+        self.where = where
+        self.important = important
+
+
+class UiShot:
+    """The screen at one window size."""
+    width: int
+    height: int
+    probe: bool          # next to a breakpoint: compared for changes, not for sizing
+    text: str            # ui@1 JSON with `sp` details
+    measured: str        # "id,x,y,w,h,parentW,parentH,visible,direction;..."
+
+    def __init__(self, width: int, height: int, probe: bool, text: str, measured: str) -> None:
+        self.width = width
+        self.height = height
+        self.probe = probe
+        self.text = text
+        self.measured = measured
+
+
+class UiSpecInput:
+    url: str
+    theme: str
+    base_w: int
+    base_h: int
+    shots: list[UiShot]              # the asked size first
+    styled: list[int]
+    styles: list[list[UiDecl]]       # parallel to `styled`
+    queries: list[str]
+    edges: list[int]
+    probed: list[int]
+    vars_json: str
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.theme = "light"
+        self.base_w = 0
+        self.base_h = 0
+        self.shots = []
+        self.styled = []
+        self.styles = []
+        self.queries = []
+        self.edges = []
+        self.probed = []
+        self.vars_json = "{}"
+
+
+class UiBox:
+    x: int
+    y: int
+    w: int
+    h: int
+    pw: int
+    ph: int
+    seen: bool
+    direction: str
+
+    def __init__(self) -> None:
+        self.x = 0
+        self.y = 0
+        self.w = 0
+        self.h = 0
+        self.pw = 0
+        self.ph = 0
+        self.seen = False
+        self.direction = ""
+
+
+class UiCard:
+    node: UiNode
+    raw: str             # the node's JSON, for `sp` and state objects
+    region: str
+    is_region: bool
+    number: str
+    children: list[int]  # indexes into the card pool
+    written: bool
+    key: str
+
+    def __init__(self, node: UiNode, raw: str) -> None:
+        self.node = node
+        self.raw = raw
+        self.region = "body"
+        self.is_region = False
+        self.number = ""
+        self.children = []
+        self.written = False
+        self.key = ""
+
+
+class UiSpecFiles:
+    names: list[str]
+    texts: list[str]
+    cards: int
+    done: int
+    conflicts: int
+    regions: list[str]
+
+    def __init__(self) -> None:
+        self.names = []
+        self.texts = []
+        self.cards = 0
+        self.done = 0
+        self.conflicts = 0
+        self.regions = []
+
+    def add(self, name: str, text: str) -> None:
+        self.names.append(name)
+        self.texts.append(text)
+
+
+def ui_region_of(tag: str, role: str, position: str, kind: str, x: int, y: int, w: int, h: int, vw: int, vh: int) -> str:
+    """The region a box starts: header, sidebar, body, footer, dialog, or ""."""
+    if tag == "dialog" or role == "dialog" or role == "alertdialog":
+        return "dialog"
+    covers: bool = w * 100 >= vw * 90 and h * 100 >= vh * 90
+    if position == "fixed" and covers:
+        return "dialog"
+    wide: bool = w * 100 >= vw * 50
+    if (tag == "header" or role == "banner") and wide:
+        return "header"
+    if (tag == "footer" or role == "contentinfo") and wide:
+        return "footer"
+    if tag == "aside" or role == "complementary":
+        return "sidebar"
+    if tag == "nav" or role == "navigation":
+        if h > w:
+            return "sidebar"
+        if wide and y * 4 < vh:
+            return "header"
+    if tag == "main" or role == "main":
+        return "body"
+    if kind != "box":
+        return ""
+    full: bool = w * 100 >= vw * 90
+    if full and y <= 1 and h * 4 <= vh and h >= 24:
+        return "header"
+    if full and y * 2 > vh and y + h >= vh - 1 and h * 5 <= vh and h >= 20:
+        return "footer"
+    if h * 100 >= vh * 60 and w * 100 <= vw * 35 and w >= 40 and (x <= 1 or x + w >= vw - 1):
+        return "sidebar"
+    return ""
+
+
+def _sp(card: UiCard) -> JsonObject:
+    item: JsonObject = ui_object(card.raw)
+    sp_raw: str = item.raw("sp", "{}")
+    return ui_object(sp_raw)
+
+
+def _boxes(text: str) -> dict[int, UiBox]:
+    out: dict[int, UiBox] = {}
+    items: list[str] = text.split(";")
+    for item in items:
+        parts: list[str] = item.split(",")
+        if len(parts) < 9:
+            continue
+        box: UiBox = UiBox()
+        box.x = int(parts[1])
+        box.y = int(parts[2])
+        box.w = int(parts[3])
+        box.h = int(parts[4])
+        box.pw = int(parts[5])
+        box.ph = int(parts[6])
+        box.seen = parts[7] == "1"
+        box.direction = parts[8]
+        ident: int = int(parts[0])
+        out[ident] = box
+    return out
+
+
+def _cards(input: UiSpecInput) -> list[UiCard]:
+    """One card per element, from the first window size that shows it."""
+    pool: list[UiCard] = []
+    known: list[int] = []
+    for shot in input.shots:
+        doc: UiDoc = ui_parse(shot.text)
+        root: JsonObject = ui_object(shot.text)
+        nodes_raw: str = root.raw("nodes", "[]")
+        nodes: JsonArray = ui_array(nodes_raw)
+        i: int = 0
+        while i < len(doc.nodes):
+            node: UiNode = doc.nodes[i]
+            if node.id not in known:
+                known.append(node.id)
+                raw: str = nodes.raw(i, "{}")
+                card: UiCard = UiCard(node, raw)
+                sp: JsonObject = _sp(card)
+                card.key = sp.text("key", str(node.id))
+                pool.append(card)
+            i += 1
+    return pool
+
+
+def _size(pool: list[UiCard], at: int) -> int:
+    total: int = 1
+    for child in pool[at].children:
+        total += _size(pool, child)
+    return total
+
+
+def _visit(pool: list[UiCard], at: int, inherited: str, vw: int, vh: int, order: list[int], above: int) -> None:
+    card: UiCard = pool[at]
+    node: UiNode = card.node
+    sp: JsonObject = _sp(card)
+    tag: str = sp.text("tag", "")
+    role: str = sp.text("role", "")
+    own: str = ui_region_of(tag, role, sp.text("pos", ""), node.kind, node.x, node.y, node.w, node.h, vw, vh)
+    # A fixed full-screen wrapper with nothing outside it is the page, not a dialog over it.
+    if own == "dialog" and tag != "dialog" and role != "dialog" and role != "alertdialog" and above + _size(pool, at) == len(pool):
+        own = "body"
+    card.region = inherited
+    if own != "" and (inherited == "body" or own == "dialog"):
+        card.region = own
+        card.is_region = True
+    order.append(at)
+    for child in card.children:
+        _visit(pool, child, card.region, vw, vh, order, above + 1)
+
+
+def _holds_region(pool: list[UiCard], at: int) -> bool:
+    for child in pool[at].children:
+        if pool[child].is_region and pool[child].region != "body":
+            return True
+        if _holds_region(pool, child):
+            return True
+    return False
+
+
+def _order(pool: list[UiCard], vw: int, vh: int) -> list[int]:
+    """Wrappers around the regions first, then region by region, parents before children."""
+    ids: list[int] = []
+    for card in pool:
+        ids.append(card.node.id)
+    roots: list[int] = []
+    i: int = 0
+    while i < len(pool):
+        parent: int = pool[i].node.parent
+        if parent in ids and parent != pool[i].node.id:
+            pool[ids.index(parent)].children.append(i)
+        else:
+            roots.append(i)
+        i += 1
+    walk: list[int] = []
+    for root in roots:
+        _visit(pool, root, "body", vw, vh, walk, 0)
+    out: list[int] = []
+    for at in walk:
+        if not pool[at].is_region and _holds_region(pool, at):
+            out.append(at)
+            pool[at].written = True
+    names: list[str] = ["header", "sidebar", "body", "footer", "dialog"]
+    for name in names:
+        for at in walk:
+            if pool[at].region == name and not pool[at].written:
+                out.append(at)
+                pool[at].written = True
+    return out
+
+
+def _digits(number: int) -> str:
+    text: str = str(number)
+    while len(text) < 3:
+        text = "0" + text
+    return text
+
+
+def _find(decls: list[UiDecl], prop: str) -> int:
+    i: int = 0
+    while i < len(decls):
+        if decls[i].prop == prop:
+            return i
+        i += 1
+    return -1
+
+
+def _cite(decl: UiDecl) -> str:
+    return "`" + decl.selector + "` " + decl.where if decl.where != "style=" else "style="
+
+
+def _var_note(decls: list[UiDecl], props: list[str], vars: JsonObject) -> str:
+    """" <- var(--x)=value (rule)" for the property that paints this colour."""
+    for prop in props:
+        at: int = _find(decls, prop)
+        if at < 0:
+            continue
+        value: str = decls[at].value
+        start: int = value.find("var(")
+        if start < 0:
+            return " (" + prop + " " + _cite(decls[at]) + ")"
+        end: int = start + 4
+        while end < len(value) and value[end] != ")" and value[end] != ",":
+            end += 1
+        name: str = value[start + 4:end].strip()
+        return " <- var(" + name + ")=" + vars.text(name, "?") + " (" + prop + " " + _cite(decls[at]) + ")"
+    return ""
+
+
+def _quad(values: list[int]) -> str:
+    if values[0] == values[1] and values[1] == values[2] and values[2] == values[3]:
+        return str(values[0])
+    return str(values[0]) + " " + str(values[1]) + " " + str(values[2]) + " " + str(values[3])
+
+
+def _side(input: UiSpecInput, shots: list[dict[int, UiBox]], card: UiCard, decls: list[UiDecl], vertical: bool, lines: list[str]) -> str:
+    """One size axis: declared CSS, measured behaviour, samples, conflict. Returns its JSON."""
+    ident: int = card.node.id
+    prop: str = "height" if vertical else "width"
+    samples: list[UiSample] = []
+    shown: list[str] = []
+    base_size: int = -1
+    base_parent: int = 0
+    i: int = 0
+    while i < len(input.shots):
+        shot: UiShot = input.shots[i]
+        if not shot.probe and ident in shots[i]:
+            box: UiBox = shots[i][ident]
+            if box.seen:
+                view: int = shot.height if vertical else shot.width
+                size: int = box.h if vertical else box.w
+                parent: int = box.ph if vertical else box.pw
+                samples.append(UiSample(view, size, parent))
+                shown.append("[" + str(view) + "," + str(size) + "," + str(parent) + "]")
+                if base_size < 0:
+                    base_size = size
+                    base_parent = parent
+        i += 1
+    measured: UiMeasured = ui_measure_side(samples)
+    sp: JsonObject = _sp(card)
+    declared: str = ""
+    where: str = ""
+    at: int = _find(decls, prop)
+    if at >= 0:
+        declared = decls[at].value
+        where = _cite(decls[at])
+    conflict: str = ""
+    if at >= 0 and base_size >= 0:
+        content: int = base_size
+        if sp.text("sizing", "") == "content-box":
+            node: UiNode = card.node
+            first: int = 0 if vertical else 3
+            second: int = 2 if vertical else 1
+            content -= node.pad[first] + node.pad[second] + node.border_w[first] + node.border_w[second]
+        conflict = ui_conflict(declared, measured, content, base_parent)
+    text: str = prop + ": "
+    text += "CSS `" + declared + "` (" + where + ")" if at >= 0 else "CSS auto"
+    text += " | measured " + measured.text
+    if len(shown) > 1:
+        text += " [viewport,size,parent " + " ".join(shown) + "]"
+    # A side held at its declared minimum or maximum is not a contradiction.
+    bounds: list[str] = ["min-" + prop, "max-" + prop]
+    for bound in bounds:
+        limit: int = _find(decls, bound)
+        if conflict != "" and limit >= 0 and decls[limit].value == str(base_size) + "px":
+            conflict = ""
+            text += " | held by " + bound
+    if conflict != "":
+        text += " | CONFLICT: " + conflict
+    lines.append(text)
+    extras: list[str] = ["min-" + prop, "max-" + prop]
+    for extra in extras:
+        found: int = _find(decls, extra)
+        if found >= 0:
+            lines.append(extra + ": `" + decls[found].value + "` (" + _cite(decls[found]) + ")")
+    return "{\"declared\":" + ui_json_str(declared) + ",\"where\":" + ui_json_str(where) + ",\"measured\":" + ui_json_str(measured.kind) + ",\"value\":" + str(measured.value) + ",\"text\":" + ui_json_str(measured.text) + ",\"samples\":[" + ",".join(shown) + "],\"conflict\":" + ui_json_str(conflict) + "}"
+
+
+def _breakpoints(input: UiSpecInput, shots: list[dict[int, UiBox]], ident: int) -> list[str]:
+    out: list[str] = []
+    for edge in input.probed:
+        below: int = -1
+        above: int = -1
+        i: int = 0
+        while i < len(input.shots):
+            if input.shots[i].probe and input.shots[i].width == edge - 1:
+                below = i
+            if input.shots[i].probe and input.shots[i].width == edge:
+                above = i
+            i += 1
+        if below < 0 or above < 0:
+            continue
+        low: UiBox = UiBox()
+        high: UiBox = UiBox()
+        if ident in shots[below]:
+            low = shots[below][ident]
+        if ident in shots[above]:
+            high = shots[above][ident]
+        note: str = ""
+        if low.seen != high.seen:
+            note = "shown from " + str(edge) + " px" if high.seen else "hidden from " + str(edge) + " px"
+        elif low.seen:
+            parts: list[str] = []
+            if low.direction != high.direction:
+                parts.append("layout " + low.direction + " -> " + high.direction)
+            if abs(high.w - low.w) > 5:
+                parts.append("width " + str(low.w) + " -> " + str(high.w))
+            if abs(high.h - low.h) > 5:
+                parts.append("height " + str(low.h) + " -> " + str(high.h))
+            if len(parts) > 0:
+                note = "at " + str(edge) + " px: " + ", ".join(parts)
+        if note != "":
+            out.append(note)
+    return out
+
+
+def _states(card: UiCard, lines: list[str]) -> None:
+    item: JsonObject = ui_object(card.raw)
+    keys: list[str] = ["hov", "foc", "act"]
+    labels: list[str] = ["hover", "focus", "active"]
+    i: int = 0
+    while i < 3:
+        if item.has(keys[i]):
+            lines.append(labels[i] + " measured: " + item.raw(keys[i], ""))
+        i += 1
+    if card.node.disabled:
+        lines.append("disabled now")
+    sp: JsonObject = _sp(card)
+    list_raw: str = sp.raw("states", "[]")
+    items: JsonArray = ui_array(list_raw)
+    i = 0
+    while i < items.size() and i < 8:
+        raw: str = items.raw(i, "{}")
+        rule: JsonObject = ui_object(raw)
+        lines.append(rule.text("s", "") + " CSS `" + rule.text("sel", "") + "` { " + rule.text("css", "") + " }")
+        i += 1
+
+
+def _look(card: UiCard, decls: list[UiDecl], vars: JsonObject, lines: list[str]) -> None:
+    node: UiNode = card.node
+    sp: JsonObject = _sp(card)
+    zero: str = "0"
+    spacing: list[str] = []
+    if _quad(node.margin) != zero:
+        spacing.append("margin " + _quad(node.margin))
+    if _quad(node.pad) != zero:
+        spacing.append("padding " + _quad(node.pad))
+    if node.bordered():
+        spacing.append("border " + _quad(node.border_w) + " " + node.border_c)
+    if _quad(node.radius) != zero:
+        spacing.append("radius " + _quad(node.radius))
+    if len(spacing) > 0:
+        lines.append(" | ".join(spacing))
+    if node.bg != "":
+        paints: list[str] = ["background-color", "background"]
+        lines.append("bg " + node.bg + _var_note(decls, paints, vars))
+    if node.grad_from != "":
+        lines.append("gradient " + str(node.grad_angle) + "deg " + node.grad_from + " -> " + node.grad_to)
+    if len(node.lines) > 0:
+        inks: list[str] = ["color"]
+        lines.append("fg " + node.fg + _var_note(decls, inks, vars))
+        lines.append("font " + str(node.font_size10 // 10) + "px/" + str(node.font_weight) + " line " + sp.text("lh", "normal") + " " + node.font_family)
+        words: list[str] = []
+        for line in node.lines:
+            words.append("\"" + line.text + "\" @" + str(line.x) + "," + str(line.y) + " " + str(line.w) + "x" + str(line.h))
+            if len(words) == 4:
+                break
+        lines.append("text " + "; ".join(words))
+    if node.placeholder != "":
+        lines.append("placeholder \"" + node.placeholder + "\"")
+    if node.bordered():
+        edges: list[str] = ["border-color", "border"]
+        note: str = _var_note(decls, edges, vars)
+        if "<- var(" in note:
+            lines.append("border colour" + note)
+    extra: list[str] = []
+    if sp.text("shadow", "") != "":
+        extra.append("shadow " + sp.text("shadow", ""))
+    if sp.text("z", "auto") != "auto":
+        extra.append("z-index " + sp.text("z", ""))
+    if sp.text("ovx", "visible") != "visible" or sp.text("ovy", "visible") != "visible":
+        extra.append("overflow " + sp.text("ovx", "") + "/" + sp.text("ovy", ""))
+    position: str = sp.text("pos", "static")
+    if position != "static":
+        text: str = "position " + position
+        sides: list[str] = ["top", "right", "bottom", "left"]
+        for side in sides:
+            at: int = _find(decls, side)
+            if at >= 0:
+                text += " " + side + " " + decls[at].value
+        extra.append(text)
+    if len(extra) > 0:
+        lines.append(" | ".join(extra))
+    display: str = sp.text("display", "")
+    layout: str = ""
+    if display.find("flex") >= 0:
+        layout = "flex " + sp.text("dir", "") + " " + sp.text("wrap", "") + " justify " + sp.text("jc", "") + " align " + sp.text("ai", "")
+    elif display.find("grid") >= 0:
+        layout = "grid columns `" + sp.text("cols", "") + "` rows `" + sp.text("rows", "") + "`"
+        columns: int = _find(decls, "grid-template-columns")
+        if columns >= 0:
+            layout += " (declared `" + decls[columns].value + "`)"
+    if layout != "":
+        if sp.text("gap", "") != "":
+            layout += " gap " + sp.text("gap", "")
+        lines.append("layout " + layout)
+    if sp.integer("inflex", 0) == 1:
+        item: str = "flex item: grow " + sp.text("grow", "0") + " shrink " + sp.text("shrink", "1") + " basis " + sp.text("basis", "auto")
+        if sp.text("self", "auto") != "auto":
+            item += " self " + sp.text("self", "")
+        at: int = _find(decls, "flex")
+        if at >= 0:
+            item += " (CSS flex `" + decls[at].value + "` " + _cite(decls[at]) + ")"
+        lines.append(item)
+    names: list[str] = ["margin", "padding", "gap", "border-radius", "font-size"]
+    written: list[str] = []
+    for name in names:
+        at: int = _find(decls, name)
+        if at >= 0 and decls[at].value != "0":
+            written.append(name + ": " + decls[at].value + " (" + decls[at].where + ")")
+    if len(written) > 0:
+        lines.append("declared " + "; ".join(written))
+
+
+def _events(card: UiCard) -> list[str]:
+    sp: JsonObject = _sp(card)
+    list_raw: str = sp.raw("events", "[]")
+    items: JsonArray = ui_array(list_raw)
+    out: list[str] = []
+    i: int = 0
+    while i < items.size():
+        out.append(ui_item_text(items, i))
+        i += 1
+    return out
+
+
+def _label(card: UiCard) -> str:
+    text: str = card.node.name
+    if text == "" and len(card.node.lines) > 0:
+        text = card.node.lines[0].text
+    if len(text) > 40:
+        text = text[:37] + "..."
+    if text != "":
+        return " \"" + text + "\""
+    sp: JsonObject = _sp(card)
+    classes: str = sp.text("cls", "")
+    return " ." + classes if classes != "" else ""
+
+
+def _done_keys(previous: str) -> list[str]:
+    out: list[str] = []
+    rows: list[str] = previous.split("\n")
+    for row in rows:
+        line: str = row.strip()
+        if not line.startswith("- [x] "):
+            continue
+        start: int = line.find("<!-- ")
+        end: int = line.find(" -->")
+        if start >= 0 and end > start:
+            out.append(line[start + 5:end])
+    return out
+
+
+def ui_spec_build(input: UiSpecInput, previous: str) -> UiSpecFiles:
+    """spec.md (the checklist), spec.json and one card per element. `previous`
+    is an older spec.md whose ticks are kept."""
+    out: UiSpecFiles = UiSpecFiles()
+    pool: list[UiCard] = _cards(input)
+    order: list[int] = _order(pool, input.base_w, input.base_h)
+    shots: list[dict[int, UiBox]] = []
+    for shot in input.shots:
+        boxes: dict[int, UiBox] = _boxes(shot.measured)
+        shots.append(boxes)
+    vars: JsonObject = ui_object(input.vars_json)
+    done: list[str] = _done_keys(previous)
+    numbers: dict[int, str] = {}
+    i: int = 0
+    while i < len(order):
+        card: UiCard = pool[order[i]]
+        card.number = _digits(i + 1)
+        numbers[card.node.id] = card.number
+        i += 1
+    index: list[str] = ["# Port checklist " + str(input.base_w) + "x" + str(input.base_h) + " " + input.theme, "", "Port in this order, one card at a time (`cards/NNN.md`)."]
+    sizes: list[str] = []
+    measured_at: list[str] = []
+    for shot in input.shots:
+        label: str = str(shot.width) + "x" + str(shot.height)
+        if shot.probe:
+            measured_at.append(label + " (breakpoint)")
+        else:
+            measured_at.append(label)
+            sizes.append(ui_json_str(label))
+    index.append("Measured at " + ", ".join(measured_at) + ".")
+    if len(input.queries) > 0:
+        index.append("Media queries: " + "; ".join(input.queries))
+    entries: list[str] = []
+    seen_signatures: list[str] = []
+    signature_numbers: list[str] = []
+    region: str = ""
+    for at in order:
+        card: UiCard = pool[at]
+        node: UiNode = card.node
+        sp: JsonObject = _sp(card)
+        decls: list[UiDecl] = []
+        style: int = 0
+        while style < len(input.styled):
+            if input.styled[style] == node.id:
+                decls = input.styles[style]
+            style += 1
+        parent: str = numbers[node.parent] if node.parent in numbers else "-"
+        body: list[str] = []
+        title: str = card.number + " " + (card.region + " region " if card.is_region else "") + node.kind + _label(card)
+        body.append("# " + title)
+        role: str = sp.text("role", "")
+        body.append("region " + card.region + " | parent " + parent + " | <" + sp.text("tag", "") + (" role=" + role if role != "" else "") + "> `" + card.key + "`")
+        body.append("box x " + str(node.x) + " y " + str(node.y) + " w " + str(node.w) + " h " + str(node.h))
+        width: str = _side(input, shots, card, decls, False, body)
+        height: str = _side(input, shots, card, decls, True, body)
+        if "\"conflict\":\"\"" not in width or "\"conflict\":\"\"" not in height:
+            out.conflicts += 1
+        signature: str = ""
+        if len(card.children) == 0:
+            signature = node.kind + "|" + str(node.w) + "x" + str(node.h) + "|" + node.bg + node.fg + "|" + str(node.font_size10) + "/" + str(node.font_weight) + "|" + _quad(node.radius) + "|" + _quad(node.pad) + "|" + _quad(node.border_w) + node.border_c
+        twin: str = ""
+        k: int = 0
+        while k < len(seen_signatures):
+            if signature != "" and seen_signatures[k] == signature:
+                twin = signature_numbers[k]
+                break
+            k += 1
+        events: list[str] = _events(card)
+        breaks: list[str] = _breakpoints(input, shots, node.id)
+        if twin != "":
+            body.append("style and layout: same as " + twin)
+            words: list[str] = []
+            for line in node.lines:
+                words.append("\"" + line.text + "\" @" + str(line.x) + "," + str(line.y) + " " + str(line.w) + "x" + str(line.h))
+            if len(words) > 0:
+                body.append("text " + "; ".join(words))
+        else:
+            if signature != "":
+                seen_signatures.append(signature)
+                signature_numbers.append(card.number)
+            _look(card, decls, vars, body)
+            _states(card, body)
+        if len(events) > 0:
+            body.append("events " + ", ".join(events))
+        for note in breaks:
+            body.append("breakpoint " + note)
+        path: str = "cards/" + card.number + ".md"
+        text: str = "\n".join(body) + "\n"
+        out.add(path, text)
+        if card.region != region:
+            region = card.region
+            index.append("")
+            index.append("## " + region)
+            if region not in out.regions:
+                out.regions.append(region)
+        ticked: bool = card.key in done
+        if ticked:
+            out.done += 1
+        index.append("- [" + ("x" if ticked else " ") + "] " + title + " (in " + parent + ") <!-- " + card.key + " -->")
+        quoted: list[str] = []
+        for name in events:
+            quoted.append(ui_json_str(name))
+        notes: list[str] = []
+        for note in breaks:
+            notes.append(ui_json_str(note))
+        entries.append("{\"id\":\"" + card.number + "\",\"node\":" + str(node.id) + ",\"key\":" + ui_json_str(card.key) + ",\"title\":" + ui_json_str(title) + ",\"region\":\"" + card.region + "\",\"frame\":" + ("true" if card.is_region else "false") + ",\"parent\":" + ui_json_str(parent) + ",\"box\":[" + str(node.x) + "," + str(node.y) + "," + str(node.w) + "," + str(node.h) + "],\"width\":" + width + ",\"height\":" + height + ",\"events\":[" + ",".join(quoted) + "],\"breakpoints\":[" + ",".join(notes) + "],\"card\":\"" + path + "\"}")
+        out.cards += 1
+    checklist: str = "\n".join(index) + "\n"
+    out.add("spec.md", checklist)
+    edges: list[str] = []
+    for edge in input.edges:
+        edges.append(str(edge))
+    summary: str = "{\"schema\":\"" + UI_SPEC_SCHEMA + "\",\"base\":\"" + str(input.base_w) + "x" + str(input.base_h) + "\",\"viewports\":[" + ",".join(sizes) + "],\"breakpoints\":[" + ",".join(edges) + "],\"cards\":[\n" + ",\n".join(entries) + "\n]}\n"
+    out.add("spec.json", summary)
+    return out
+
+
+def ui_spec_results(spec: str, diff: UiDiff) -> str:
+    """One line per card of spec.json: pass, fail with its differences, or unverified."""
+    root: JsonObject = ui_object(spec)
+    list_raw: str = root.raw("cards", "[]")
+    cards: JsonArray = ui_array(list_raw)
+    failed: list[str] = []
+    unverified: list[str] = []
+    passed: int = 0
+    i: int = 0
+    while i < cards.size():
+        raw: str = cards.raw(i, "{}")
+        card: JsonObject = ui_object(raw)
+        i += 1
+        node: int = card.integer("node", 0)
+        title: str = card.text("title", "")
+        reasons: list[str] = []
+        for item in diff.deltas:
+            if item.node == node:
+                reasons.append(item.line)
+        if len(reasons) > 0:
+            failed.append("FAIL " + title + ": " + "; ".join(reasons))
+        elif node in diff.verified:
+            passed += 1
+        else:
+            unverified.append(card.text("id", ""))
+    out: list[str] = []
+    out.append("cards: " + str(passed) + " pass, " + str(len(failed)) + " fail, " + str(len(unverified)) + " unverified (hidden or nothing to compare)")
+    for line in failed:
+        out.append(line)
+    if len(unverified) > 0:
+        out.append("unverified: " + " ".join(unverified))
+    return "\n".join(out) + "\n"

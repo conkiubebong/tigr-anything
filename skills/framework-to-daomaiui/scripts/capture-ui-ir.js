@@ -130,7 +130,130 @@
     document.activeElement?.blur?.();
   };
 
-  globalThis.__tuiCapture = ({ theme = "light", maxNodes = 1500 } = {}) => {
+  // ---- `ui spec`: layout containers, declared state rules, events, re-measuring ----
+
+  const LANDMARKS = ["header", "nav", "aside", "main", "footer", "dialog", "section", "form", "ul", "ol", "table"];
+  const STATES = /:(hover|focus-visible|focus-within|focus|active|disabled|checked)/g;
+  const structural = (el, s) => el.childElementCount > 0 && (LANDMARKS.includes(el.localName) ||
+    el.hasAttribute("role") || /flex|grid/.test(s.display) || /fixed|absolute|sticky/.test(s.position));
+
+  const eachRule = (visit) => {
+    const walk = (rules, media) => {
+      for (const rule of rules) {
+        const condition = rule.media ? rule.conditionText || rule.media.mediaText : "";
+        if (condition) visit.media?.(condition);
+        if (rule.selectorText) visit.style?.(rule, media);
+        if (rule.cssRules && (!condition || matchMedia(condition).matches)) walk(rule.cssRules, condition || media);
+        else if (rule.cssRules) visit.other?.(rule.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try { walk(sheet.cssRules, ""); } catch { /* cross-origin sheet */ }
+    }
+  };
+
+  const stateRules = () => {
+    const found = [];
+    eachRule({ style: (rule) => {
+      for (const selector of rule.selectorText.split(/,(?![^(]*\))/)) {
+        const states = [...selector.matchAll(STATES)].map((m) => m[1]);
+        if (!states.length) continue;
+        const base = selector.replace(STATES, "").replace(/(^|[\s>+~])(?=$|[\s>+~])/g, "$1*").trim();
+        found.push({ s: [...new Set(states)].join("+"), base, sel: selector.trim(), css: rule.style.cssText.slice(0, 200) });
+      }
+    } });
+    return found;
+  };
+
+  const eventsOf = (el) => {
+    const out = new Set();
+    const props = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+    if (props) {
+      for (const [name, value] of Object.entries(el[props] || {})) {
+        if (/^on[A-Z]/.test(name) && typeof value === "function") out.add(name);
+      }
+    }
+    for (const attr of el.attributes) if (attr.name.startsWith("on")) out.add(attr.name);
+    // The React root carries every delegated listener; that says nothing about it.
+    const root = Object.keys(el).some((k) => k.startsWith("__reactContainer$"));
+    if (el.__tuiEv && !root) for (const type of el.__tuiEv) out.add(type);
+    if (el.localName === "a" && el.hasAttribute("href")) out.add("navigate");
+    if (el.localName === "button" && el.type === "submit" && el.form) out.add("submit");
+    return [...out].slice(0, 20);
+  };
+
+  const pathOf = (el) => {
+    const parts = [];
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      let n = 1;
+      for (let b = a.previousElementSibling; b; b = b.previousElementSibling) if (b.localName === a.localName) n++;
+      parts.unshift(a.localName + ":" + n);
+    }
+    return parts.join("/") || "body";
+  };
+
+  const specOf = (el, rules) => {
+    const s = getComputedStyle(el);
+    const states = [];
+    for (const rule of rules) {
+      let hit = false;
+      try { hit = el.matches(rule.base); } catch { /* selector the base form broke */ }
+      if (hit) states.push({ s: rule.s, sel: rule.sel, css: rule.css });
+    }
+    return {
+      key: pathOf(el), tag: el.localName, cls: redact((el.getAttribute("class") || "").trim().split(/\s+/).slice(0, 3).join(".")).slice(0, 60), role: el.getAttribute("role") || "",
+      display: s.display, dir: s.flexDirection, wrap: s.flexWrap, jc: s.justifyContent, ai: s.alignItems,
+      gap: s.gap === "normal" ? "" : s.gap,
+      cols: s.gridTemplateColumns === "none" ? "" : s.gridTemplateColumns.slice(0, 120),
+      rows: s.gridTemplateRows === "none" ? "" : s.gridTemplateRows.slice(0, 120),
+      grow: s.flexGrow, shrink: s.flexShrink, basis: s.flexBasis, self: s.alignSelf,
+      pos: s.position, z: s.zIndex, ovx: s.overflowX, ovy: s.overflowY,
+      shadow: s.boxShadow === "none" ? "" : s.boxShadow.slice(0, 160),
+      lh: s.lineHeight, sizing: s.boxSizing,
+      inflex: el.parentElement ? (/flex/.test(getComputedStyle(el.parentElement).display) ? 1 : 0) : 0,
+      events: eventsOf(el), states,
+    };
+  };
+
+  // Media queries of every rule and the values of the custom properties.
+  globalThis.__tuiSheets = () => {
+    const media = new Set();
+    const names = new Set();
+    eachRule({
+      media: (text) => media.add(text),
+      style: (rule) => { for (const name of rule.style) if (name.startsWith("--")) names.add(name); },
+    });
+    const root = getComputedStyle(document.documentElement);
+    const body = getComputedStyle(document.body);
+    const vars = {};
+    for (const name of [...names].slice(0, 400)) {
+      const value = (root.getPropertyValue(name) || body.getPropertyValue(name)).trim();
+      if (value) vars[name] = redact(value).slice(0, 80);
+    }
+    return JSON.stringify({ media: [...media], vars });
+  };
+
+  // "id,x,y,w,h,parentW,parentH,visible,flexDirection;" for every marked element.
+  globalThis.__tuiMeasure = () => {
+    const out = [];
+    for (const el of document.querySelectorAll("[data-tui]")) {
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      const parent = el.parentElement;
+      const ps = getComputedStyle(parent);
+      const pr = parent.getBoundingClientRect();
+      // The body's content height is its content; a top-level box answers to the window.
+      const pw = pr.width - px(ps.paddingLeft) - px(ps.paddingRight) - px(ps.borderLeftWidth) - px(ps.borderRightWidth);
+      const top = parent === document.body || parent === document.documentElement;
+      const ph = top ? innerHeight : pr.height - px(ps.paddingTop) - px(ps.paddingBottom) - px(ps.borderTopWidth) - px(ps.borderBottomWidth);
+      const seen = s.display !== "none" && s.visibility === "visible" && r.width >= 1 && r.height >= 1;
+      out.push([el.getAttribute("data-tui"), ...box(r), Math.round(pw), Math.round(ph), seen ? 1 : 0,
+        /flex/.test(s.display) ? s.flexDirection : s.display].join(","));
+    }
+    return out.join(";");
+  };
+
+  globalThis.__tuiCapture = ({ theme = "light", maxNodes = 1500, spec = false } = {}) => {
     const candidates = [];
     const absorbed = new Set();
     const opacity = new Map();
@@ -162,17 +285,22 @@
         .some((side) => px(s["border" + side + "Width"]) > 0 && color(s["border" + side + "Color"], own));
       const painted = color(s.backgroundColor, own) || hasBorder || s.boxShadow !== "none" || s.backgroundImage !== "none";
       const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
-      if (!kind) kind = painted ? "box" : text ? "text" : "";
+      if (!kind) kind = painted ? "box" : text ? "text" : spec && structural(el, s) ? "box" : "";
       if (!kind) continue;
       candidates.push({ el, kind });
       if (candidates.length >= maxNodes) break;
     }
 
     const widgets = {};
-    candidates.forEach(({ el }, i) => {
-      el.setAttribute("data-tui", String(i + 1));
-      widgets[i + 1] = `[data-tui="${i + 1}"]`;
-    });
+    // An element keeps its number when the page is walked again at another size.
+    let next = 1;
+    for (const el of document.querySelectorAll("[data-tui]")) next = Math.max(next, Number(el.getAttribute("data-tui")) + 1);
+    for (const candidate of candidates) {
+      candidate.id = Number(candidate.el.getAttribute("data-tui")) || next++;
+      candidate.el.setAttribute("data-tui", String(candidate.id));
+      widgets[candidate.id] = `[data-tui="${candidate.id}"]`;
+    }
+    const rules = spec ? stateRules() : [];
     const contract = captureDaoMaiUIWidgets({ widgets, state: theme });
 
     const nodes = [];
@@ -180,8 +308,7 @@
     state.elements.clear();
     // Buttons and links own every line written inside them.
     const owners = candidates.filter((c) => c.kind === "button" || c.kind === "link").map((c) => c.el);
-    candidates.forEach(({ el, kind }, i) => {
-      const id = i + 1;
+    candidates.forEach(({ el, kind, id }) => {
       const measured = contract.widgets[id].elements[0];
       const { layout, paint: p, text: t } = measured.styles;
       const op = opacity.get(el);
@@ -252,6 +379,7 @@
       if (kind.startsWith("unsupported:")) {
         unresolved.push({ id, kind: kind.slice(12), why: "no rule", r: node.r });
       }
+      if (spec) node.sp = specOf(el, rules);
       nodes.push(node);
       state.elements.set(id, el);
       state.opacity.set(id, op);
@@ -288,8 +416,8 @@
     if (Object.keys(changed).length) node[name] = changed;
   };
 
-  globalThis.__tuiResult = () => {
-    for (const el of state.elements.values()) el.removeAttribute("data-tui");
+  globalThis.__tuiResult = (keep = false) => {
+    if (!keep) for (const el of state.elements.values()) el.removeAttribute("data-tui");
     // ASCII only, so the reader never pays for multi-byte text.
     return JSON.stringify(state.doc).replace(/[\u0080-\uffff]/g,
       (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));

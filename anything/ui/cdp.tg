@@ -37,6 +37,8 @@ class CdpBrowser:
     next_id: int
     profile: str
     chunk: list[u8]
+    watch: str               # event method whose messages are kept
+    events: list[str]
 
     def __init__(self) -> None:
         self.child = []
@@ -46,6 +48,8 @@ class CdpBrowser:
         self.next_id = 0
         self.profile = ""
         self.chunk = bytearray(65536)
+        self.watch = ""
+        self.events = []
 
     def open(self, browser: str, remote: bool) -> None:
         self.profile = tfs.make_temp_dir("", "tigr-ui-browser-")
@@ -154,6 +158,8 @@ class CdpBrowser:
             for event in events:
                 if event.kind == EV_CLOSE or event.kind == EV_ERROR:
                     raise OSError("the browser closed the DevTools connection")
+                if event.kind == EV_TEXT and self.watch != "" and event.text.startswith(self.watch):
+                    self.events.append(event.text)
                 if event.kind != EV_TEXT or not event.text.startswith(prefix):
                     continue
                 reply = ui_object(event.text)

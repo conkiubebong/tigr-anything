@@ -1,16 +1,20 @@
-"""`tigr-anything ui capture|show|gen|diff`. Windows: it drives a browser."""
+"""`tigr-anything ui capture|show|gen|diff|spec`. Windows: it drives a browser."""
 
 import tigrfs_windows as tfs
+from http_io import executable_path
 
 from anything.ui.capture import ui_capture, UiCaptureOptions
 from anything.ui.gen import ui_generate, UiApp
 from anything.ui.diff import ui_diff, ui_diff_pixels, ui_diff_report, UiDiff
 from anything.ui.native import ui_dump_native, ui_native_json, ui_save_png, UiNativeDump
-from anything.ui.ir import ui_parse, UiDoc
+from anything.ui.ir import ui_object, ui_parse, UiDoc
 from anything.ui.show import ui_show
+from anything.ui.spec import ui_spec_build, ui_spec_results, UiSpecFiles, UiSpecInput
+from anything.ui.spec_capture import ui_spec_capture
+from anything.scan.classify import require_readable
 
 
-UI_USAGE: str = "       tigr-anything ui capture <url> <web.json> [--viewport WxH] [--theme light|dark] [--wait MS] [--preload JS] [--setup JS] [--shot PNG] [--scripts DIR] [--browser EXE] [--no-states] [--allow-remote]\n       tigr-anything ui show <web.json> [--limit N] [--sources FILE...]\n       tigr-anything ui gen <web.json> <out-dir> [--title T]\n       tigr-anything ui diff <web.json> --port N [--token T] [--max N] [--dump FILE] [--shot PNG] [--web-shot PNG]"
+UI_USAGE: str = "       tigr-anything ui capture <url> <web.json> [--viewport WxH] [--theme light|dark] [--wait MS] [--preload JS] [--setup JS] [--shot PNG] [--scripts DIR] [--browser EXE] [--no-states] [--allow-remote]\n       tigr-anything ui show <web.json> [--limit N] [--sources FILE...]\n       tigr-anything ui gen <web.json> <out-dir> [--title T]\n       tigr-anything ui diff <web.json> --port N [--token T] [--max N] [--dump FILE] [--shot PNG] [--web-shot PNG]\n       tigr-anything ui spec <url> <out-dir> [capture options]\n       tigr-anything ui spec next <out-dir> | done <out-dir> <card>\n       tigr-anything ui diff --spec <out-dir> [--viewport WxH] --port N [--token T] [--max N]"
 
 
 def _int(text: str, name: str) -> int:
@@ -28,12 +32,31 @@ def _value(args: list[str], at: int) -> str:
     return args[at + 1]
 
 
-def _capture(args: list[str]) -> int:
-    if len(args) < 2:
-        raise ValueError("ui capture needs a URL and an output file")
+def _scripts() -> str:
+    """The browser scripts: next to the installed executable (<root>/bin), above
+    it (a build inside the repository), else under the current folder."""
+    inside: str = "skills/framework-to-daomaiui/scripts"
+    program: str = executable_path()
+    folder: str = program.replace("\\", "/")
+    levels: int = 0
+    while levels < 4:
+        slash: int = folder.rfind("/")
+        if slash < 0:
+            break
+        folder = folder[:slash]
+        candidate: str = folder + "/" + inside
+        if tfs.exists(candidate + "/capture-ui-ir.js"):
+            return candidate
+        levels += 1
+    return inside
+
+
+def _options(args: list[str]) -> UiCaptureOptions:
+    """<url> <out> then the capture flags."""
     options: UiCaptureOptions = UiCaptureOptions()
     options.url = args[0]
     options.out = args[1]
+    options.scripts = _scripts()
     i: int = 2
     while i < len(args):
         flag: str = args[i]
@@ -69,12 +92,91 @@ def _capture(args: list[str]) -> int:
         else:
             raise ValueError("unknown ui capture option: " + flag)
         i += 2
+    return options
+
+
+def _capture(args: list[str]) -> int:
+    if len(args) < 2:
+        raise ValueError("ui capture needs a URL and an output file")
+    options: UiCaptureOptions = _options(args)
     doc: UiDoc = ui_capture(options)
     print("captured", len(doc.nodes), "nodes,", len(doc.unresolved), "unresolved ->", options.out)
     return 0
 
 
+def _checklist(folder: str) -> list[str]:
+    path: str = folder + "/spec.md"
+    require_readable(path)
+    text: str = tfs.read_text(path)
+    return text.split("\n")
+
+
+def _spec_next(folder: str) -> int:
+    rows: list[str] = _checklist(folder)
+    done: int = 0
+    first: str = ""
+    left: int = 0
+    for row in rows:
+        if row.startswith("- [x] "):
+            done += 1
+        elif row.startswith("- [ ] "):
+            left += 1
+            if first == "":
+                first = row[6:9]
+    print("done " + str(done) + ", todo " + str(left))
+    if first != "":
+        card: str = folder + "/cards/" + first + ".md"
+        require_readable(card)
+        text: str = tfs.read_text(card)
+        print(text)
+    return 0
+
+
+def _spec_done(folder: str, number: str) -> int:
+    rows: list[str] = _checklist(folder)
+    out: list[str] = []
+    found: bool = False
+    for row in rows:
+        if row.startswith("- [ ] " + number + " "):
+            out.append("- [x] " + row[6:])
+            found = True
+        else:
+            out.append(row)
+    if not found:
+        raise ValueError("no open card " + number)
+    text: str = "\n".join(out)
+    tfs.write_text(folder + "/spec.md", text)
+    print("done " + number)
+    return 0
+
+
+def _spec(args: list[str]) -> int:
+    if len(args) == 2 and args[0] == "next":
+        return _spec_next(args[1])
+    if len(args) == 3 and args[0] == "done":
+        return _spec_done(args[1], args[2])
+    if len(args) < 2:
+        raise ValueError("ui spec <url> <out-dir>")
+    folder: str = args[1]
+    options: UiCaptureOptions = _options(args)
+    captured: UiSpecInput = ui_spec_capture(options, folder)
+    previous: str = ""
+    checklist: str = folder + "/spec.md"
+    if tfs.exists(checklist):
+        previous = tfs.read_text(checklist)
+    files: UiSpecFiles = ui_spec_build(captured, previous)
+    tfs.create_dir_all(folder + "/cards")
+    i: int = 0
+    while i < len(files.names):
+        path: str = folder + "/" + files.names[i]
+        content: str = files.texts[i]
+        tfs.write_text(path, content)
+        i += 1
+    print("spec: " + str(files.cards) + " cards (" + str(files.done) + " done), regions " + ", ".join(files.regions) + ", " + str(files.conflicts) + " with declared/measured conflicts -> " + checklist)
+    return 0
+
 def _read_doc(path: str) -> UiDoc:
+    require_readable(path)
     text: str = tfs.read_text(path)
     return ui_parse(text)
 
@@ -96,6 +198,8 @@ def _show(args: list[str]) -> int:
                 i += 1
         else:
             raise ValueError("unknown ui show option: " + args[i])
+    for path in sources:
+        require_readable(path)
     doc: UiDoc = _read_doc(args[0])
     text: str = ui_show(doc, limit)
     print(text)
@@ -129,7 +233,22 @@ def _gen(args: list[str]) -> int:
     return 0
 
 
+def _spec_web(folder: str, viewport: str) -> str:
+    """The web tree of a spec folder at "WxH" (the asked size by default)."""
+    if viewport == "":
+        path: str = folder + "/spec.json"
+        require_readable(path)
+        text: str = tfs.read_text(path)
+        root = ui_object(text)
+        viewport = root.text("base", "")
+    return folder + "/web-" + viewport + ".json"
+
+
 def _diff(args: list[str]) -> int:
+    folder: str = ""
+    if len(args) >= 2 and args[0] == "--spec":
+        folder = args[1]
+        args = args[1:]
     if len(args) < 1:
         raise ValueError("ui diff needs the captured web.json")
     port: int = 0
@@ -138,6 +257,7 @@ def _diff(args: list[str]) -> int:
     shot: str = ""
     web_shot: str = ""
     limit: int = 30
+    viewport: str = ""
     i: int = 1
     while i < len(args):
         value: str = _value(args, i)
@@ -153,13 +273,21 @@ def _diff(args: list[str]) -> int:
             shot = value
         elif args[i] == "--web-shot":
             web_shot = value
+        elif args[i] == "--viewport" and folder != "":
+            viewport = value
         else:
             raise ValueError("unknown ui diff option: " + args[i])
         i += 2
     if port < 1 or port > 65535:
         raise ValueError("ui diff needs --port of the port's UI inspector")
-    doc: UiDoc = _read_doc(args[0])
+    web: str = args[0]
+    if folder != "":
+        web = _spec_web(folder, viewport)
+    doc: UiDoc = _read_doc(web)
     dump: UiNativeDump = ui_dump_native(port, token)
+    wanted: int = doc.width * dump.scale // 1000
+    if folder != "" and abs(dump.width - wanted) > 1:
+        raise ValueError("size the port window to " + str(doc.width) + "x" + str(doc.height) + " first; it is " + str(dump.width) + " px wide")
     if dump_path != "":
         text: str = ui_native_json(dump)
         tfs.write_text(dump_path, text)
@@ -167,13 +295,28 @@ def _diff(args: list[str]) -> int:
         ui_save_png(dump, shot)
     result: UiDiff = ui_diff(doc, dump)
     if web_shot == "":
-        web_shot = args[0] + ".png"
+        web_shot = web + ".png"
     if tfs.exists(web_shot):
         ui_diff_pixels(result, doc, dump, web_shot)
     else:
         result.pixels = "pixels: not compared (no page image)"
     report: str = ui_diff_report(result, limit)
-    print(report)
+    if folder != "":
+        path: str = folder + "/spec.json"
+        require_readable(path)
+        spec: str = tfs.read_text(path)
+        verdicts: str = ui_spec_results(spec, result)
+        name: str = folder + "/diff-" + str(doc.width) + "x" + str(doc.height) + ".md"
+        tfs.write_text(name, verdicts)
+        rows: list[str] = verdicts.split("\n")
+        shown: int = 0
+        for row in rows:
+            if shown <= limit:
+                print(row)
+            shown += 1
+        print("full list: " + name)
+    else:
+        print(report)
     # 0 only when everything was compared and matched: an unchecked pixel pass is not a pass.
     same: bool = len(result.deltas) == 0 and len(result.extra) == 0 and result.pixels.startswith("pixels differing")
     return 0 if same else 1
@@ -202,6 +345,8 @@ def ui_command(args: list[str]) -> int:
             return _gen(rest)
         if args[0] == "diff":
             return _diff(rest)
+        if args[0] == "spec":
+            return _spec(rest)
         print(UI_USAGE)
         return 2
     except ValueError as error:

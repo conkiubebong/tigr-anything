@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ui spec fixture: every size has a known answer</title>
+<style>
+:root { --accent: #2563eb; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 14px/20px Arial, sans-serif; background: #ffffff; color: #111111; }
+header { height: 48px; background: var(--accent); color: #ffffff; padding: 14px 16px; }
+.row { display: flex; height: 100px; background: #f3f4f6; }
+.fixed { width: 200px; height: 40px; background: #ef4444; }
+.grow { flex: 1; height: 40px; background: #22c55e; }
+.half { width: 50%; height: 30px; background: #eab308; }
+.capped { width: 100%; max-width: 900px; height: 30px; background: #8b5cf6; }
+.floor { width: 20%; min-width: 220px; height: 30px; background: #06b6d4; }
+.squeezed { display: flex; width: 100%; height: 30px; }
+.squeezed div { width: 2000px; background: #f97316; }
+.vw { width: 25vw; height: 30px; background: #64748b; }
+button { width: 120px; height: 32px; border: 1px solid #cccccc; border-radius: 8px; background: #eeeeee; }
+button:hover { background: #dddddd; }
+button:disabled { opacity: 0.5; }
+footer { height: 24px; background: #111111; color: #ffffff; }
+@media (max-width: 799px) {
+  .row { flex-direction: column; }
+  .narrow-hidden { display: none; }
+}
+.narrow-hidden { width: 300px; height: 20px; background: #ec4899; }
+</style>
+</head>
+<body>
+<header>Spec fixture</header>
+<div class="row">
+  <div class="fixed"></div>
+  <div class="grow"></div>
+</div>
+<main>
+  <div class="half"></div>
+  <div class="capped"></div>
+  <div class="floor"></div>
+  <div class="squeezed"><div></div></div>
+  <div class="vw"></div>
+  <div class="narrow-hidden"></div>
+  <button onclick="window.clicked = 1">Save</button>
+  <button disabled>Off</button>
+</main>
+<footer>end</footer>
+</body>
+</html>

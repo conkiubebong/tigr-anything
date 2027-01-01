@@ -1,0 +1,130 @@
+"""The sizing rules, breakpoints, regions and conflicts of `ui spec`, against
+known answers (no browser). With one argument, the folder `ui spec` wrote for
+tests/fixtures/ui/sizing.html at 1000x600, the measured answers are checked too."""
+
+import sys
+import tigrfs_windows as tfs
+
+from anything.ui.ir import ui_array, ui_object
+from anything.ui.sizing import ui_breakpoints, ui_conflict, ui_declared_kind, ui_measure_side, ui_sizing_widths, UiMeasured, UiSample
+from anything.ui.spec import ui_region_of
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        print("FAIL", label)
+        sys.exit(1)
+
+
+def measured(views: list[int], sizes: list[int], parents: list[int]) -> UiMeasured:
+    samples: list[UiSample] = []
+    i: int = 0
+    while i < len(views):
+        samples.append(UiSample(views[i], sizes[i], parents[i]))
+        i += 1
+    return ui_measure_side(samples)
+
+
+def expect(views: list[int], sizes: list[int], parents: list[int], kind: str, value: int) -> None:
+    found: UiMeasured = measured(views, sizes, parents)
+    check(found.kind == kind and found.value == value, kind + " " + str(value) + ", got " + found.kind + " " + str(found.value) + " " + found.text)
+
+
+def rules() -> None:
+    views: list[int] = [800, 1000, 1250]
+    parents: list[int] = [800, 1000, 1250]
+    fixed: list[int] = [200, 200, 200]
+    expect(views, fixed, parents, "fixed", 200)
+    expect(views, fixed, fixed, "unmoved", 200)
+    half: list[int] = [400, 500, 625]
+    expect(views, half, parents, "percent", 500)
+    inset: list[int] = [768, 968, 1218]
+    expect(views, inset, parents, "fill", 32)
+    grow: list[int] = [600, 800, 1050]
+    expect(views, grow, parents, "fill", 200)
+    capped: list[int] = [800, 900, 900]
+    expect(views, capped, parents, "max", 900)
+    floor: list[int] = [220, 220, 250]
+    expect(views, floor, parents, "min", 220)
+    share: list[int] = [500, 600, 725]
+    expect(views, share, parents, "share", 500)
+    column: list[int] = [500, 500, 500]
+    quarter: list[int] = [200, 250, 313]
+    expect(views, quarter, column, "viewport", 250)
+
+    percent: UiMeasured = measured(views, half, parents)
+    still: UiMeasured = measured(views, fixed, parents)
+    check(ui_conflict("50%", percent, 500, 1000) == "", "50% agrees")
+    check(ui_conflict("200px", still, 200, 1000) == "", "200px agrees")
+    check(ui_conflict("240px", still, 200, 1000).find("measured 200") >= 0, "240px but 200")
+    check(ui_conflict("500px", percent, 500, 1000).find("resizes") >= 0, "px that resizes")
+    check(ui_conflict("50%", still, 200, 1000).find("does not follow") >= 0, "percent that stays")
+    check(ui_declared_kind("25vw") == "viewport" and ui_declared_kind("var(--w)") == "var" and ui_declared_kind("calc(100% - 2px)") == "calc", "declared kinds")
+
+    queries: list[str] = ["(max-width: 799px)", "screen and (min-width:1200px)", "(prefers-color-scheme: dark)"]
+    edges: list[int] = ui_breakpoints(queries)
+    check(len(edges) == 2 and edges[0] == 800 and edges[1] == 1200, "breakpoints")
+    widths: list[int] = ui_sizing_widths(1000, edges)
+    check(len(widths) == 3 and widths[0] == 800 and widths[1] == 1000 and widths[2] == 1199, "widths stay on one side")
+
+    check(ui_region_of("div", "", "static", "box", 0, 0, 1000, 48, 1000, 600) == "header", "top bar")
+    check(ui_region_of("div", "", "static", "box", 0, 48, 220, 552, 1000, 600) == "sidebar", "left column")
+    check(ui_region_of("div", "", "static", "box", 0, 576, 1000, 24, 1000, 600) == "footer", "bottom bar")
+    check(ui_region_of("div", "", "fixed", "box", 0, 0, 1000, 600, 1000, 600) == "dialog", "overlay")
+    check(ui_region_of("div", "", "static", "box", 100, 100, 300, 200, 1000, 600) == "", "plain box")
+
+
+def answer(cards: str, key: str, side: str, kind: str, value: int) -> None:
+    items = ui_array(cards)
+    i: int = 0
+    while i < items.size():
+        raw: str = items.raw(i, "{}")
+        card = ui_object(raw)
+        if card.text("key", "") == key:
+            axis_raw: str = card.raw(side, "{}")
+            axis = ui_object(axis_raw)
+            got: str = axis.text("measured", "")
+            number: int = axis.integer("value", -1)
+            check(got == kind and (value < 0 or number == value), key + " " + side + ": want " + kind + " " + str(value) + ", got " + got + " " + str(number) + " " + axis_raw)
+            return
+        i += 1
+    check(False, "no card " + key)
+
+
+def folder_checks(folder: str) -> None:
+    text: str = tfs.read_text(folder + "/spec.json")
+    spec = ui_object(text)
+    cards: str = spec.raw("cards", "[]")
+    # Widths measured at 800, 1000 and 1250 px (all above the 800 px breakpoint).
+    answer(cards, "header:1", "width", "fill", 0)
+    answer(cards, "header:1", "height", "fixed", 48)
+    answer(cards, "div:1/div:1", "width", "fixed", 200)
+    answer(cards, "div:1/div:2", "width", "fill", 200)
+    answer(cards, "main:1/div:1", "width", "percent", 500)
+    answer(cards, "main:1/div:2", "width", "max", 900)
+    answer(cards, "main:1/div:3", "width", "min", 220)
+    answer(cards, "main:1/div:5", "width", "percent", 250)
+    check(text.find("declared 2000px but measured") >= 0 or text.find("declared 2000px but it resizes") >= 0, "squeezed box is a conflict")
+    check(text.find("\"where\":\"`.half` ") >= 0, "selector and place of the declaration")
+    check(text.find("hidden from") < 0 and text.find("shown from 800 px") >= 0, "breakpoint hides")
+    check(text.find("layout column -> row") >= 0, "breakpoint turns the row")
+    check(text.find("onclick") >= 0, "events")
+    names: list[str] = ["\"region\":\"header\"", "\"region\":\"body\"", "\"region\":\"footer\""]
+    for name in names:
+        check(text.find(name) >= 0, name)
+    listing: str = tfs.read_text(folder + "/spec.md")
+    check(listing.find("## header") < listing.find("## body") and listing.find("## body") < listing.find("## footer"), "region order")
+
+
+def main() -> int:
+    rules()
+    if len(sys.argv) > 1:
+        folder: str = sys.argv[len(sys.argv) - 1]
+        if not folder.endswith(".exe"):
+            folder_checks(folder)
+    print("ui spec ok")
+    return 0
+
+
+status: int = main()
+sys.exit(status)

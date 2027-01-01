@@ -1,0 +1,256 @@
+"""Measure one screen at several window sizes and collect the CSS that applies. Windows.
+
+Writes <out>/web-WxH.json (+ .png) for every size; returns what the cards need."""
+
+import time
+import tigrfs_windows as tfs
+
+from anything.ui.capture import UiCaptureOptions, ui_load_page, ui_resize, ui_screenshot, ui_force_states
+from anything.ui.cdp import CdpBrowser
+from anything.ui.ir import ui_array, ui_item_text, ui_json_str, ui_object
+from anything.ui.sizing import ui_breakpoints, ui_sizing_widths
+from anything.ui.spec import UiDecl, UiShot, UiSpecInput
+
+
+class _Sheets:
+    ids: list[str]
+    files: list[str]
+    lines: list[int]
+    seen: int            # events already read
+
+    def __init__(self) -> None:
+        self.ids = []
+        self.files = []
+        self.lines = []
+        self.seen = 0
+
+
+def _short(path: str) -> str:
+    """A stylesheet's name without the host or the machine's folders."""
+    text: str = path.replace("\\", "/")
+    cut: int = text.find("?")
+    if cut >= 0:
+        text = text[:cut]
+    at: int = text.find("/src/")
+    if at >= 0:
+        return text[at + 1:]
+    parts: list[str] = text.split("/")
+    if len(parts) > 2:
+        return parts[len(parts) - 2] + "/" + parts[len(parts) - 1]
+    return text
+
+
+def _sheet_headers(browser: CdpBrowser, sheets: _Sheets, page: str) -> None:
+    while sheets.seen < len(browser.events):
+        message = ui_object(browser.events[sheets.seen])
+        sheets.seen += 1
+        params_raw: str = message.raw("params", "{}")
+        params = ui_object(params_raw)
+        header_raw: str = params.raw("header", "{}")
+        header = ui_object(header_raw)
+        url: str = header.text("sourceURL", "")
+        owner: int = header.integer("ownerNode", 0)
+        if owner != 0 and (url == "" or url.startswith(page) or page.startswith(url)):
+            # A <style> element: a dev server names the file it came from.
+            try:
+                raw: str = browser.call("DOM.describeNode", "{\"backendNodeId\":" + str(owner) + "}")
+                reply = ui_object(raw)
+                node_raw: str = reply.raw("node", "{}")
+                node = ui_object(node_raw)
+                list_raw: str = node.raw("attributes", "[]")
+                attributes = ui_array(list_raw)
+                i: int = 0
+                while i + 1 < attributes.size():
+                    if ui_item_text(attributes, i) == "data-vite-dev-id":
+                        url = ui_item_text(attributes, i + 1)
+                    i += 2
+            except ValueError as error:
+                url = url
+        sheets.ids.append(header.text("styleSheetId", ""))
+        sheets.files.append(_short(url) if url != "" else "<style>")
+        sheets.lines.append(header.integer("startLine", 0))
+
+
+def _keep(decls: list[UiDecl], prop: str, value: str, selector: str, where: str, important: bool) -> None:
+    short: str = value if len(value) <= 120 else value[:117] + "..."
+    for item in decls:
+        if item.prop == prop:
+            if item.important and not important:
+                return
+            item.value = short
+            item.selector = selector
+            item.where = where
+            item.important = important
+            return
+    decls.append(UiDecl(prop, short, selector, where, important))
+
+
+def _properties(decls: list[UiDecl], style_raw: str, selector: str, file: str, first: int) -> None:
+    """The authored declarations of one rule; shorthands stay as written."""
+    style = ui_object(style_raw)
+    list_raw: str = style.raw("cssProperties", "[]")
+    items = ui_array(list_raw)
+    i: int = 0
+    while i < items.size():
+        raw: str = items.raw(i, "{}")
+        i += 1
+        item = ui_object(raw)
+        if not item.has("range") or item.raw("disabled", "false") == "true" or item.raw("parsedOk", "true") == "false":
+            continue
+        range_raw: str = item.raw("range", "{}")
+        span = ui_object(range_raw)
+        where: str = file
+        if file != "style=":
+            where = file + ":" + str(first + span.integer("startLine", 0) + 1)
+        value: str = item.text("value", "")
+        important: bool = item.raw("important", "false") == "true"
+        if value.endswith("!important"):
+            value = value[:len(value) - 10].strip()
+            important = True
+        _keep(decls, item.text("name", ""), value, selector, where, important)
+
+
+def _matched(browser: CdpBrowser, sheets: _Sheets, root: str, ident: str) -> list[UiDecl]:
+    """What the cascade applies to one element, last rule winning."""
+    decls: list[UiDecl] = []
+    found: str = browser.call("DOM.querySelector", "{\"nodeId\":" + root + ",\"selector\":\"[data-tui=\\\"" + ident + "\\\"]\"}")
+    hit = ui_object(found)
+    dom: int = hit.integer("nodeId", 0)
+    if dom == 0:
+        return decls
+    raw: str = browser.call("CSS.getMatchedStylesForNode", "{\"nodeId\":" + str(dom) + "}")
+    reply = ui_object(raw)
+    rules_raw: str = reply.raw("matchedCSSRules", "[]")
+    rules = ui_array(rules_raw)
+    i: int = 0
+    while i < rules.size():
+        match_raw: str = rules.raw(i, "{}")
+        i += 1
+        match = ui_object(match_raw)
+        rule_raw: str = match.raw("rule", "{}")
+        rule = ui_object(rule_raw)
+        if rule.text("origin", "") != "regular":
+            continue
+        selectors_raw: str = rule.raw("selectorList", "{}")
+        selectors = ui_object(selectors_raw)
+        selector: str = selectors.text("text", "")
+        sheet: str = rule.text("styleSheetId", "")
+        file: str = "<style>"
+        first: int = 0
+        j: int = 0
+        while j < len(sheets.ids):
+            if sheets.ids[j] == sheet:
+                file = sheets.files[j]
+                first = sheets.lines[j]
+            j += 1
+        style_raw: str = rule.raw("style", "{}")
+        _properties(decls, style_raw, selector, file, first)
+    if reply.has("inlineStyle"):
+        inline_raw: str = reply.raw("inlineStyle", "{}")
+        _properties(decls, inline_raw, "style=", "style=", 0)
+    return decls
+
+
+def _root(browser: CdpBrowser) -> str:
+    tree: str = browser.call("DOM.getDocument", "{\"depth\":0}")
+    reply = ui_object(tree)
+    root_raw: str = reply.raw("root", "{}")
+    node = ui_object(root_raw)
+    return str(node.integer("nodeId", 0))
+
+
+def _styles(browser: CdpBrowser, sheets: _Sheets, page: str, ids: str, result: UiSpecInput) -> None:
+    """Matched rules of every element not looked up yet."""
+    root: str = _root(browser)
+    items: list[str] = ids.split(";")
+    for item in items:
+        parts: list[str] = item.split(",")
+        if len(parts) < 9:
+            continue
+        ident: str = parts[0]
+        number: int = int(ident)
+        if number in result.styled:
+            continue
+        decls: list[UiDecl] = _matched(browser, sheets, root, ident)
+        _sheet_headers(browser, sheets, page)
+        result.styled.append(number)
+        result.styles.append(decls)
+
+
+def _shot(browser: CdpBrowser, options: UiCaptureOptions, out: str, width: int, height: int, probe: bool, states: bool, result: UiSpecInput) -> None:
+    ui_resize(browser, width, height)
+    time.sleep(0.35)
+    ids: str = browser.evaluate("__tuiCapture({theme:\"" + options.theme + "\",spec:true})")
+    if states:
+        ui_force_states(browser, ids)
+    text: str = browser.evaluate("__tuiResult(true)")
+    measured: str = browser.evaluate("__tuiMeasure()")
+    if not probe:
+        path: str = out + "/web-" + str(width) + "x" + str(height) + ".json"
+        tfs.write_text(path, text)
+        ui_screenshot(browser, path + ".png")
+    result.shots.append(UiShot(width, height, probe, text, measured))
+
+
+def ui_spec_capture(options: UiCaptureOptions, out: str) -> UiSpecInput:
+    result: UiSpecInput = UiSpecInput()
+    result.url = options.url
+    result.theme = options.theme
+    result.base_w = options.width
+    result.base_h = options.height
+    tfs.create_dir_all(out)
+    browser: CdpBrowser = CdpBrowser()
+    sheets: _Sheets = _Sheets()
+    try:
+        ui_load_page(browser, options)
+        browser.watch = "{\"method\":\"CSS.styleSheetAdded\""
+        browser.call("DOM.enable", "{}")
+        browser.call("CSS.enable", "{}")
+        _sheet_headers(browser, sheets, options.url)
+        about_raw: str = browser.evaluate("__tuiSheets()")
+        about = ui_object(about_raw)
+        media_raw: str = about.raw("media", "[]")
+        media = ui_array(media_raw)
+        queries: list[str] = []
+        i: int = 0
+        while i < media.size():
+            queries.append(ui_item_text(media, i))
+            i += 1
+        result.queries = queries
+        result.vars_json = about.raw("vars", "{}")
+        result.edges = ui_breakpoints(queries)
+        widths: list[int] = ui_sizing_widths(options.width, result.edges)
+        # The asked size first: it names the cards and is the one compared by default.
+        _shot(browser, options, out, options.width, options.height, False, options.states, result)
+        _styles(browser, sheets, options.url, result.shots[0].measured, result)
+        for width in widths:
+            if width == options.width:
+                continue
+            height: int = options.height * 4 // 5 if width < options.width else options.height * 6 // 5
+            _shot(browser, options, out, width, height, False, False, result)
+            last: int = len(result.shots) - 1
+            _styles(browser, sheets, options.url, result.shots[last].measured, result)
+        # Both sides of the breakpoints nearest the asked width.
+        near: list[int] = []
+        for edge in result.edges:
+            at: int = len(near)
+            while at > 0 and abs(near[at - 1] - options.width) > abs(edge - options.width):
+                at -= 1
+            near.insert(at, edge)
+        used: int = 0
+        for edge in near:
+            if used == 3:
+                break
+            if edge < 320 or edge > 3840:
+                continue
+            used += 1
+            _shot(browser, options, out, edge - 1, options.height, True, False, result)
+            last: int = len(result.shots) - 1
+            _styles(browser, sheets, options.url, result.shots[last].measured, result)
+            _shot(browser, options, out, edge, options.height, True, False, result)
+            last = len(result.shots) - 1
+            _styles(browser, sheets, options.url, result.shots[last].measured, result)
+            result.probed.append(edge)
+    finally:
+        browser.close()
+    return result

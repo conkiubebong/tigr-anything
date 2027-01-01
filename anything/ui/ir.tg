@@ -183,6 +183,14 @@ def ui_array(source: str) -> JsonArray:
     return result
 
 
+def ui_item_text(items: JsonArray, index: int) -> str:
+    """A string element of an array."""
+    raw: str = items.raw(index, "\"\"")
+    wrapped: str = "{\"v\":" + raw + "}"
+    item: JsonObject = ui_object(wrapped)
+    return item.text("v", "")
+
+
 def ui_ints(source: str, fallback: list[int]) -> list[int]:
     """A flat JSON array of integers; `fallback` (copied) when absent."""
     out: list[int] = []

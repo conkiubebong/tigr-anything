@@ -298,7 +298,10 @@ def build_bundle(args: BuildArgs, work: str) -> Bundle:
     bundle.put(".mcp.json", json_bytes(mcp_config))
     bundle.put("bin/" + cli_name, read_file(cli))
     bundle.put("bin/" + mcp_name, read_file(mcp))
-    for name in ["LICENSE-APACHE", "LICENSE-MIT", "skills/tigr-anything/SKILL.md"]:
+    # `ui` injects these into the page; it looks for them beside the executable.
+    for name in ["LICENSE-APACHE", "LICENSE-MIT", "skills/tigr-anything/SKILL.md",
+                 "skills/framework-to-daomaiui/scripts/capture-web-widgets.js",
+                 "skills/framework-to-daomaiui/scripts/capture-ui-ir.js"]:
         bundle.put(name, read_file(under(args.source, name)))
     bundle.put("README.md", read_file(under(args.source, "packaging/PORTABLE.md")))
     references: str = under(args.source, "skills/tigr-anything/references")

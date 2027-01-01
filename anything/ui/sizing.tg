@@ -1,0 +1,265 @@
+"""How one side of a box follows its parent and the window, from measured sizes,
+and whether that agrees with the declared CSS value. No browser, no window."""
+
+
+class UiSample:
+    """One measurement: viewport side, the box's side and its parent's content side."""
+    view: int
+    size: int
+    parent: int
+
+    def __init__(self, view: int, size: int, parent: int) -> None:
+        self.view = view
+        self.size = size
+        self.parent = parent
+
+
+class UiMeasured:
+    """kind: fixed, unmoved, fill, percent, viewport, max, min, share, content, hidden."""
+    kind: str
+    value: int       # px, or per mille for percent / viewport / share
+    text: str
+
+    def __init__(self, kind: str, value: int, text: str) -> None:
+        self.kind = kind
+        self.value = value
+        self.text = text
+
+
+def _abs(value: int) -> int:
+    return value if value >= 0 else -value
+
+
+def _tenth(mille: int) -> str:
+    whole: str = str(mille // 10)
+    return whole if mille % 10 == 0 else whole + "." + str(mille % 10)
+
+
+def _sorted(samples: list[UiSample]) -> list[UiSample]:
+    out: list[UiSample] = []
+    for item in samples:
+        at: int = len(out)
+        while at > 0 and out[at - 1].view > item.view:
+            at -= 1
+        out.insert(at, item)
+    return out
+
+
+def _spread(values: list[int]) -> int:
+    low: int = values[0]
+    high: int = values[0]
+    for value in values:
+        if value < low:
+            low = value
+        if value > high:
+            high = value
+    return high - low
+
+
+def _proportional(sizes: list[int], bases: list[int]) -> int:
+    """Per mille when every size is that share of its base (1.5 px), else -1."""
+    last: int = len(sizes) - 1
+    if bases[last] <= 0:
+        return -1
+    mille: int = (sizes[last] * 1000 + bases[last] // 2) // bases[last]
+    i: int = 0
+    while i < len(sizes):
+        if _abs(sizes[i] * 1000 - bases[i] * mille) > 1500 + bases[i] // 2:
+            return -1
+        i += 1
+    return mille
+
+
+def ui_measure_side(samples: list[UiSample]) -> UiMeasured:
+    """Classify one axis. Needs two viewports at least, three to see a min or max."""
+    if len(samples) == 0:
+        return UiMeasured("hidden", 0, "not visible")
+    ordered: list[UiSample] = _sorted(samples)
+    sizes: list[int] = []
+    parents: list[int] = []
+    views: list[int] = []
+    gaps: list[int] = []
+    for item in ordered:
+        sizes.append(item.size)
+        parents.append(item.parent)
+        views.append(item.view)
+        gaps.append(item.parent - item.size)
+    n: int = len(sizes)
+    last: int = n - 1
+    if n < 2:
+        return UiMeasured("unmoved", sizes[0], str(sizes[0]) + " px, one viewport only")
+    if _spread(sizes) <= 1:
+        if _spread(parents) <= 1:
+            return UiMeasured("unmoved", sizes[last], str(sizes[last]) + " px, parent did not change")
+        return UiMeasured("fixed", sizes[last], "fixed " + str(sizes[last]) + " px")
+    if _spread(gaps) <= 1:
+        if _abs(gaps[last]) <= 1:
+            return UiMeasured("fill", 0, "fills parent (100%)")
+        return UiMeasured("fill", gaps[last], "fills parent - " + str(gaps[last]) + " px")
+    share: int = _proportional(sizes, parents)
+    if share >= 0:
+        return UiMeasured("percent", share, _tenth(share) + "% of parent")
+    share = _proportional(sizes, views)
+    if share >= 0:
+        return UiMeasured("viewport", share, _tenth(share) + "% of viewport")
+    if n >= 3:
+        if _abs(sizes[last] - sizes[last - 1]) <= 1 and sizes[0] < sizes[last] - 1 and parents[last] - parents[last - 1] > 1:
+            return UiMeasured("max", sizes[last], "grows up to max " + str(sizes[last]) + " px")
+        if _abs(sizes[0] - sizes[1]) <= 1 and sizes[last] > sizes[0] + 1 and parents[1] - parents[0] > 1:
+            return UiMeasured("min", sizes[0], "never below min " + str(sizes[0]) + " px, then grows")
+    room: int = parents[last] - parents[0]
+    if room > 1:
+        slope: int = ((sizes[last] - sizes[0]) * 1000 + room // 2) // room
+        linear: bool = slope > 0 and slope < 1000
+        i: int = 1
+        while i < last:
+            expected: int = sizes[0] * 1000 + slope * (parents[i] - parents[0])
+            if _abs(sizes[i] * 1000 - expected) > 2000:
+                linear = False
+            i += 1
+        if linear:
+            return UiMeasured("share", slope, "takes " + _tenth(slope) + "% of the parent's change (flex share)")
+    return UiMeasured("content", sizes[last], "varies with content/other (" + str(sizes[0]) + ".." + str(sizes[last]) + " px)")
+
+
+def _number100(text: str) -> int:
+    """A CSS number times 100; -1 when `text` is not a plain number."""
+    whole: int = 0
+    part: int = 0
+    scale: int = 100
+    dot: bool = False
+    digits: int = 0
+    for ch in text:
+        if ch >= "0" and ch <= "9":
+            digits += 1
+            if digits > 9:
+                return -1
+            if not dot:
+                whole = whole * 10 + (ord(ch) - 48)
+            elif scale >= 10:
+                scale //= 10
+                part += (ord(ch) - 48) * scale
+        elif ch == "." and not dot:
+            dot = True
+        else:
+            return -1
+    return whole * 100 + part if digits > 0 else -1
+
+
+def ui_declared_kind(value: str) -> str:
+    """px, percent, viewport, auto, calc, var, other; "" when nothing is declared."""
+    text: str = value.strip()
+    if text == "":
+        return ""
+    if text == "auto" or text == "none" or text == "initial" or text == "unset":
+        return "auto"
+    if text.startswith("var("):
+        return "var"
+    if text.startswith("calc(") or text.startswith("min(") or text.startswith("max(") or text.startswith("clamp("):
+        return "calc"
+    if text == "0":
+        return "px"
+    if text.endswith("px"):
+        return "px"
+    if text.endswith("%"):
+        return "percent"
+    for unit in ["vw", "vh", "vmin", "vmax", "dvh", "dvw"]:
+        if text.endswith(unit):
+            return "viewport"
+    return "other"
+
+
+def ui_conflict(value: str, measured: UiMeasured, content: int, parent: int) -> str:
+    """Why the measurement contradicts the declared width/height, "" if it does not.
+    `content` is the measured side in the declared box model."""
+    kind: str = ui_declared_kind(value)
+    text: str = value.strip()
+    moving: bool = measured.kind == "fill" or measured.kind == "percent" or measured.kind == "viewport" or measured.kind == "share"
+    if kind == "px":
+        number: str = "0" if text == "0" else text[:len(text) - 2]
+        want: int = _number100(number)
+        if want < 0:
+            return ""
+        if moving:
+            return "declared " + text + " but it resizes"
+        if _abs(content * 100 - want) > 100:
+            return "declared " + text + " but measured " + str(content) + " px"
+    elif kind == "percent":
+        number: str = text[:len(text) - 1]
+        want: int = _number100(number)
+        if want < 0:
+            return ""
+        if measured.kind == "fixed":
+            return "declared " + text + " but it does not follow the parent"
+        if parent > 0 and _abs(content * 10000 - want * parent) > 20000:
+            return "declared " + text + " of " + str(parent) + " px but measured " + str(content) + " px"
+    elif kind == "viewport" and measured.kind == "fixed":
+        return "declared " + text + " but it does not follow the viewport"
+    return ""
+
+
+def _query_px(query: str, name: str) -> list[int]:
+    out: list[int] = []
+    at: int = query.find(name)
+    while at >= 0:
+        i: int = at + len(name)
+        while i < len(query) and (query[i] == ":" or query[i] == " " or query[i] == "="):
+            i += 1
+        value: int = 0
+        digits: int = 0
+        while i < len(query) and query[i] >= "0" and query[i] <= "9" and digits < 6:
+            value = value * 10 + (ord(query[i]) - 48)
+            digits += 1
+            i += 1
+        if digits > 0 and query[i:i + 2] == "px":
+            out.append(value)
+        at = query.find(name, at + len(name))
+    return out
+
+
+def ui_breakpoints(queries: list[str]) -> list[int]:
+    """The first width of the upper side of every width breakpoint, ascending."""
+    found: list[int] = []
+    for query in queries:
+        upper: list[int] = _query_px(query, "max-width")
+        below: list[int] = _query_px(query, "width <")
+        lower: list[int] = _query_px(query, "min-width")
+        above: list[int] = _query_px(query, "width >")
+        edges: list[int] = []
+        for value in upper:
+            edges.append(value + 1)
+        for value in below:
+            edges.append(value + 1)
+        for value in lower:
+            edges.append(value)
+        for value in above:
+            edges.append(value)
+        for edge in edges:
+            if edge >= 200 and edge <= 8000 and edge not in found:
+                found.append(edge)
+    found.sort()
+    return found
+
+
+def ui_sizing_widths(base: int, edges: list[int]) -> list[int]:
+    """Three widths around `base` on its side of every breakpoint."""
+    low: int = 200
+    high: int = 8000
+    for edge in edges:
+        if edge <= base and edge > low:
+            low = edge
+        if edge > base and edge - 1 < high:
+            high = edge - 1
+    first: int = max(low, base * 3 // 4)
+    third: int = min(high, base * 5 // 4)
+    out: list[int] = [base]
+    if first != base:
+        out.append(first)
+    if third != base:
+        out.append(third)
+    if len(out) < 3 and third - base > 1:
+        out.append((base + third) // 2)
+    if len(out) < 3 and base - first > 1:
+        out.append((base + first) // 2)
+    out.sort()
+    return out

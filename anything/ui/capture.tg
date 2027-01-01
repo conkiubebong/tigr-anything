@@ -5,6 +5,7 @@ import tigrfs_windows as tfs
 from tigr_websocket import b64_decode
 
 from anything.ui.cdp import CdpBrowser, ui_find_browser
+from anything.scan.classify import require_readable
 from anything.ui.ir import ui_json_str, ui_object, ui_parse, UiDoc
 
 
@@ -51,8 +52,8 @@ def _settle(browser: CdpBrowser, wait_ms: int) -> None:
     time.sleep(float(wait_ms) / 1000.0)
 
 
-def _states(browser: CdpBrowser, ids: str) -> int:
-    """Force :hover and :focus on each interactive node and record what changes."""
+def ui_force_states(browser: CdpBrowser, ids: str) -> int:
+    """Force :hover, :focus and :active on each interactive node and record what changes."""
     if ids == "":
         return 0
     browser.call("DOM.enable", "{}")
@@ -76,52 +77,75 @@ def _states(browser: CdpBrowser, ids: str) -> int:
         browser.evaluate("__tuiState(" + ident + ",\"hov\")")
         browser.call("CSS.forcePseudoState", target + "\"focus\",\"focus-visible\"]}")
         browser.evaluate("__tuiState(" + ident + ",\"foc\")")
+        browser.call("CSS.forcePseudoState", target + "\"hover\",\"active\"]}")
+        browser.evaluate("__tuiState(" + ident + ",\"act\")")
         browser.call("CSS.forcePseudoState", target + "]}")
         done += 1
     return done
 
 
-def ui_capture(options: UiCaptureOptions) -> UiDoc:
-    """Write the tree to `options.out` (and the page image to `options.shot`)."""
+def ui_resize(browser: CdpBrowser, width: int, height: int) -> None:
+    metrics: str = "{\"width\":" + str(width) + ",\"height\":" + str(height) + ",\"deviceScaleFactor\":1,\"mobile\":false}"
+    browser.call("Emulation.setDeviceMetricsOverride", metrics)
+
+
+def ui_screenshot(browser: CdpBrowser, path: str) -> None:
+    image: str = browser.call("Page.captureScreenshot", "{\"format\":\"png\"}")
+    shot = ui_object(image)
+    encoded: str = shot.text("data", "")
+    png: list[int] = b64_decode(encoded)
+    tfs.write_file(path, png)
+
+
+def ui_load_page(browser: CdpBrowser, options: UiCaptureOptions) -> None:
+    """Start the browser on the page at the asked size, with the walker loaded and motion frozen."""
+    if options.preload != "":
+        require_readable(options.preload)
+    if options.setup != "":
+        require_readable(options.setup)
     collector: str = tfs.read_text(options.scripts + "/capture-web-widgets.js")
     walker: str = tfs.read_text(options.scripts + "/capture-ui-ir.js")
     executable: str = ui_find_browser(options.browser)
+    browser.open(executable, options.remote)
+    browser.call("Page.enable", "{}")
+    ui_resize(browser, options.width, options.height)
+    media: str = "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"" + options.theme + "\"},{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}"
+    browser.call("Emulation.setEmulatedMedia", media)
+    # Remember which elements the page listens on (`ui spec` reports them).
+    hook: str = "(()=>{const add=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(t,f,o){if(this instanceof Element){(this.__tuiEv||(this.__tuiEv=new Set())).add(t)}return add.call(this,t,f,o)}})()"
+    hooked: str = ui_json_str(hook)
+    browser.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + hooked + "}")
+    if options.preload != "":
+        source: str = tfs.read_text(options.preload)
+        quoted: str = ui_json_str(source)
+        browser.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + quoted + "}")
+    address: str = ui_json_str(options.url)
+    browser.call("Page.navigate", "{\"url\":" + address + "}")
+    time.sleep(0.3)
+    _settle(browser, options.wait_ms)
+    if options.setup != "":
+        script: str = tfs.read_text(options.setup)
+        browser.evaluate(script)
+        _settle(browser, options.wait_ms)
+    browser.evaluate(collector + "\n;\"\"")
+    browser.evaluate(walker + "\n;\"\"")
+    browser.evaluate("__tuiFreeze()")
+    time.sleep(0.2)
+
+
+def ui_capture(options: UiCaptureOptions) -> UiDoc:
+    """Write the tree to `options.out` (and the page image to `options.shot`)."""
     browser: CdpBrowser = CdpBrowser()
     text: str = ""
     try:
-        browser.open(executable, options.remote)
-        browser.call("Page.enable", "{}")
-        metrics: str = "{\"width\":" + str(options.width) + ",\"height\":" + str(options.height) + ",\"deviceScaleFactor\":1,\"mobile\":false}"
-        browser.call("Emulation.setDeviceMetricsOverride", metrics)
-        media: str = "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"" + options.theme + "\"},{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}"
-        browser.call("Emulation.setEmulatedMedia", media)
-        if options.preload != "":
-            source: str = tfs.read_text(options.preload)
-            quoted: str = ui_json_str(source)
-            browser.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + quoted + "}")
-        address: str = ui_json_str(options.url)
-        browser.call("Page.navigate", "{\"url\":" + address + "}")
-        time.sleep(0.3)
-        _settle(browser, options.wait_ms)
-        if options.setup != "":
-            script: str = tfs.read_text(options.setup)
-            browser.evaluate(script)
-            _settle(browser, options.wait_ms)
-        browser.evaluate(collector + "\n;\"\"")
-        browser.evaluate(walker + "\n;\"\"")
-        browser.evaluate("__tuiFreeze()")
-        time.sleep(0.2)
+        ui_load_page(browser, options)
         if options.shot == "":
             options.shot = options.out + ".png"
         if options.shot != "":
-            image: str = browser.call("Page.captureScreenshot", "{\"format\":\"png\"}")
-            shot = ui_object(image)
-            encoded: str = shot.text("data", "")
-            png: list[int] = b64_decode(encoded)
-            tfs.write_file(options.shot, png)
+            ui_screenshot(browser, options.shot)
         ids: str = browser.evaluate("__tuiCapture({theme:\"" + options.theme + "\"})")
         if options.states:
-            _states(browser, ids)
+            ui_force_states(browser, ids)
         text = browser.evaluate("__tuiResult()")
     finally:
         browser.close()
