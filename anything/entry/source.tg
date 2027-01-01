@@ -48,28 +48,65 @@ def mask_style(language: str) -> str:
     return ""
 
 
-def _purpose(raw: list[str]) -> str:
-    """The first sentence-like text of the leading docstring or comment."""
-    count: int = min(len(raw), 12)
-    for number in range(count):
-        line: str = raw[number].strip()
-        if line == "" or line.startswith("#!") or line.startswith("# -*-") or line.startswith("#include") or line.startswith("//go:"):
-            continue
-        marked: bool = False
-        for mark in ["\"\"\"", "'''", "//!", "///", "//", "/**", "/*", "<!--", "#", "*"]:
-            if line.startswith(mark):
-                line = line[len(mark):]
-                marked = True
+def _comment_block(raw: list[str], number: int, block: list[str]) -> int:
+    """Put the text of the comment or docstring that starts at line `number` into `block` and
+    return the line after it; `number` when no comment starts there."""
+    line: str = raw[number].strip()
+    closer: str = ""
+    for opener in ["\"\"\"", "'''", "/*", "<!--"]:
+        if line.startswith(opener):
+            closer = "*/" if opener == "/*" else ("-->" if opener == "<!--" else opener)
+            line = line[len(opener):]
+            break
+    if closer != "":
+        while number < len(raw):
+            end: int = line.find(closer)
+            block.append(line[:end] if end >= 0 else line)
+            number += 1
+            if end >= 0 or number >= len(raw) or len(block) > 60:
                 break
-        if not marked:
-            return ""
-        for mark in ["\"\"\"", "'''", "*/", "-->"]:
-            line = line.replace(mark, "")
-        line = line.strip()
-        if line != "" and "Copyright" not in line and "SPDX" not in line and not line.startswith("eslint") and not line.startswith("@"):
-            return clip(line, 110)
-    return ""
+            line = raw[number].strip()
+        return number
+    for mark in ["//!", "///", "//", "#", "*"]:
+        if line.startswith(mark):
+            while number < len(raw) and raw[number].strip().startswith(mark) and len(block) <= 60:
+                block.append(raw[number].strip()[len(mark):])
+                number += 1
+            return number
+    return number
 
+
+def _license(block: list[str]) -> bool:
+    text: str = " ".join(block).lower()
+    for mark in ["copyright", "spdx-license", "licensed under", "all rights reserved", "apache license", "mit license", "gnu general public", "permission is hereby granted"]:
+        if mark in text:
+            return True
+    return False
+
+
+def _purpose(raw: list[str]) -> str:
+    """The first sentence-like text of the leading docstring or comment, past a license."""
+    number: int = 0
+    count: int = min(len(raw), 80)
+    while number < count:
+        line: str = raw[number].strip()
+        if line == "" or line.startswith("#!") or line.startswith("# -*-") or line.startswith("#include") or line.startswith("#pragma") or line.startswith("//go:"):
+            number += 1
+            continue
+        block: list[str] = []
+        following: int = _comment_block(raw, number, block)
+        if following == number:
+            return ""
+        number = following
+        if _license(block):
+            continue
+        for item in block:
+            text: str = item.strip()
+            while text.startswith("*"):
+                text = text[1:].strip()
+            if text != "" and not text.startswith("eslint") and not text.startswith("@"):
+                return clip(text, 110)
+    return ""
 
 def _declared(line: str) -> str:
     """The name a top-level definition line declares."""

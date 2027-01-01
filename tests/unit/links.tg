@@ -105,7 +105,23 @@ def embeds(result: LinkResult) -> None:
     absent(result, "_draft")
 
 
+def kotlin() -> None:
+    """Kotlin `external` against exports and a registration table, from texts made here."""
+    project: LinkProject = LinkProject()
+    project.add_text("app/K.kt", "package x\n\nclass K {\n    external fun go()\n    external fun load_all(): Int\n    private external fun tabled(handle: Long)\n    companion object {\n        @JvmStatic external fun boot()\n        external fun plain()\n    }\n}\n\nobject Bus {\n    external fun send(bytes: ByteArray)\n}\n\ninternal external fun hidden()\n\nval note = \"external fun fake()\"\n")
+    project.add_text("app/Top.kt", "@file:JvmName(\"Tools\")\npackage x\n\nexternal fun spin()\n")
+    project.add_text("jni/lib.cpp", "constexpr auto big = 10'000'000ULL;\nextern \"C\" JNIEXPORT void JNICALL Java_x_K_go(JNIEnv *env, jobject self) {}\nextern \"C\" jint Java_x_K_load_1all(JNIEnv *env, jobject self) noexcept { return 0; }\nvoid Java_x_K_boot(JNIEnv *env, jclass c) {}\nvoid Java_x_K_00024Companion_plain(JNIEnv *env, jobject c) {}\nvoid Java_x_Bus_send(JNIEnv *env, jobject c, jbyteArray b) {}\nvoid Java_x_KKt_hidden_00024app_1release(JNIEnv *env, jclass c) {}\nvoid Java_x_Tools_spin(JNIEnv *env, jclass c) {}\n")
+    project.add_text("jni/table.cpp", "static void on_tabled(JNIEnv *env, jobject self, jlong handle) {}\nstatic const JNINativeMethod table[] = {{\"tabled\", \"(J)V\", (void *) on_tabled}};\nvoid bind(JNIEnv *env) { env->RegisterNatives(env->FindClass(\"x/K\"), table, 1); }\n")
+    result: LinkResult = analyze_links(project)
+    has(result, "app/K.kt", "jni/lib.cpp", "", "BINDS_FFI", "static")
+    has(result, "app/K.kt", "jni/table.cpp", "", "BINDS_FFI", "inferred")
+    has(result, "app/Top.kt", "jni/lib.cpp", "", "BINDS_FFI", "static")
+    for item in result.unresolved:
+        check(False, "unresolved " + item.evidence + " " + item.reason)
+
+
 def main() -> None:
+    kotlin()
     inventory: ScanInventory = scan_project(sys.argv[1], ScanOptions())
     errors: list[str] = []
     project: LinkProject = load_project(inventory, errors)

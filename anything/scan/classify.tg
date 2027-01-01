@@ -183,6 +183,22 @@ def has_generated_marker(data: list[int]) -> bool:
     return False
 
 
+def header_is_cpp(data: list[int]) -> bool:
+    """True when a `.h` file holds a line only C++ can start."""
+    limit: int = min(len(data), 65536)
+    chars: list[str] = []
+    for index in range(limit):
+        chars.append(chr(data[index]) if data[index] < 128 else "?")
+    for raw in "".join(chars).split("\n"):
+        line: str = raw.strip()
+        for start in ["namespace ", "template<", "template <", "public:", "private:", "protected:", "constexpr ", "using namespace ", "enum class ", "virtual ", "#include <string>", "#include <vector>", "#include <memory>", "#include <functional>", "#include <cstdint>"]:
+            if line.startswith(start):
+                return True
+        if line.startswith("class ") and (line.endswith("{") or " : " in line or line.endswith(";")):
+            return True
+    return False
+
+
 def has_nul(data: list[int]) -> bool:
     """True when the first 4096 bytes contain a NUL byte."""
     limit: int = min(len(data), 4096)

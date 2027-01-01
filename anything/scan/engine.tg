@@ -8,7 +8,7 @@ from scan_host import absolute, create_dir_all, exists, is_dir, lstat, path_key,
 from scan_host import DirEntry, FileInfo
 from xxhash import Xxh64, u64_hex
 from anything.scan.model import ScanFile, ScanInventory, ScanOptions, ScanSkip
-from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, name_language, shebang_language, support_level, is_sensitive
+from anything.scan.classify import directory_zone, extension_languages, extension_of, file_kind, has_generated_marker, has_nul, header_is_cpp, name_language, shebang_language, support_level, is_sensitive
 from anything.scan.image import ImageSize, image_size
 from anything.scan.index import ScanIndex, decode_index, encode_index, index_row
 from anything.index.progress import Progress
@@ -30,6 +30,8 @@ def _read_content(full: str, file: ScanFile, language: str, hashed: bool) -> Non
     head: list[int] = read_range(full, 0, _CHUNK)
     if language == "":
         file.content_language = shebang_language(head)
+    elif language == "c" and file.path.endswith(".h") and header_is_cpp(head):
+        file.content_language = "cpp"
     file.binary_content = has_nul(head)
     if not file.binary_content:
         file.generated_marker = has_generated_marker(head)
@@ -239,12 +241,21 @@ def scan_project_progress(root: str, options: ScanOptions, progress: Progress) -
         order.append(found[number].path)
         positions[found[number].path] = number
     order.sort()
+    # In a project of C++ sources without C ones, a `.h` is a C++ header.
+    cpp: bool = False
+    plain: bool = False
+    for file in found:
+        if file.kind != "vendor" and file.kind != "build-output":
+            cpp = cpp or (file.language == "cpp" and not file.path.endswith(".h"))
+            plain = plain or file.path.endswith(".c")
     rows: list[str] = []
     for path in order:
         file: ScanFile = found[positions[path]]
         copy: ScanFile = ScanFile(path, file.size, file.mtime_ns)
         _copy_facts(file, copy)
         copy.language = file.language
+        if file.language == "c" and path.endswith(".h") and (file.content_language == "cpp" or (cpp and not plain)):
+            copy.language = "cpp"
         copy.kind = file.kind
         copy.support = file.support
         copy.note = file.note

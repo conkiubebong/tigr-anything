@@ -60,6 +60,10 @@ def code_lines(source: str, style: str) -> list[str]:
             block = True
             cursor += 2
             continue
+        # `10'000` separates digits; it opens no literal.
+        if char == "'" and style == "c" and name_char(after) and _in_number(source, cursor):
+            cursor += 1
+            continue
         if char == "\"" or (char == "'" and (style != "rust" or _char_literal(source, cursor))) or (char == "`" and style == "c"):
             quote = char
             current.append(char)
@@ -74,6 +78,14 @@ def code_lines(source: str, style: str) -> list[str]:
         cursor += 1
     lines.append("".join(current))
     return lines
+
+
+def _in_number(source: str, position: int) -> bool:
+    """True when the word that ends before `position` starts with a digit."""
+    start: int = position
+    while start > 0 and name_char(source[start - 1]):
+        start -= 1
+    return start < position and source[start] >= "0" and source[start] <= "9"
 
 
 def _char_literal(source: str, start: int) -> bool:

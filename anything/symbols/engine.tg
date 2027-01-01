@@ -6,7 +6,7 @@ tigr_xxhash. Nothing is written and no source is executed."""
 from scan_host import FsError, FILE_DIR, FILE_REGULAR
 from scan_host import absolute, is_dir, lstat, read_range
 from scan_host import FileInfo
-from anything.scan.classify import extension_languages, name_language, shebang_language, require_readable
+from anything.scan.classify import extension_languages, header_is_cpp, name_language, shebang_language, require_readable
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanInventory, ScanOptions
 from anything.symbols.model import FileSymbols, Symbol, SymbolContext, SymbolInventory, SymbolProblem
@@ -69,6 +69,10 @@ def _language(full: str, path: str) -> str:
     language: str = name_language(path, extension_languages())
     if language == "":
         language = shebang_language(read_range(full, 0, 256))
+    elif language == "c" and path.endswith(".h"):
+        head: list[int] = read_range(full, 0, 65536)
+        if header_is_cpp(head):
+            language = "cpp"
     return language
 
 

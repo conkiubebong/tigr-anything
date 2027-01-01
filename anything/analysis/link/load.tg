@@ -21,7 +21,11 @@ def load_project(inventory: ScanInventory, errors: list[str]) -> LinkProject:
         if file.note != "" or file.binary_content or file.size > _MAX_BYTES or not wants_text(file.path):
             continue
         try:
-            project.add_text(file.path, utf8_line(read_file(inventory.root + "/" + file.path)))
+            text: str = utf8_line(read_file(inventory.root + "/" + file.path))
+            # Kotlin is read for its `external` declarations only.
+            if (file.path.endswith(".kt") or file.path.endswith(".kts")) and "external" not in text:
+                continue
+            project.add_text(file.path, text)
         except ValueError as error:
             errors.append(file.path + ": " + str(error))
         except FsError as failure:

@@ -250,6 +250,22 @@ def secrets(work: str) -> None:
         check("\"sensitive\":{\"files\":" + str(len(closed)) in scan_report(inventory, 0, 0), "secrets counted")
 
 
+def headers(work: str) -> None:
+    """A `.h` is C++ when the project holds C++ and no C, or when its own lines say so."""
+    put(work + "/pure", "a.cpp", utf8_bytes("int main() { return 0; }\n"))
+    put(work + "/pure", "a.h", utf8_bytes("int f(void);\n"))
+    put(work + "/mixed", "a.cpp", utf8_bytes("int x;\n"))
+    put(work + "/mixed", "b.c", utf8_bytes("int y;\n"))
+    put(work + "/mixed", "plain.h", utf8_bytes("#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(void);\n"))
+    put(work + "/mixed", "type.h", utf8_bytes("#pragma once\nnamespace x {\nstruct Y {};\n}\n"))
+    options: ScanOptions = ScanOptions()
+    pure: ScanInventory = scan_project(work + "/pure", options)
+    expect(pure, "a.h", "cpp", "source", "supported")
+    mixed: ScanInventory = scan_project(work + "/mixed", options)
+    expect(mixed, "plain.h", "c", "source", "supported")
+    expect(mixed, "type.h", "cpp", "source", "supported")
+
+
 def main() -> int:
     count: int = len(sys.argv)
     source: str = sys.argv[count - 2]
@@ -262,6 +278,7 @@ def main() -> int:
     fixtures(source)
     incremental(work)
     secrets(work)
+    headers(work)
     remove_all(work)
     print("Scan tests passed")
     return 0

@@ -244,6 +244,35 @@ def layers() -> None:
     check(layer_of("ui/state/session.ts", "typescript", none) == "ui-logic", "state under ui")
 
 
+def native_app(work: str) -> None:
+    """A NativeActivity names its library; CMake names the file that starts it."""
+    main: str = work + "/app/src/main"
+    put(main + "/AndroidManifest.xml", "<manifest>\n <application>\n  <activity android:name=\"android.app.NativeActivity\">\n   <meta-data android:name=\"android.app.lib_name\"\n     android:value=\"game\"/>\n   <intent-filter><action android:name=\"android.intent.action.MAIN\"/></intent-filter>\n  </activity>\n </application>\n</manifest>\n")
+    put(main + "/cpp/CMakeLists.txt", "project(game)\nadd_library(${PROJECT_NAME} SHARED\n    # sources\n    boot.cpp draw.cpp)\n")
+    put(main + "/cpp/boot.cpp", "// Copyright (C) 2027 Nobody\n//\n// Licensed under the Apache License, Version 2.0\n\n// Opens the window and runs the frame loop.\n#include \"draw.h\"\nvoid android_main(struct android_app* app) {}\n")
+    put(main + "/cpp/draw.cpp", "#include \"draw.h\"\nvoid draw() {}\n")
+    put(main + "/cpp/draw.h", "/*\n * Copyright 2027 Nobody. All rights reserved.\n */\nvoid draw();\n")
+    put(main + "/java/com/demo/app/Screen.kt", "package com.demo.app\n\nclass Screen {\n    external fun paint()\n}\n")
+    put(main + "/cpp/bridge.cpp", "extern \"C\" void Java_com_demo_app_Screen_paint() {}\n")
+    put(work + "/tools/legacy_stack_argv.cpp", "void legacy() {}\n")
+    put(work + "/tools/AdaptiveShapeTokens.kt", "class AdaptiveShapeTokens\n")
+    put(work + "/tools/CliParser.kt", "class CliParser\n")
+    project: Project = load_project(work)
+    check(project.entries[0].target == "app/src/main/cpp/boot.cpp", "native start " + project.entries[0].target)
+    check(project.sources["app/src/main/cpp/boot.cpp"].doc == "Opens the window and runs the frame loop.", "doc " + project.sources["app/src/main/cpp/boot.cpp"].doc)
+    check(project.sources["app/src/main/cpp/draw.h"].doc == "", "license is no doc " + project.sources["app/src/main/cpp/draw.h"].doc)
+    check(len(project.ffi) == 1, "JNI pair")
+    view: MapView = MapView(project, 2)
+    for row in view.topics:
+        files: str = " ".join(row.files)
+        check("legacy_stack_argv" not in files and "AdaptiveShapeTokens" not in files, row.label + " matched a weak word: " + files)
+        if row.label == "CLI commands, arguments":
+            check("CliParser" in files, "cli topic " + files)
+    shown: str = map_markdown(view, 200)
+    for part in ["subgraph g0[", "[\"Kotlin\"]", "[\"C++\"]", "-. JNI 1 .->", "app: boot.cpp"]:
+        check(part in shown, "graph lacks " + part + "\n" + shown)
+
+
 def main(work: str) -> None:
     entries()
     commands(work)
@@ -255,6 +284,7 @@ def main(work: str) -> None:
         servers(work + "/servers")
         pages(work + "/pages")
         static_site(work + "/static")
+        native_app(work + "/native")
     finally:
         remove_all(work)
     print("entry tests passed")

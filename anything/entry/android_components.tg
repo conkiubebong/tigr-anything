@@ -143,6 +143,28 @@ def manifest_components(raw: list[str]) -> list[Component]:
     return found
 
 
+def manifest_native_libraries(raw: list[str]) -> list[Component]:
+    """The libraries `android.app.lib_name` names for a NativeActivity, as `meta-data`
+    components with the line of the name."""
+    text: str = _without_comments("\n".join(raw))
+    found: list[Component] = []
+    cursor: int = 0
+    while cursor < len(text):
+        step: int = text[cursor:].find("<meta-data")
+        if step < 0:
+            break
+        start: int = cursor + step
+        end: int = _tag_end(text, start)
+        cursor = end + 1
+        tag: str = text[start:end]
+        if _value(tag, _attribute(tag, "android:name")) == "android.app.lib_name":
+            name: str = _value(tag, _attribute(tag, "android:value"))
+            if name != "":
+                line: int = _newlines(text, 0, start + _attribute(tag, "android:value"))
+                found.append(Component("meta-data", name, name, line))
+    return found
+
+
 def manifest_package(raw: list[str]) -> str:
     """The `package` attribute of `<manifest>`, "" when Gradle's namespace stands for it."""
     text: str = _without_comments("\n".join(raw))

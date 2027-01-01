@@ -224,7 +224,15 @@ def manifest_classes(root: str) -> None:
             count += 1
     check(has(graph, source, "file:app/src/main/java/org/sample/App.java", "IMPORTS", "static"), "manifest application")
     check(count == 3, "only declared classes of the project: " + str(count))
-
+    native: str = root + "/native"
+    put(native, "app/src/main/AndroidManifest.xml", "<manifest><application><activity android:name=\"android.app.NativeActivity\"><meta-data android:name=\"android.app.lib_name\" android:value=\"game\"/></activity></application></manifest>\n")
+    put(native, "CMakeLists.txt", "add_library(game SHARED app/src/main/cpp/boot.cpp)\n")
+    put(native, "app/src/main/cpp/boot.cpp", "void android_main(struct android_app* app) {}\n")
+    put(native, "app/src/main/java/org/sample/Screen.kt", "package org.sample\n\nclass Screen {\n    external fun paint()\n}\n")
+    put(native, "app/src/main/cpp/bridge.cpp", "extern \"C\" void Java_org_sample_Screen_paint() {}\n")
+    started: ProjectGraph = build_graph(scan_project(native, ScanOptions()))
+    check(has(started, "file:app/src/main/AndroidManifest.xml", "file:app/src/main/cpp/boot.cpp", "IMPORTS", "static"), "native activity")
+    check(has(started, "file:app/src/main/java/org/sample/Screen.kt", "file:app/src/main/cpp/bridge.cpp", "BINDS_FFI", "static"), "kotlin JNI edge")
 
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")

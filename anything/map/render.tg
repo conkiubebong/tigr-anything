@@ -2,8 +2,8 @@
 
 from anything.entry.model import EntryPoint, clip
 from anything.entry.report import entry_line, totals_line, unmapped_lines
-from anything.map.facts import folder_of
 from anything.map.layers import LAYERS, LAYER_LABELS
+from anything.map.mermaid import mermaid_lines
 from anything.map.view import MapView
 
 
@@ -17,32 +17,6 @@ def _listed(files: list[str]) -> str:
     for path in files:
         quoted.append("`" + path + "`")
     return ", ".join(quoted)
-
-
-def _mermaid(view: MapView, limit: int) -> list[str]:
-    lines: list[str] = ["", "## Folder graph", "", "```mermaid", "flowchart LR"]
-    ids: dict[str, str] = {}
-    arcs: list[str] = []
-    for link in view.facts.links:
-        if len(arcs) >= limit:
-            break
-        parts: list[str] = link.split("\t")
-        for name in [parts[1], parts[2]]:
-            if name not in ids:
-                ids[name] = "d" + str(len(ids))
-                lines.append("  " + ids[name] + "[\"" + name.replace("\"", "'") + "\"]")
-        arcs.append("  " + ids[parts[1]] + " -->|" + parts[0] + "| " + ids[parts[2]])
-    for number in range(min(len(view.trees), limit // 2 + 1)):
-        root: str = view.trees[number].root
-        folder: str = folder_of(root)
-        if folder not in ids:
-            ids[folder] = "d" + str(len(ids))
-            lines.append("  " + ids[folder] + "[\"" + folder + "\"]")
-        arcs.append("  e" + str(number) + "([\"" + root + "\"]) --> " + ids[folder])
-    for arc in arcs:
-        lines.append(arc)
-    lines.append("```")
-    return lines
 
 
 def _render(view: MapView, limit: int) -> list[str]:
@@ -106,9 +80,8 @@ def _render(view: MapView, limit: int) -> list[str]:
             used += 1
         if len(tree.lines) > limit:
             lines.append("  - ... +" + str(len(tree.lines) - limit) + " lines")
-    if len(view.facts.links) > 0 or len(view.trees) > 0:
-        drawn: list[str] = _mermaid(view, limit)
-        lines.extend(drawn)
+    drawn: list[str] = mermaid_lines(view, limit)
+    lines.extend(drawn)
     if len(project.deps.errors) > 0:
         lines.extend(["", "## Read errors", ""])
         for number in range(min(len(project.deps.errors), 5)):

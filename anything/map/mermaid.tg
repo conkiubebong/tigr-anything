@@ -1,0 +1,122 @@
+"""The Mermaid graph of a map: one subgraph per language, import arcs, counted JNI/FFI arcs
+between languages and short entry labels."""
+
+from anything.entry.roles import role_of
+from anything.map.facts import by_count
+from anything.map.view import MapView
+
+_NAMES: str = "c=C|cpp=C++|csharp=C#|go=Go|java=Java|kotlin=Kotlin|javascript=JavaScript|typescript=TypeScript|jsx=JavaScript|tsx=TypeScript|python=Python|rust=Rust|tigr=Tigr|dart=Dart|swift=Swift|vue=Vue|svelte=Svelte"
+
+
+def _language(view: MapView, path: str) -> str:
+    if path in view.project.sources:
+        written: str = view.project.sources[path].language
+        for pair in _NAMES.split("|"):
+            cut: int = pair.find("=")
+            if pair[:cut] == written:
+                return pair[cut + 1:]
+        return written
+    return "Other"
+
+
+def component(path: str) -> str:
+    """The folder of a file without the wrappers of a source layout and a reverse domain,
+    cut to three levels."""
+    parts: list[str] = path.split("/")
+    parts.pop()
+    kept: list[str] = []
+    skip: int = 0
+    for part in parts:
+        if skip > 0:
+            skip -= 1
+        elif part in ["com", "org", "io", "net", "dev", "vn"] and len(kept) < 3:
+            skip = 1
+        elif part not in ["src", "main", "java", "kotlin"]:
+            kept.append(part)
+    return "/".join(kept[:3]) if len(kept) > 0 else "."
+
+
+def _node(view: MapView, path: str) -> str:
+    return _language(view, path) + "\t" + component(path)
+
+
+def _count(arcs: dict[str, int], order: list[str], key: str) -> None:
+    if key not in arcs:
+        arcs[key] = 0
+        order.append(key)
+    arcs[key] += 1
+
+
+def _id(ids: dict[str, int], nodes: list[str], node: str) -> str:
+    if node not in ids:
+        ids[node] = len(nodes)
+        nodes.append(node)
+    return "n" + str(ids[node])
+
+
+def mermaid_lines(view: MapView, limit: int) -> list[str]:
+    """The section, or no lines when there is nothing to draw."""
+    bridges: dict[str, int] = {}
+    bridge_order: list[str] = []
+    for pair in view.project.ffi:
+        ends: list[str] = pair.split("\t")
+        if role_of(ends[0]) == "":
+            _count(bridges, bridge_order, _node(view, ends[0]) + "\t" + _node(view, ends[1]))
+    imports: dict[str, int] = {}
+    import_order: list[str] = []
+    deps = view.project.deps
+    for number in range(len(deps.paths)):
+        source: str = deps.paths[number]
+        if role_of(source) != "" or source not in view.project.sources:
+            continue
+        left: str = _node(view, source)
+        for target in deps.edges[number]:
+            name: str = deps.paths[target]
+            if role_of(name) != "" or name not in view.project.sources:
+                continue
+            right: str = _node(view, name)
+            if left != right:
+                _count(imports, import_order, left + "\t" + right)
+    ids: dict[str, int] = {}
+    nodes: list[str] = []
+    arcs: list[str] = []
+    for key in by_count(bridge_order, bridges):
+        if len(arcs) >= limit:
+            break
+        parts: list[str] = key.split("\t")
+        kind: str = "JNI" if parts[0] in ["Java", "Kotlin"] else "FFI"
+        from_: str = _id(ids, nodes, parts[0] + "\t" + parts[1])
+        to: str = _id(ids, nodes, parts[2] + "\t" + parts[3])
+        arcs.append("  " + from_ + " -. " + kind + " " + str(bridges[key]) + " .-> " + to)
+    most: int = len(arcs) + limit
+    for key in by_count(import_order, imports):
+        if len(arcs) >= most:
+            break
+        parts: list[str] = key.split("\t")
+        from_: str = _id(ids, nodes, parts[0] + "\t" + parts[1])
+        to: str = _id(ids, nodes, parts[2] + "\t" + parts[3])
+        arcs.append("  " + from_ + " -->|" + str(imports[key]) + "| " + to)
+    for number in range(min(len(view.trees), limit // 2 + 1)):
+        root: str = view.trees[number].root
+        label: str = view.trees[number].entry.kind + ": " + root[root.rfind("/") + 1:]
+        to: str = _id(ids, nodes, _node(view, root))
+        arcs.append("  e" + str(number) + "([\"" + label.replace("\"", "'") + "\"]) --> " + to)
+    if len(arcs) == 0:
+        return []
+    lines: list[str] = ["", "## Component graph", "", "```mermaid", "flowchart LR"]
+    languages: list[str] = []
+    for node in nodes:
+        language: str = node[:node.find("\t")]
+        if language not in languages:
+            languages.append(language)
+    for group in range(len(languages)):
+        lines.append("  subgraph g" + str(group) + "[\"" + languages[group] + "\"]")
+        for number in range(len(nodes)):
+            cut: int = nodes[number].find("\t")
+            if nodes[number][:cut] == languages[group]:
+                lines.append("    n" + str(number) + "[\"" + nodes[number][cut + 1:].replace("\"", "'") + "\"]")
+        lines.append("  end")
+    for arc in arcs:
+        lines.append(arc)
+    lines.append("```")
+    return lines

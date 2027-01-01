@@ -42,12 +42,19 @@ def words(text: str) -> set[str]:
     return result
 
 
+# Words that name other things too (`stack_argv`, design `ShapeTokens`): they only add to a hit.
+_WEAK: str = " args argv token session "
+
+
 def _hits(found: set[str], wanted: list[str]) -> int:
+    """How many whole words of `wanted` are in `found`; 0 when all of them are weak."""
     count: int = 0
+    strong: bool = False
     for word in wanted:
         if word in found or word + "s" in found:
             count += 1
-    return count
+            strong = strong or " " + word + " " not in _WEAK
+    return count if strong else 0
 
 
 def topic_rows(project: Project, facts: Facts, width: int) -> list[Row]:

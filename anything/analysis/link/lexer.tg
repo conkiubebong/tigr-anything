@@ -251,7 +251,7 @@ def scan_tokens(source: str, language: str, first_line: int) -> list[Token]:
             continue
         if _digit(char):
             end: int = cursor + 1
-            while end < size and (_word(chars[end]) or chars[end] == "."):
+            while end < size and (_word(chars[end]) or chars[end] == "." or (chars[end] == "'" and language == "c" and end + 1 < size and _word(chars[end + 1]))):
                 end += 1
             tokens.append(Token(NUMBER, _slice(chars, cursor, end), line))
             cursor = end

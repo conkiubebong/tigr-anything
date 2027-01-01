@@ -2,7 +2,7 @@
 
 from anything.analysis.link.client import client_links
 from anything.analysis.link.embed import go_embeds, rust_embeds
-from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, go_exports, java_natives, native_symbols
+from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, collect_natives, go_exports, native_symbols
 from anything.analysis.link.lexer import Token, scan_tokens
 from anything.analysis.link.model import LinkProject, LinkResult
 from anything.analysis.link.routes import go_routes, rust_routes
@@ -49,12 +49,10 @@ def analyze_links(project: LinkProject) -> LinkResult:
                 go_routes(result, path, tokens)
                 go_embeds(project, result, path, tokens)
                 go_exports(symbols, path, project.texts[path])
-        elif kind == "java":
-            declarations: list[Token] = scan_tokens(project.texts[path], "java", 1)
-            java_natives(methods, path, declarations)
+        elif kind in ["java", "kt", "kts"]:
+            collect_natives(methods, symbols, path, "java" if kind == "java" else "kotlin", project.texts[path])
         elif kind in ["c", "cc", "cpp", "cxx", "h", "hpp"]:
-            definitions: list[Token] = scan_tokens(project.texts[path], "c", 1)
-            native_symbols(symbols, path, definitions, False)
+            collect_natives(methods, symbols, path, "cpp", project.texts[path])
         elif kind in ["html", "htm", "svg"]:
             words: list[str] = []
             lines: list[int] = []
@@ -89,5 +87,5 @@ def wants_text(path: str) -> bool:
     """True when `analyze_links` reads the content of this path."""
     if path.endswith("manifest.json") or path.endswith(".min.js") or path.endswith(".min.css"):
         return path.endswith("manifest.json")
-    return extension(path) in ["rs", "go", "java", "c", "cc", "cpp", "cxx", "h", "hpp", "html", "htm", "svg", "css", "scss", "less",
+    return extension(path) in ["rs", "go", "java", "kt", "kts", "c", "cc", "cpp", "cxx", "h", "hpp", "html", "htm", "svg", "css", "scss", "less",
                                "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "webmanifest"]

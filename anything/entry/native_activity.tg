@@ -1,0 +1,113 @@
+"""The C or C++ file a NativeActivity starts: the manifest names a library, CMake names its
+sources, and one of them defines `android_main` or `ANativeActivity_onCreate`. Lexical: CMake
+variables other than the project name and the current folder are not followed."""
+
+from anything.analysis.clike.model import join_path
+from anything.entry.android_components import ClassFile
+
+
+def start_rank(lines: list[str]) -> int:
+    """2 when a file defines `android_main`, 1 for `ANativeActivity_onCreate`, else 0.
+    `lines` have no comments."""
+    rank: int = 0
+    for raw in lines:
+        line: str = raw.strip()
+        if line.endswith(";"):
+            continue
+        if "void android_main(" in line or "void android_main (" in line:
+            return 2
+        if "void ANativeActivity_onCreate(" in line:
+            rank = 1
+    return rank
+
+
+def _commands(raw: list[str]) -> list[str]:
+    """Every CMake command as its name followed by its arguments, tab separated."""
+    kept: list[str] = []
+    for line in raw:
+        cut: int = line.find("#")
+        kept.append(line[:cut] if cut >= 0 else line)
+    text: str = " ".join(kept).replace("\t", " ").replace("\r", " ")
+    result: list[str] = []
+    for piece in text.split(")"):
+        open: int = piece.find("(")
+        if open < 0:
+            continue
+        words: list[str] = [piece[:open].strip().lower()]
+        for word in piece[open + 1:].split(" "):
+            if word != "":
+                words.append(word.replace("\"", ""))
+        result.append("\t".join(words))
+    return result
+
+
+def cmake_sources(path: str, raw: list[str], library: str, sources: list[str]) -> bool:
+    """Fill `sources` with the files the `CMakeLists.txt` at `path` gives `library`; False
+    when it does not declare that library."""
+    folder: str = path[:path.rfind("/")] if "/" in path else ""
+    project: str = ""
+    declared: bool = False
+    for command in _commands(raw):
+        words: list[str] = command.split("\t")
+        if len(words) < 2:
+            continue
+        if words[0] == "project":
+            project = words[1]
+        if words[0] != "add_library" and words[0] != "target_sources":
+            continue
+        name: str = words[1].replace("${PROJECT_NAME}", project).replace("${CMAKE_PROJECT_NAME}", project)
+        if name != library:
+            continue
+        declared = declared or words[0] == "add_library"
+        for number in range(2, len(words)):
+            word: str = words[number].replace("${CMAKE_CURRENT_SOURCE_DIR}/", "").replace("${CMAKE_CURRENT_LIST_DIR}/", "")
+            if "." in word and "$" not in word:
+                sources.append(join_path(folder, word))
+    return declared
+
+
+def _best(starts: dict[str, int], below: str) -> str:
+    """The one start file below `below` with the highest rank, "" when two tie."""
+    found: str = ""
+    rank: int = 0
+    tied: bool = False
+    for path in starts:
+        if below != "" and not path.startswith(below + "/"):
+            continue
+        if starts[path] > rank:
+            rank = starts[path]
+            found = path
+            tied = False
+        elif starts[path] == rank:
+            tied = True
+    return "" if tied else found
+
+
+def native_target(manifest: str, library: str, cmakes: dict[str, list[str]], starts: dict[str, int]) -> ClassFile:
+    """The start file of `library`; `exact` when CMake lists it. `starts` maps each file that
+    defines a native start to its `start_rank`."""
+    paths: list[str] = []
+    for path in cmakes:
+        paths.append(path)
+    paths.sort()
+    for path in paths:
+        sources: list[str] = []
+        if not cmake_sources(path, cmakes[path], library, sources):
+            continue
+        listed: dict[str, int] = {}
+        for source in sources:
+            if source in starts:
+                listed[source] = starts[source]
+        direct: str = _best(listed, "")
+        if direct != "":
+            return ClassFile(direct, True)
+        folder: str = path[:path.rfind("/")] if "/" in path else ""
+        near: str = _best(starts, folder)
+        if near != "":
+            return ClassFile(near, False)
+    module: str = ""
+    at: int = ("/" + manifest).rfind("/src/")
+    if at > 0:
+        module = manifest[:at - 1]
+    guess: str = _best(starts, module)
+    return ClassFile(guess, False)

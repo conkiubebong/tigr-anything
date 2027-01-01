@@ -4,6 +4,10 @@ Needs the bare `scan_host` module: `--path anything/scan/windows` or `linux`."""
 
 from anything.scan.engine import scan_project
 from anything.scan.model import ScanFile, ScanInventory, ScanOptions
+from anything.analysis.link.ffi import NativeMethod, NativeSymbol, add_jni_edges, collect_natives
+from anything.analysis.link.model import LinkResult
+from anything.entry.android_components import ClassFile, Component, manifest_native_libraries
+from anything.entry.native_activity import native_target, start_rank
 from anything.entry.classify import entry_kind
 from anything.entry.compiled import compiled_start
 from anything.entry.deps import Deps, build_deps
@@ -47,6 +51,7 @@ class Project:
     deps: Deps
     entries: list[EntryPoint]
     unmapped: dict[str, list[str]]
+    ffi: list[str]
 
     def __init__(self, root: str) -> None:
         self.root = root
@@ -55,6 +60,7 @@ class Project:
         self.deps = Deps()
         self.entries = []
         self.unmapped = {}
+        self.ffi = []
 
 
 def _start_of(file: ScanFile, language: str, raw: list[str], lines: list[str]) -> list[Candidate]:
@@ -204,6 +210,27 @@ def _ordered(entries: list[EntryPoint]) -> list[EntryPoint]:
     return result
 
 
+def _native_starts(declared: list[EntryPoint], root: str, manifests: list[str], cmakes: dict[str, list[str]], starts: dict[str, int]) -> None:
+    """Point each NativeActivity at the C or C++ file that runs."""
+    for manifest in manifests:
+        raw: list[str] = raw_lines(root, manifest)
+        libraries: list[Component] = manifest_native_libraries(raw)
+        for library in libraries:
+            found: ClassFile = native_target(manifest, library.name, cmakes, starts)
+            if found.path == "":
+                continue
+            placed: bool = False
+            for entry in declared:
+                if entry.path == manifest and entry.target == "" and "NativeActivity" in entry.evidence:
+                    entry.target = found.path
+                    placed = True
+            if not placed:
+                text: str = clip(raw[library.line], 100)
+                item: EntryPoint = EntryPoint("app", manifest, library.line + 1, text, "high" if found.exact else "medium")
+                item.target = found.path
+                declared.append(item)
+
+
 def load_project(root: str) -> Project:
     """Scan `root`, read its code and manifests and find the entries. Raise ValueError when
     `root` is not a directory and FsError when it cannot be walked."""
@@ -227,6 +254,11 @@ def load_project(root: str) -> Project:
     declared: list[EntryPoint] = []
     links: list[str] = []
     roots: list[str] = []
+    methods: list[NativeMethod] = []
+    symbols: list[NativeSymbol] = []
+    manifests: list[str] = []
+    cmakes: dict[str, list[str]] = {}
+    starts: dict[str, int] = {}
     for file in kept:
         base: str = file.path[file.path.rfind("/") + 1:]
         if base == "package.json" or base.startswith("next.config."):
@@ -245,6 +277,14 @@ def load_project(root: str) -> Project:
                 continue
             lines: list[str] = masked(raw, language)
             project.sources[file.path] = describe(file.path, language, raw, lines)
+            if language == "java" or language == "kotlin" or language == "c" or language == "cpp":
+                text: str = "\n".join(raw)
+                if "native" in text or "external" in text or "Java_" in text or "RegisterNatives" in text:
+                    collect_natives(methods, symbols, file.path, language, text)
+                if (language == "c" or language == "cpp") and ("android_main" in text or "ANativeActivity_onCreate" in text):
+                    rank: int = start_rank(lines)
+                    if rank > 0:
+                        starts[file.path] = rank
             found: list[Candidate] = _start_of(file, language, raw, lines)
             role: str = role_of(file.path)
             if len(found) == 0 and role == "test" and runs_as_test(file.path):
@@ -269,10 +309,19 @@ def load_project(root: str) -> Project:
             if name.endswith("lock.json") or name.endswith(".lock"):
                 continue
             raw = raw_lines(project.root, file.path)
+            if name == "cmakelists.txt":
+                cmakes[file.path] = raw
+            elif name == "androidmanifest.xml":
+                manifests.append(file.path)
         if len(raw) > 0:
             more: list[EntryPoint] = manifest_entries(file.path, raw, all_files)
             for entry in more:
                 declared.append(entry)
+    _native_starts(declared, project.root, manifests, cmakes, starts)
+    bindings: LinkResult = LinkResult()
+    add_jni_edges(bindings, methods, symbols)
+    for edge in bindings.edges:
+        project.ffi.append(edge.source_path + "\t" + edge.target_path)
     project.deps = build_deps(project.root, kept)
     for link in links:
         cut: int = link.find("\t")

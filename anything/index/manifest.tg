@@ -1,9 +1,31 @@
 """`IMPORTS` edges from an AndroidManifest.xml to the classes it declares."""
 
 import fs
-from anything.entry.android_components import ClassFile, Component, class_file, manifest_components, manifest_package
+from anything.entry.android_components import ClassFile, Component, class_file, manifest_components, manifest_native_libraries, manifest_package
+from anything.entry.native_activity import native_target, start_rank
+from anything.entry.source import masked, raw_lines
 from anything.index.model import ProjectGraph
 from anything.scan.model import ScanInventory
+
+
+def _native_edges(graph: ProjectGraph, manifest: str, libraries: list[Component], cmakes: dict[str, list[str]], natives: list[str], starts: dict[str, int]) -> None:
+    """A NativeActivity manifest points at the file that defines the native start."""
+    if len(starts) == 0 and len(cmakes) == 0:
+        for path in natives:
+            if path.endswith(".txt"):
+                cmakes[path] = raw_lines(graph.root, path)
+                continue
+            raw: list[str] = raw_lines(graph.root, path)
+            text: str = " ".join(raw)
+            if "android_main" in text or "ANativeActivity_onCreate" in text:
+                lines: list[str] = masked(raw, "cpp")
+                rank: int = start_rank(lines)
+                if rank > 0:
+                    starts[path] = rank
+    for library in libraries:
+        found: ClassFile = native_target(manifest, library.name, cmakes, starts)
+        if found.path != "":
+            graph.add_edge("file:" + manifest, "file:" + found.path, "IMPORTS", "static" if found.exact else "inferred")
 
 
 def add_manifest_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
@@ -11,13 +33,18 @@ def add_manifest_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
     when the qualified class name matches a path and `inferred` when only its name does."""
     sources: set[str] = set()
     manifests: list[str] = []
+    natives: list[str] = []
     for file in inventory.files:
         if file.kind == "vendor" or file.kind == "build-output" or file.kind == "sensitive":
             continue
         if file.path.endswith(".kt") or file.path.endswith(".java"):
             sources.add(file.path)
+        elif file.note == "" and (file.language == "c" or file.language == "cpp" or file.path.lower().endswith("cmakelists.txt")):
+            natives.append(file.path)
         elif file.path[file.path.rfind("/") + 1:].lower() == "androidmanifest.xml" and file.note == "":
             manifests.append(file.path)
+    cmakes: dict[str, list[str]] = {}
+    starts: dict[str, int] = {}
     for manifest in manifests:
         raw: list[str] = []
         try:
@@ -30,6 +57,9 @@ def add_manifest_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
             graph.link_errors.append(manifest + ": " + str(error))
             continue
         package: str = manifest_package(raw)
+        libraries: list[Component] = manifest_native_libraries(raw)
+        if len(libraries) > 0:
+            _native_edges(graph, manifest, libraries, cmakes, natives, starts)
         components: list[Component] = manifest_components(raw)
         for item in components:
             found: ClassFile = class_file(manifest, package, item.target, sources)

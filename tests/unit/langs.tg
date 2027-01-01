@@ -265,6 +265,13 @@ def fails(source: str, language: str) -> bool:
     return False
 
 
+def separators() -> None:
+    """Digit separators open no character literal, in C++ and in C headers."""
+    for language in ["cpp", "c"]:
+        found: FileSymbols = read("constexpr auto n = 10'000ULL;\nint mask = 0x1'FF;\nint f() { return 1'000'000; }\nchar c = 'a';\n", language)
+        equal(outline(found), "function +f 3-3", language + " separators")
+
+
 def broken() -> None:
     check(fails("class A { void f() { ", "java"), "unbalanced")
     check(fails("var s = \"open", "dart"), "unterminated string")
@@ -287,6 +294,7 @@ def main() -> None:
     cs_imports()
     dart_imports()
     cpp_imports()
+    separators()
     for round in range(20):
         broken()
         cpp_imports()
