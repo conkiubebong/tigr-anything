@@ -1,0 +1,175 @@
+"""Cross-project links.
+
+daomai run --path . --path modules --path anything/scan/windows tests/unit/workspace.tg -- <work-dir>
+Use `anything/scan/linux` on Linux. `work-dir` must not exist; the test removes it.
+With `-- --report <root>...` it only prints the workspace JSON of those roots."""
+
+import sys
+from scan_host import create_dir_all, exists, remove_all, write_atomic
+from anything.wire.json_wire import framed_object, json_string, utf8_bytes
+from anything.workspace.address import parse_address, Address
+from anything.workspace.model import Workspace, WsLink
+from anything.workspace.report import workspace_json, workspace_text
+from anything.workspace.service import analyze_workspace
+from cli.commands.workspace_commands import workspace_command
+from mcp.tools.workspace import workspace_catalog, workspace_tool
+from tigr_json import JsonObject, parse_object
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        raise ValueError("FAILED: " + label)
+
+
+def put(path: str, text: str) -> None:
+    create_dir_all(path[:path.rfind("/")])
+    data: list[int] = utf8_bytes(text)
+    write_atomic(path, data)
+
+
+def linked(space: Workspace, source: str, line: int, target: str, port: int, confidence: str) -> bool:
+    for link in space.links:
+        left: str = space.projects[link.source.project].id + "/" + link.source.file
+        right: str = space.projects[link.target.project].id + "/" + link.target.file
+        if left == source and link.source.line == line and right == target and link.port == port:
+            if confidence == "" or link.confidence == confidence:
+                return True
+    return False
+
+
+def addresses() -> None:
+    found: Address = parse_address("http://127.0.0.1:15090/api/x?k=secret")
+    check(found.port == 15090 and found.path == "/api/x", "url")
+    found = parse_address("https://api.example.com:443/v1")
+    check(found.scheme == "none", "public host")
+    found = parse_address("0.0.0.0:18080")
+    check(found.scheme == "" and found.port == 18080, "host:port")
+    found = parse_address("a:1")
+    check(found.scheme == "none", "not an address")
+
+
+_SERVER_RS: str = """const DEFAULT_PEER: &str = "http://127.0.0.1:15999";
+
+fn env_u16(k: &str, d: u16) -> u16 { d }
+
+async fn run() {
+    let https = env_u16("APP_HTTPS", 19999);
+    let addr = SocketAddr::from(([0, 0, 0, 0], https));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let probe = std::net::TcpListener::bind("0.0.0.0:17777").is_err();
+    let next = addr.port().checked_add(1);
+    let app = Router::new()
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}/shell", post(shell));
+    axum::serve(listener, app).await?;
+    let base = std::env::var("PEER_URL").unwrap_or_else(|_| DEFAULT_PEER.to_string());
+    client.get(format!("{}/api/flows", base)).send().await;
+}
+
+#[cfg(test)]
+mod tests {
+    fn t() { TcpListener::bind("127.0.0.1:16666"); }
+}
+"""
+
+_FLOW_PY: str = """# connect("127.0.0.1:11111")
+import os
+GATEWAY = os.getenv("GATEWAY_URL", "https://127.0.0.1:19999")
+PORT = int(os.getenv("FLOW_PORT", "15999"))
+
+
+@app.get("/api/flows")
+def flows():
+    return requests.get(f"{GATEWAY}/api/devices")
+
+
+def main():
+    HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+"""
+
+_UI_TS: str = """const socket = new WebSocket("ws://localhost:15999/ws/events");
+fetch("/api/devices");
+fetch("https://cdn.example.com/lib.js");
+"""
+
+_ONE_GO: str = """package main
+
+func main() {
+	http.HandleFunc("/api/ping-me", ping)
+	go http.ListenAndServe(":8080", nil)
+	net.Dial("udp", "127.0.0.1:14444")
+}
+"""
+
+
+def two_projects(work: str) -> None:
+    gate: str = work + "/gate"
+    flow: str = work + "/flow"
+    put(gate + "/server/main.rs", _SERVER_RS)
+    put(gate + "/web/src/app.ts", _UI_TS)
+    put(gate + "/web/vite.config.ts", "const gw = process.env.GW ?? \"http://127.0.0.1:19999\";\nexport default { server: { port: 5173, proxy: {\n  \"/api\": gw,\n} } };\n")
+    put(gate + "/.env", "SECRET_PORT=12345\n")
+    put(gate + "/secrets/.env.example", "HIDDEN_PORT=12346\n")
+    put(gate + "/.env.example", "ADMIN_PORT=12347\nAPI_TOKEN=do-not-print\n")
+    put(flow + "/app.py", _FLOW_PY)
+    put(flow + "/docker-compose.yml", "services:\n  a:\n    ports:\n      - \"13333:80\"\n      - 13334:53/udp\n    environment:\n      - PEER=http://gate:19999\n")
+    roots: list[str] = [gate, flow]
+    space: Workspace = analyze_workspace(roots)
+    text: str = workspace_json(space)
+    framed_object(text)
+    for absent in ["12345", "12346", "do-not-print", "16666", "17777", "11111", "cdn.example", "verified\""]:
+        check(text.find(absent) < 0, "leaked " + absent + ": " + text)
+    check(text.find("\"port\":12347") >= 0, "env template: " + text)
+    check(text.find("\"port\":13333") >= 0 and text.find("\"protocol\":\"udp\",\"port\":13334") >= 0, "compose")
+    shown: str = workspace_text(space, 100)
+    check(linked(space, "gate/server/main.rs", 1, "flow/app.py", 15999, "inferred"), "rust default to python port: " + shown)
+    check(linked(space, "gate/server/main.rs", 16, "flow/app.py", 15999, "inferred"), "rust call to python route: " + shown)
+    check(linked(space, "flow/app.py", 9, "gate/server/main.rs", 19999, "inferred"), "python call to rust route: " + shown)
+    check(linked(space, "flow/app.py", 3, "gate/server/main.rs", 19999, "inferred"), "python default to rust port: " + shown)
+    check(linked(space, "gate/web/src/app.ts", 2, "gate/server/main.rs", 19999, "inferred"), "web to own server: " + shown)
+    check(linked(space, "gate/web/vite.config.ts", 3, "gate/server/main.rs", 19999, ""), "vite proxy: " + shown)
+    check(linked(space, "gate/web/src/app.ts", 1, "flow/app.py", 15999, ""), "websocket port: " + shown)
+    check(linked(space, "flow/docker-compose.yml", 7, "gate/server/main.rs", 19999, ""), "compose env: " + shown)
+    again: Workspace = analyze_workspace(roots)
+    repeated: str = workspace_json(again)
+    check(repeated == text, "not deterministic")
+    args: JsonObject = parse_object("{\"roots\":[" + json_string(gate) + "," + json_string(flow) + "]}", 65536)
+    told: str = workspace_tool(args)
+    check(told == text, "mcp tool")
+    catalog: str = workspace_catalog()
+    framed_object(catalog)
+
+
+def common_ports(work: str) -> None:
+    one: str = work + "/one"
+    two: str = work + "/two"
+    put(one + "/main.go", _ONE_GO)
+    put(two + "/client.tg", "def main() -> None:\n    ask(\"http://localhost:8080\")\n    server: int = ns_listen(127, 0, 0, 1, 14444)\n")
+    roots: list[str] = [one, two]
+    space: Workspace = analyze_workspace(roots)
+    shown: str = workspace_text(space, 100)
+    check(linked(space, "two/client.tg", 2, "one/main.go", 8080, "inferred"), "common port is inferred: " + shown)
+    # a UDP dial does not reach a TCP listener
+    check(len(space.links) == 1, "only one link: " + shown)
+
+
+def main() -> None:
+    if len(sys.argv) > 2 and sys.argv[1] == "--report":
+        roots: list[str] = []
+        for number in range(2, len(sys.argv)):
+            roots.append(sys.argv[number])
+        workspace_command(roots)
+        return
+    work: str = sys.argv[1].replace("\\", "/")
+    check(not exists(work), "work directory exists")
+    addresses()
+    two_projects(work)
+    common_ports(work)
+    empty: list[str] = []
+    status: int = workspace_command(empty)
+    check(status == 2, "usage status")
+    remove_all(work)
+    print("workspace tests passed")
+
+
+main()

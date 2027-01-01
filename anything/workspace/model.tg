@@ -1,0 +1,77 @@
+"""Records of a workspace. Pure data with no file access."""
+
+WORKSPACE_SCHEMA: str = "tigr-anything/workspace@1"
+
+
+class WsProject:
+    id: str
+    name: str
+    root: str
+
+    def __init__(self, id: str, name: str, root: str) -> None:
+        self.id = id
+        self.name = name
+        self.root = root
+
+
+class WsEndpoint:
+    """`project` is an index into the project list. `origin` says how it was found: `socket`,
+    `config`, `route`, `url` (a literal or default URL) or `call` (a request to a path)."""
+    project: int
+    file: str
+    line: int
+    kind: str
+    protocol: str
+    port: int
+    path: str
+    confidence: str
+    origin: str
+
+    def __init__(self, project: int, file: str, line: int, kind: str, protocol: str, port: int, path: str, confidence: str, origin: str) -> None:
+        self.project = project
+        self.file = file
+        self.line = line
+        self.kind = kind
+        self.protocol = protocol
+        self.port = port
+        self.path = path
+        self.confidence = confidence
+        self.origin = origin
+
+
+class WsLink:
+    """`source` is the connecting side, `target` the listening side."""
+    source: WsEndpoint
+    target: WsEndpoint
+    protocol: str
+    port: int
+    path: str
+    confidence: str
+
+    def __init__(self, source: WsEndpoint, target: WsEndpoint, protocol: str, port: int, path: str, confidence: str) -> None:
+        self.source = source
+        self.target = target
+        self.protocol = protocol
+        self.port = port
+        self.path = path
+        self.confidence = confidence
+
+
+class Workspace:
+    projects: list[WsProject]
+    endpoints: list[WsEndpoint]
+    links: list[WsLink]
+    seen: set[str]
+
+    def __init__(self) -> None:
+        self.projects = []
+        self.endpoints = []
+        self.links = []
+        self.seen = set()
+
+    def add(self, endpoint: WsEndpoint) -> None:
+        """Keep one endpoint per place, kind, port and path."""
+        key: str = str(endpoint.project) + "\n" + endpoint.file + "\n" + str(endpoint.line) + "\n" + endpoint.kind + "\n" + str(endpoint.port) + "\n" + endpoint.path
+        if key not in self.seen:
+            self.seen.add(key)
+            self.endpoints.append(endpoint)

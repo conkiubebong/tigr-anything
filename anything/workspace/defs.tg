@@ -1,0 +1,229 @@
+"""Where a name gets its port: constants, variables, struct fields and environment defaults."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, TEMPLATE, PUNCT, NUMBER, closing, is_ident, is_punct, is_string
+from anything.workspace.address import Address, parse_address, port_number
+
+_KEYWORDS: list[str] = ["let", "mut", "const", "var", "if", "else", "match", "return", "await", "new", "None", "Some", "Ok", "Err", "self", "this", "true", "false", "True", "False", "null", "nil", "and", "or", "not", "in", "is", "str", "int", "String", "process", "env", "std", "os", "move", "async"]
+
+
+class Def:
+    file: str
+    line: int
+    port: int
+    scheme: str
+    refs: list[str]
+
+    def __init__(self, file: str, line: int, port: int, scheme: str, refs: list[str]) -> None:
+        self.file = file
+        self.line = line
+        self.port = port
+        self.scheme = scheme
+        self.refs = refs
+
+
+class Value:
+    """What an expression resolves to. `port` is -1 when unknown, `direct` when a literal at
+    the place itself gave it."""
+    port: int
+    scheme: str
+    direct: bool
+
+    def __init__(self, port: int, scheme: str, direct: bool) -> None:
+        self.port = port
+        self.scheme = scheme
+        self.direct = direct
+
+
+class Defs:
+    """Definitions of one project by name."""
+    table: dict[str, list[Def]]
+
+    def __init__(self) -> None:
+        self.table = {}
+
+    def add(self, name: str, item: Def) -> None:
+        if item.port < 0 and len(item.refs) == 0:
+            return
+        if name not in self.table:
+            empty: list[Def] = []
+            self.table[name] = empty
+        self.table[name].append(item)
+
+
+def _port_like(name: str) -> bool:
+    lowered: str = name.lower()
+    if lowered in ["web", "quic", "http", "https", "ws", "rpc", "default"]:
+        return True
+    return lowered.find("port") >= 0 or lowered.find("addr") >= 0 or lowered.find("listen") >= 0
+
+
+def _env_call(name: str) -> bool:
+    lowered: str = name.lower()
+    return lowered.startswith("env") or lowered in ["getenv", "var", "getint", "int"] or lowered.startswith("unwrap_or")
+
+
+def expression_end(tokens: list[Token], start: int, lines: bool) -> int:
+    """Index after the expression at `start`: a top-level `,` `;` or closing bracket, or, when
+    `lines`, the end of its line."""
+    depth: int = 0
+    last: int = min(len(tokens), start + 120)
+    for number in range(start, last):
+        if lines and depth == 0 and number > start and tokens[number].line != tokens[number - 1].line:
+            previous: str = tokens[number - 1].text
+            if previous not in ["=", "+", "??", "?", ".", "|", "&"] and not is_punct(tokens, number, "."):
+                return number
+        if tokens[number].kind != PUNCT:
+            continue
+        text: str = tokens[number].text
+        if text == "(" or text == "[" or text == "{":
+            depth += 1
+        elif text == ")" or text == "]" or text == "}":
+            if depth == 0:
+                return number
+            depth -= 1
+        elif depth == 0 and (text == "," or text == ";"):
+            return number
+    return last
+
+
+def read_value(tokens: list[Token], start: int, end: int, name: str, line: int, file: str) -> Def:
+    """The port literal of a right hand side and the names it may come from."""
+    port: int = -1
+    scheme: str = ""
+    number_port: int = -1
+    env: bool = False
+    refs: list[str] = []
+    brackets: int = 0
+    for number in range(start, end):
+        token: Token = tokens[number]
+        if token.kind == PUNCT:
+            if token.text == "[":
+                brackets += 1
+            elif token.text == "]":
+                brackets -= 1
+            elif (token.text == "+" or token.text == "-" or token.text == "*") and number + 1 < end and tokens[number + 1].kind == NUMBER:
+                # a computed port: do not guess it
+                none: list[str] = []
+                return Def(file, line, -1, "", none)
+        elif token.kind == STRING or token.kind == TEMPLATE:
+            found: Address = parse_address(token.text)
+            if found.scheme != "none":
+                if scheme == "" and port < 0:
+                    scheme = found.scheme
+                    if found.port > 0:
+                        port = found.port
+            elif number_port < 0 and port_number(token.text) >= 80:
+                number_port = port_number(token.text)
+        elif token.kind == NUMBER:
+            value: int = port_number(token.text)
+            if brackets == 0 and value >= 80 and number_port < 0:
+                number_port = value
+        elif token.kind == IDENT:
+            if is_punct(tokens, number + 1, "("):
+                if token.text in ["checked_add", "wrapping_add", "saturating_add"]:
+                    none: list[str] = []
+                    return Def(file, line, -1, "", none)
+                env = env or _env_call(token.text)
+            elif not is_punct(tokens, number + 1, "::") and not is_punct(tokens, number + 1, ".") and token.text not in _KEYWORDS and token.text != name:
+                refs.append(token.text)
+    if port < 0 and number_port >= 0 and (env or _port_like(name)):
+        port = number_port
+    return Def(file, line, port, scheme, refs)
+
+
+def _assigned(tokens: list[Token], number: int) -> int:
+    """Start of the value given to the name at `number`, or -1."""
+    follow: int = number + 1
+    if is_punct(tokens, follow, "="):
+        return follow + 1
+    if not is_punct(tokens, follow, ":"):
+        return -1
+    if is_punct(tokens, follow + 1, "="):
+        return follow + 2
+    # `name: Type = value`, else a struct field or object property `name: value`
+    depth: int = 0
+    for cursor in range(follow + 1, min(len(tokens), follow + 14)):
+        if tokens[cursor].line != tokens[number].line:
+            break
+        if is_punct(tokens, cursor, "(") or is_punct(tokens, cursor, "{"):
+            depth += 1
+        elif is_punct(tokens, cursor, ")") or is_punct(tokens, cursor, "}"):
+            depth -= 1
+        elif depth == 0 and is_punct(tokens, cursor, "="):
+            return cursor + 1
+        elif depth == 0 and (is_punct(tokens, cursor, ",") or is_punct(tokens, cursor, ";")):
+            break
+    return follow + 1
+
+
+def collect_defs(defs: Defs, file: str, language: str, tokens: list[Token]) -> None:
+    lines: bool = language != "rust"
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if token.kind != IDENT:
+            continue
+        if token.text == "add_argument" and is_punct(tokens, number + 1, "(") and is_string(tokens, number + 2):
+            option: str = tokens[number + 2].text.replace("-", "")
+            limit: int = closing(tokens, number + 1)
+            for cursor in range(number + 3, limit):
+                if is_ident(tokens, cursor, "default") and is_punct(tokens, cursor + 1, "="):
+                    stop: int = expression_end(tokens, cursor + 2, False)
+                    defs.add(option, read_value(tokens, cursor + 2, stop, option, token.line, file))
+            continue
+        start: int = _assigned(tokens, number)
+        if start < 0 or start >= len(tokens):
+            continue
+        end: int = expression_end(tokens, start, lines)
+        defs.add(token.text, read_value(tokens, start, end, token.text, token.line, file))
+
+
+def _resolve_def(defs: Defs, item: Def, depth: int) -> Value:
+    if item.port >= 0:
+        return Value(item.port, item.scheme, False)
+    if depth < 4:
+        for ref in item.refs:
+            found: Value = resolve_name(defs, ref, item.file, item.line, depth + 1)
+            if found.port >= 0:
+                return Value(found.port, item.scheme if item.scheme != "" else found.scheme, False)
+    return Value(-1, item.scheme, False)
+
+
+def resolve_name(defs: Defs, name: str, file: str, line: int, depth: int) -> Value:
+    """The nearest earlier definition in the same file, then later ones, then a value that every
+    definition elsewhere agrees on (only for names specific enough to be shared)."""
+    unknown: Value = Value(-1, "", False)
+    if name not in defs.table:
+        return unknown
+    items: list[Def] = defs.table[name]
+    before: list[int] = []
+    after: list[int] = []
+    for index in range(len(items)):
+        if items[index].file == file:
+            if items[index].line <= line:
+                before.append(index)
+            else:
+                after.append(index)
+    position: int = len(before) - 1
+    while position >= 0:
+        found: Value = _resolve_def(defs, items[before[position]], depth)
+        if found.port >= 0:
+            return found
+        position -= 1
+    for index in after:
+        found: Value = _resolve_def(defs, items[index], depth)
+        if found.port >= 0:
+            return found
+    # a bare word such as `target` is usually a local or a parameter, not a shared setting
+    if name.find("_") < 0:
+        return unknown
+    agreed: Value = unknown
+    for item in items:
+        if item.file == file:
+            continue
+        found: Value = _resolve_def(defs, item, depth)
+        if found.port < 0:
+            continue
+        if agreed.port >= 0 and agreed.port != found.port:
+            return unknown
+        agreed = found
+    return agreed

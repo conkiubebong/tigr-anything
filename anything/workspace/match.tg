@@ -1,0 +1,206 @@
+"""Pair each connecting endpoint with the listeners and routes it can reach."""
+
+from anything.workspace.model import Workspace, WsEndpoint, WsLink
+
+_COMMON: list[int] = [80, 443, 3000, 3001, 3306, 4000, 5000, 5173, 5432, 6379, 8000, 8008, 8080, 8081, 8443, 8888, 9000, 11434, 27017]
+_GENERIC: list[str] = ["/health", "/api/health", "/api/version", "/api/me", "/api/login", "/api/auth/login", "/api/status", "/status", "/ping"]
+
+
+class _Index:
+    listeners: list[WsEndpoint]
+    routes: list[WsEndpoint]
+    # project to the ports its web servers listen on
+    served: dict[int, list[int]]
+    # the subset bound by a server call, not merely named in configuration
+    bound: dict[int, list[int]]
+    # project, and project plus file, to the ports its URLs point at
+    upstream: dict[str, list[int]]
+
+    def __init__(self) -> None:
+        self.listeners = []
+        self.routes = []
+        self.served = {}
+        self.bound = {}
+        self.upstream = {}
+
+
+def _note(table: dict[str, list[int]], key: str, port: int) -> None:
+    if key not in table:
+        empty: list[int] = []
+        table[key] = empty
+    if port not in table[key]:
+        table[key].append(port)
+
+
+def _index(space: Workspace) -> _Index:
+    index: _Index = _Index()
+    for item in space.endpoints:
+        if item.kind == "listen" and item.origin == "route":
+            index.routes.append(item)
+        elif item.kind == "listen" and item.port > 0:
+            index.listeners.append(item)
+            # the Vite dev server does not serve the project's own routes
+            if item.protocol != "udp" and item.file.find("vite.config.") < 0:
+                if item.project not in index.served:
+                    empty: list[int] = []
+                    index.served[item.project] = empty
+                if item.port not in index.served[item.project]:
+                    index.served[item.project].append(item.port)
+                if item.origin == "socket":
+                    if item.project not in index.bound:
+                        none: list[int] = []
+                        index.bound[item.project] = none
+                    if item.port not in index.bound[item.project]:
+                        index.bound[item.project].append(item.port)
+        elif item.kind == "connect" and item.port > 0 and item.origin == "url":
+            _note(index.upstream, str(item.project), item.port)
+            _note(index.upstream, str(item.project) + "\n" + item.file, item.port)
+    return index
+
+
+def _compatible(connect: str, listen: str) -> bool:
+    if listen == "udp":
+        return connect == "udp" or connect == "unknown"
+    return connect != "udp" or listen == "unknown"
+
+
+def _protocol(connect: str, listen: str) -> str:
+    if connect == "ws" or listen == "ws":
+        return "ws"
+    if connect == "http" or listen == "http":
+        return "http"
+    return listen if listen != "unknown" else connect
+
+
+def _same_place(a: WsEndpoint, b: WsEndpoint) -> bool:
+    return a.project == b.project and a.file == b.file
+
+
+def _score(route: str, path: str) -> int:
+    """-1 for no match. Literal segments outrank parameters, which outrank a wildcard."""
+    wanted: list[str] = route.split("/")
+    got: list[str] = path.split("/")
+    score: int = 10000
+    for number in range(len(wanted)):
+        segment: str = wanted[number]
+        if segment.startswith("*") or segment.startswith("{*"):
+            return score - 5000 if number <= len(got) else -1
+        if number >= len(got):
+            return -1
+        if segment == got[number]:
+            score += 10
+        elif (segment.startswith(":") or segment.startswith("{") or segment.startswith("<")) and got[number] != "":
+            score += 1
+        else:
+            return -1
+    return score if len(wanted) == len(got) else -1
+
+
+def _best_routes(index: _Index, source: WsEndpoint) -> dict[int, WsEndpoint]:
+    """The best matching route of every project."""
+    best: dict[int, WsEndpoint] = {}
+    scores: dict[int, int] = {}
+    for route in index.routes:
+        if _same_place(source, route):
+            continue
+        score: int = _score(route.path, source.path)
+        if score < 0:
+            continue
+        if route.project not in scores or score > scores[route.project]:
+            scores[route.project] = score
+            best[route.project] = route
+    return best
+
+
+def _serves(index: _Index, project: int, ports: list[int]) -> int:
+    """The first of `ports` that the project serves, or 0."""
+    if project in index.served:
+        for port in ports:
+            if port in index.served[project]:
+                return port
+    return 0
+
+
+def _only_port(index: _Index, project: int) -> int:
+    if project in index.bound:
+        return index.bound[project][0] if len(index.bound[project]) == 1 else 0
+    if project in index.served and len(index.served[project]) == 1:
+        return index.served[project][0]
+    return 0
+
+
+def _link(space: Workspace, source: WsEndpoint, target: WsEndpoint, port: int, path: str, confidence: str) -> None:
+    key: str = "link\n" + str(source.project) + "\n" + source.file + "\n" + str(source.line) + "\n" + str(target.project) + "\n" + target.file + "\n" + str(target.line)
+    if key in space.seen:
+        return
+    space.seen.add(key)
+    space.links.append(WsLink(source, target, _protocol(source.protocol, target.protocol), port, path, confidence))
+
+
+def _by_route(space: Workspace, index: _Index, source: WsEndpoint) -> bool:
+    best: dict[int, WsEndpoint] = _best_routes(index, source)
+    chosen: list[int] = []
+    ports: list[int] = []
+    if source.port > 0:
+        wanted: list[int] = [source.port]
+        for project in best:
+            if _serves(index, project, wanted) > 0:
+                chosen.append(project)
+                ports.append(source.port)
+    else:
+        key: str = str(source.project) + "\n" + source.file
+        upstream: list[int] = []
+        if key in index.upstream:
+            upstream = index.upstream[key]
+        elif str(source.project) in index.upstream:
+            upstream = index.upstream[str(source.project)]
+        script: bool = source.file.endswith(".ts") or source.file.endswith(".tsx") or source.file.endswith(".js") or source.file.endswith(".jsx")
+        if script and source.project in best:
+            chosen.append(source.project)
+            ports.append(_only_port(index, source.project))
+        else:
+            for project in best:
+                shared: int = _serves(index, project, upstream)
+                if shared > 0 and project != source.project:
+                    chosen.append(project)
+                    ports.append(shared)
+        if len(chosen) == 0 and source.path not in _GENERIC:
+            if source.project in best:
+                chosen.append(source.project)
+                ports.append(_only_port(index, source.project))
+            elif len(best) == 1:
+                for project in best:
+                    chosen.append(project)
+                    ports.append(_only_port(index, project))
+    for number in range(len(chosen)):
+        target: WsEndpoint = best[chosen[number]]
+        exact: bool = source.confidence == "static" and target.confidence == "static" and source.port > 0 and source.port not in _COMMON and len(chosen) == 1
+        _link(space, source, target, ports[number], source.path, "static" if exact else "inferred")
+    return len(chosen) > 0
+
+
+def _by_port(space: Workspace, index: _Index, source: WsEndpoint) -> None:
+    targets: list[WsEndpoint] = []
+    projects: set[int] = set()
+    for item in index.listeners:
+        if item.port == source.port and not _same_place(source, item) and _compatible(source.protocol, item.protocol):
+            targets.append(item)
+            projects.add(item.project)
+    for target in targets:
+        exact: bool = source.confidence == "static" and target.confidence == "static" and source.port not in _COMMON and len(projects) == 1
+        _link(space, source, target, source.port, source.path, "static" if exact else "inferred")
+
+
+def match_workspace(space: Workspace) -> None:
+    """Give every route its project's port when that is unambiguous, then make the links."""
+    index: _Index = _index(space)
+    for item in space.endpoints:
+        if item.kind != "connect":
+            continue
+        routed: bool = False
+        if item.path != "":
+            routed = _by_route(space, index, item)
+        if not routed and item.port > 0:
+            _by_port(space, index, item)
+    for route in index.routes:
+        route.port = _only_port(index, route.project)

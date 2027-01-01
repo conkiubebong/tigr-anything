@@ -1,0 +1,145 @@
+"""Ports named in configuration: environment templates, JSON/TOML/YAML, compose files and the
+Vite dev server. Only ports and paths are kept; values are never reported."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, closing, is_ident, is_punct, is_string, argument_end
+from anything.workspace.address import Address, parse_address, port_number, protocol_of
+from anything.workspace.defs import Def, Defs, Value
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.sockets import evaluate_address
+from anything.workspace.source import SourceFile, env_template
+
+
+def _bare(value: str) -> str:
+    text: str = value.strip()
+    while text.endswith(","):
+        text = text[:len(text) - 1].strip()
+    if len(text) > 1 and (text[0] == '"' or text[0] == "'"):
+        end: int = text.find(text[0], 1)
+        if end > 0:
+            return text[1:end]
+    cut: int = text.find(" #")
+    return text[:cut].strip() if cut >= 0 else text
+
+
+def _pair(line: str) -> list[str]:
+    """Key and value of one `key=value`, `"key": value` or `key: value` line, or nothing."""
+    empty: list[str] = []
+    text: str = line.strip()
+    if text.startswith("- "):
+        text = text[2:].strip()
+    if text.startswith("export "):
+        text = text[7:]
+    if text == "" or text.startswith("#") or text.startswith("//"):
+        return empty
+    at: int = -1
+    for number in range(len(text)):
+        if text[number] == "=" or text[number] == ":":
+            at = number
+            break
+    if at <= 0:
+        return empty
+    key: str = _bare(text[:at])
+    if key.find(" ") >= 0:
+        return empty
+    return [key, _bare(text[at + 1:])]
+
+
+def _port_kind(key: str) -> str:
+    """`listen`, `connect` or "" for the meaning of a port key."""
+    lowered: str = key.lower()
+    words: list[str] = lowered.replace("-", "_").replace(".", "_").split("_")
+    named: bool = lowered.endswith("port") or lowered in ["listen", "bind"] or "port" in words or "listen" in words
+    if not named or lowered.endswith("report") or lowered.endswith("import") or lowered.endswith("export") or lowered.endswith("support") or lowered.endswith("transport"):
+        return ""
+    for remote in ["db", "redis", "postgres", "mysql", "mongo", "smtp", "remote", "upstream", "target", "database"]:
+        if lowered.find(remote) >= 0:
+            return "connect"
+    return "listen"
+
+
+def _compose_port(value: str) -> int:
+    """The published port of `8080:80` or `127.0.0.1:8080:80`."""
+    parts: list[str] = value.split("/")[0].split(":")
+    if len(parts) < 2:
+        return -1
+    host: str = parts[len(parts) - 2]
+    if host.startswith("${") or host.endswith("}"):
+        host = host[host.find("-") + 1:].replace("}", "")
+    return port_number(host)
+
+
+def config_endpoints(space: Workspace, defs: Defs, project: int, source: SourceFile) -> None:
+    compose: bool = source.name.startswith("docker-compose") or source.name.startswith("compose.")
+    template: bool = env_template(source.path)
+    ports_indent: int = -1
+    lines: list[str] = source.text.split("\n")
+    for index in range(len(lines)):
+        line: str = lines[index].replace("\r", "")
+        stripped: str = line.strip()
+        indent: int = len(line) - len(line.lstrip())
+        number: int = index + 1
+        if compose:
+            if stripped == "ports:":
+                ports_indent = indent
+                continue
+            if ports_indent >= 0:
+                if stripped.startswith("- ") and indent >= ports_indent:
+                    item: str = _bare(stripped[2:])
+                    published: int = _compose_port(item)
+                    if published > 0:
+                        protocol: str = "udp" if item.endswith("/udp") else "tcp"
+                        space.add(WsEndpoint(project, source.path, number, "listen", protocol, published, "", "static", "config"))
+                    continue
+                if stripped != "":
+                    ports_indent = -1
+        pair: list[str] = _pair(line)
+        if len(pair) != 2 or pair[1] == "":
+            continue
+        key: str = pair[0]
+        value: str = pair[1]
+        address: Address = parse_address(value)
+        if address.scheme != "none" and address.scheme != "":
+            lowered: str = key.lower()
+            if lowered.find("origin") < 0 and lowered.find("cors") < 0:
+                space.add(WsEndpoint(project, source.path, number, "connect", protocol_of(address.scheme), address.port, address.path, "inferred", "url"))
+            if template:
+                refs: list[str] = []
+                defs.add(key, Def(source.path, number, address.port, address.scheme, refs))
+            continue
+        kind: str = _port_kind(key)
+        port: int = port_number(value)
+        if port < 0 and address.scheme == "":
+            port = address.port
+        if kind != "" and port >= 80:
+            space.add(WsEndpoint(project, source.path, number, kind, "unknown", port, "", "inferred", "config"))
+            if template:
+                refs: list[str] = []
+                defs.add(key, Def(source.path, number, port, "", refs))
+
+
+def vite_endpoints(space: Workspace, defs: Defs, project: int, source: SourceFile) -> None:
+    """`server.port` listens; every `proxy` entry connects."""
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if is_ident(tokens, number, "port") and is_punct(tokens, number + 1, ":"):
+            value: Value = evaluate_address(defs, source.path, tokens, number + 2, argument_end(tokens, number + 2))
+            if value.port > 0:
+                space.add(WsEndpoint(project, source.path, tokens[number].line, "listen", "http", value.port, "", "static" if value.direct else "inferred", "config"))
+        if not (is_ident(tokens, number, "proxy") and is_punct(tokens, number + 1, ":") and is_punct(tokens, number + 2, "{")):
+            continue
+        limit: int = closing(tokens, number + 2)
+        cursor: int = number + 3
+        while cursor < limit:
+            end: int = argument_end(tokens, cursor)
+            if is_string(tokens, cursor) and is_punct(tokens, cursor + 1, ":"):
+                start: int = cursor + 2
+                for inner in range(start, end):
+                    if is_ident(tokens, inner, "target") and is_punct(tokens, inner + 1, ":"):
+                        start = inner + 2
+                        break
+                found: Value = evaluate_address(defs, source.path, tokens, start, argument_end(tokens, start))
+                path: str = tokens[cursor].text
+                if found.port > 0 and path.startswith("/"):
+                    protocol: str = "ws" if path.startswith("/ws") else "http"
+                    space.add(WsEndpoint(project, source.path, tokens[cursor].line, "connect", protocol, found.port, path, "static" if found.direct else "inferred", "url"))
+            cursor = end + 1

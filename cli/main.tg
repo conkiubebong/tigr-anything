@@ -8,6 +8,7 @@ from cli.commands.symbol_commands import SYMBOL_USAGE, symbol_command
 from cli.commands.simulate_commands import SIMULATE_USAGE, simulate_command
 from cli.commands.port_commands import PORT_USAGE, port_command, registry_command
 from cli.commands.card_commands import CARD_USAGE, card_command
+from cli.commands.workspace_commands import WORKSPACE_USAGE, workspace_command
 from cli.commands.entry_commands import ENTRIES_USAGE, MAP_USAGE, entries_command, map_command
 from cli.commands.portplan_commands import PORTPLAN_USAGE, portplan_command
 
@@ -35,6 +36,9 @@ def main(args: list[str]) -> int:
     if len(args) > 0 and args[0] == "card":
         rest: list[str] = args[1:]
         return card_command(rest)
+    if len(args) > 0 and args[0] == "workspace":
+        rest: list[str] = args[1:]
+        return workspace_command(rest)
     if len(args) > 0 and args[0] == "entries":
         rest: list[str] = args[1:]
         return entries_command(rest)
@@ -52,6 +56,7 @@ def main(args: list[str]) -> int:
         print(SIMULATE_USAGE)
         print(PORT_USAGE)
         print(CARD_USAGE)
+        print(WORKSPACE_USAGE)
         print(ENTRIES_USAGE)
         print(MAP_USAGE)
         print(PORTPLAN_USAGE)
@@ -60,7 +65,7 @@ def main(args: list[str]) -> int:
 
 def _run() -> int:
     # Name the argument list: DaoMai 0.2.71 never frees it when it is passed to main() as a temporary.
-    args: list[str] = cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "scan", "graph", "symbols", "simulate", "registry", "port", "card", "entries", "map", "port-plan"])
+    args: list[str] = cli_arguments(sys.argv, ["analyze-rust", "analyze-python", "analyze-go", "diff", "diff-http", "diff-library", "scan", "graph", "symbols", "simulate", "registry", "port", "card", "entries", "map", "port-plan", "workspace"])
     return main(args)
 
 

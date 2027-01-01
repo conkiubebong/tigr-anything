@@ -1,0 +1,70 @@
+"""Analyze one or more project roots together. No project code is executed."""
+
+from scan_host import absolute, is_dir
+from anything.workspace.config import config_endpoints, vite_endpoints
+from anything.workspace.defs import Defs, collect_defs
+from anything.workspace.match import match_workspace
+from anything.workspace.model import Workspace, WsProject
+from anything.workspace.sockets import socket_endpoints
+from anything.workspace.source import SourceFile, load_sources
+from anything.workspace.web import route_endpoints, request_endpoints
+
+MAX_ROOTS: int = 16
+
+
+def _identifier(space: Workspace, name: str) -> str:
+    taken: set[str] = set()
+    for project in space.projects:
+        taken.add(project.id)
+    candidate: str = name
+    number: int = 2
+    while candidate in taken:
+        candidate = name + "-" + str(number)
+        number += 1
+    return candidate
+
+
+def _project(space: Workspace, number: int, root: str) -> None:
+    sources: list[SourceFile] = load_sources(root)
+    defs: Defs = Defs()
+    # configuration first: environment templates define names the code reads
+    for source in sources:
+        if source.language == "config":
+            config_endpoints(space, defs, number, source)
+    for source in sources:
+        if source.language != "config":
+            collect_defs(defs, source.path, source.language, source.tokens)
+    for source in sources:
+        if source.language == "config":
+            continue
+        if source.name.startswith("vite.config."):
+            vite_endpoints(space, defs, number, source)
+            continue
+        socket_endpoints(space, defs, number, source)
+        route_endpoints(space, number, source)
+        request_endpoints(space, defs, number, source)
+
+
+def analyze_workspace(roots: list[str]) -> Workspace:
+    """Raise ValueError for no root, too many, a repeated one or a missing directory."""
+    if len(roots) == 0 or len(roots) > MAX_ROOTS:
+        raise ValueError("expected 1 to " + str(MAX_ROOTS) + " project roots")
+    space: Workspace = Workspace()
+    seen: set[str] = set()
+    for root in roots:
+        if root == "" or not is_dir(root):
+            raise ValueError("project directory does not exist: " + root)
+        full: str = absolute(root).replace("\\", "/")
+        while len(full) > 3 and full.endswith("/"):
+            full = full[:len(full) - 1]
+        if full.lower() in seen:
+            raise ValueError("the same root is given twice: " + root)
+        seen.add(full.lower())
+        name: str = full[full.rfind("/") + 1:]
+        if name == "":
+            name = "root"
+        space.projects.append(WsProject(_identifier(space, name), name, full))
+    for number in range(len(space.projects)):
+        _project(space, number, space.projects[number].root)
+    match_workspace(space)
+    return space

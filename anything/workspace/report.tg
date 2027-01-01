@@ -1,0 +1,94 @@
+"""The JSON document TigrGraph Studio reads, and a short text form. Both are sorted."""
+
+from anything.wire.json_wire import json_string
+from anything.workspace.model import Workspace, WsEndpoint, WsLink, WORKSPACE_SCHEMA
+
+
+def _padded(number: int) -> str:
+    text: str = str(number)
+    return "0000000000"[:10 - len(text)] + text
+
+
+def _key(item: WsEndpoint) -> str:
+    return _padded(item.project) + "\t" + item.file + "\t" + _padded(item.line) + "\t" + item.kind + "\t" + _padded(item.port) + "\t" + item.path
+
+
+def _sorted_endpoints(space: Workspace) -> list[WsEndpoint]:
+    keys: list[str] = []
+    positions: dict[str, int] = {}
+    for number in range(len(space.endpoints)):
+        key: str = _key(space.endpoints[number]) + "\t" + _padded(number)
+        keys.append(key)
+        positions[key] = number
+    keys.sort()
+    ordered: list[WsEndpoint] = []
+    for key in keys:
+        ordered.append(space.endpoints[positions[key]])
+    return ordered
+
+
+def _sorted_links(space: Workspace) -> list[WsLink]:
+    keys: list[str] = []
+    positions: dict[str, int] = {}
+    for number in range(len(space.links)):
+        key: str = _key(space.links[number].source) + "\t" + _key(space.links[number].target) + "\t" + _padded(number)
+        keys.append(key)
+        positions[key] = number
+    keys.sort()
+    ordered: list[WsLink] = []
+    for key in keys:
+        ordered.append(space.links[positions[key]])
+    return ordered
+
+
+def _place(space: Workspace, item: WsEndpoint) -> str:
+    return '{"project":' + json_string(space.projects[item.project].id) + ',"file":' + json_string(item.file) + ',"line":' + str(item.line) + "}"
+
+
+def workspace_json(space: Workspace) -> str:
+    projects: list[str] = []
+    for project in space.projects:
+        projects.append('{"id":' + json_string(project.id) + ',"name":' + json_string(project.name) + ',"root":' + json_string(project.root) + "}")
+    endpoints: list[str] = []
+    ordered: list[WsEndpoint] = _sorted_endpoints(space)
+    for item in ordered:
+        row: str = '{"project":' + json_string(space.projects[item.project].id) + ',"file":' + json_string(item.file) + ',"line":' + str(item.line)
+        row += ',"kind":' + json_string(item.kind) + ',"protocol":' + json_string(item.protocol) + ',"port":' + str(item.port)
+        row += ',"path":' + json_string(item.path) + ',"confidence":' + json_string(item.confidence) + "}"
+        endpoints.append(row)
+    links: list[str] = []
+    joined: list[WsLink] = _sorted_links(space)
+    for link in joined:
+        row: str = '{"from":' + _place(space, link.source) + ',"to":' + _place(space, link.target)
+        row += ',"protocol":' + json_string(link.protocol) + ',"port":' + str(link.port)
+        row += ',"path":' + json_string(link.path) + ',"confidence":' + json_string(link.confidence) + "}"
+        links.append(row)
+    text: str = '{"schema":' + json_string(WORKSPACE_SCHEMA) + ',"projects":[' + ",".join(projects)
+    text += '],"endpoints":[' + ",".join(endpoints) + '],"links":[' + ",".join(links) + "]}"
+    return text
+
+
+def workspace_text(space: Workspace, limit: int) -> str:
+    """Projects, then at most `limit` links, cross-project links first."""
+    lines: list[str] = [WORKSPACE_SCHEMA]
+    for number in range(len(space.projects)):
+        count: int = 0
+        for item in space.endpoints:
+            if item.project == number:
+                count += 1
+        lines.append("project " + space.projects[number].id + ": " + str(count) + " endpoints")
+    joined: list[WsLink] = _sorted_links(space)
+    shown: int = 0
+    lines.append("links: " + str(len(joined)))
+    for crossing in [True, False]:
+        for link in joined:
+            if (link.source.project != link.target.project) != crossing or shown >= limit:
+                continue
+            shown += 1
+            line: str = space.projects[link.source.project].id + "/" + link.source.file + ":" + str(link.source.line)
+            line += " -> " + space.projects[link.target.project].id + "/" + link.target.file + ":" + str(link.target.line)
+            line += "  " + link.protocol + " " + str(link.port) + (" " + link.path if link.path != "" else "") + " [" + link.confidence + "]"
+            lines.append(line)
+    if shown < len(joined):
+        lines.append("... " + str(len(joined) - shown) + " more (use --json)")
+    return "\n".join(lines)

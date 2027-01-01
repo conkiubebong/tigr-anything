@@ -1,0 +1,197 @@
+"""Listen and connect calls of the socket and server libraries."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, TEMPLATE, PUNCT, NUMBER, argument_end, closing, is_ident, is_punct, is_string
+from anything.workspace.address import Address, parse_address, port_number, protocol_of
+from anything.workspace.defs import Defs, Value, read_value, resolve_name, Def
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.source import SourceFile
+
+
+class _Call:
+    """`argument` is the index of the address argument, -1 for the last one, -2 for `port=`."""
+    kind: str
+    protocol: str
+    argument: int
+
+    def __init__(self, kind: str, protocol: str, argument: int) -> None:
+        self.kind = kind
+        self.protocol = protocol
+        self.argument = argument
+
+
+def _none() -> _Call:
+    return _Call("", "", 0)
+
+
+def _arguments(tokens: list[Token], opening: int) -> list[int]:
+    """Start and end pairs of the arguments of the bracket at `opening`."""
+    spans: list[int] = []
+    limit: int = closing(tokens, opening)
+    cursor: int = opening + 1
+    while cursor < limit:
+        end: int = argument_end(tokens, cursor)
+        spans.append(cursor)
+        spans.append(end)
+        cursor = end + 1
+    return spans
+
+
+def evaluate_address(defs: Defs, file: str, tokens: list[Token], start: int, end: int) -> Value:
+    """The port of an address expression: a literal, the last part of a tuple or call, or a name."""
+    unknown: Value = Value(-1, "", False)
+    if start >= end:
+        return unknown
+    for number in range(start, end):
+        if is_punct(tokens, number, "{"):
+            # an options object: `{ port: x }`
+            for inner in range(number + 1, end):
+                if is_ident(tokens, inner, "port"):
+                    if is_punct(tokens, inner + 1, ":"):
+                        return evaluate_address(defs, file, tokens, inner + 2, argument_end(tokens, inner + 2))
+                    return resolve_name(defs, "port", file, tokens[inner].line, 0)
+            return unknown
+        if is_punct(tokens, number, "("):
+            spans: list[int] = _arguments(tokens, number)
+            if len(spans) == 0:
+                continue
+            if len(spans) >= 4:
+                found: Value = evaluate_address(defs, file, tokens, spans[len(spans) - 2], spans[len(spans) - 1])
+                if found.port >= 0:
+                    return found
+                return evaluate_address(defs, file, tokens, spans[0], spans[1])
+            return evaluate_address(defs, file, tokens, spans[0], spans[1])
+    if end == start + 1 and tokens[start].kind == NUMBER:
+        return Value(port_number(tokens[start].text), "", True)
+    first: Token = tokens[start]
+    if first.kind == STRING or first.kind == TEMPLATE:
+        address: Address = parse_address(first.text)
+        if address.scheme != "none" and address.port >= 0 and (address.port > 0 or address.scheme == "" or first.text.endswith(":0")):
+            return Value(address.port, address.scheme, True)
+        if address.scheme == "none" and port_number(first.text) >= 0:
+            return Value(port_number(first.text), "", True)
+    # "?" is no identifier, so every name in the expression stays a reference
+    item: Def = read_value(tokens, start, end, "?", tokens[start].line, file)
+    if item.port >= 0:
+        return Value(item.port, item.scheme, False)
+    position: int = len(item.refs) - 1
+    while position >= 0:
+        found: Value = resolve_name(defs, item.refs[position], file, item.line, 0)
+        if found.port >= 0:
+            return found
+        position -= 1
+    return unknown
+
+
+def _classify(language: str, name: str, owner: str, dotted: bool, datagram: bool) -> _Call:
+    lowered: str = name.lower()
+    if language == "rust":
+        if name == "bind" and owner == "TcpListener":
+            return _Call("listen", "tcp", 0)
+        if name == "bind" and owner == "UdpSocket":
+            return _Call("listen", "udp", 0)
+        if (name == "bind" and (owner == "axum_server" or owner == "Server")) or name == "bind_rustls" or name == "bind_openssl":
+            return _Call("listen", "http", 0)
+        if name == "bind" and dotted:
+            return _Call("listen", "unknown", 0)
+        if name == "server" and owner == "Endpoint":
+            return _Call("listen", "udp", 1)
+        if (name == "connect" or name == "connect_timeout") and owner == "TcpStream":
+            return _Call("connect", "tcp", 0)
+        if name == "connect_async":
+            return _Call("connect", "ws", 0)
+    elif language == "go":
+        if name == "Listen" and owner == "net":
+            return _Call("listen", "tcp", 1)
+        if name == "ListenTCP" or name == "ListenUDP" or name == "ListenPacket":
+            return _Call("listen", "tcp" if name == "ListenTCP" else "udp", 1)
+        if name == "ListenAndServe" or name == "ListenAndServeTLS":
+            return _Call("listen", "http", 0)
+        if name == "Run" and dotted:
+            return _Call("listen", "http", 0)
+        if name == "Dial" or name == "DialTimeout" or name == "DialContext":
+            return _Call("connect", "tcp", 2 if name == "DialContext" else 1)
+    elif language == "js":
+        if name == "listen" and dotted:
+            return _Call("listen", "unknown", 0)
+        if name == "WebSocketServer":
+            return _Call("listen", "ws", 0)
+        if name == "serve" and (owner == "Deno" or owner == "Bun"):
+            return _Call("listen", "http", 0)
+        if name == "createConnection" or (name == "connect" and owner == "net"):
+            return _Call("connect", "tcp", 0)
+    else:
+        if name == "bind" and dotted:
+            return _Call("listen", "udp" if datagram else "tcp", 0)
+        if name.endswith("HTTPServer") or name == "TCPServer" or name == "ThreadingTCPServer" or name == "HttpServer":
+            return _Call("listen", "http" if lowered.find("http") >= 0 else "tcp", 0)
+        if name == "UDPServer":
+            return _Call("listen", "udp", 0)
+        if (name == "run" and (owner == "uvicorn" or owner == "app")) or name == "run_app":
+            return _Call("listen", "http", -2)
+        if name == "start_server" or (name == "serve" and owner == "websockets"):
+            return _Call("listen", "ws" if owner == "websockets" else "tcp", -1)
+        # `socket.listen(backlog)` takes no port; named helpers such as `tcp_listen` do
+        if lowered.find("listen") >= 0 and name != "listen":
+            return _Call("listen", "tcp", -1)
+        if name == "create_connection" or (name == "connect" and dotted) or (lowered.find("connect") >= 0 and lowered.find("tcp") >= 0):
+            return _Call("connect", "tcp", -1 if lowered.find("tcp") >= 0 else 0)
+    return _none()
+
+
+def _mentions(tokens: list[Token], first: str, second: str) -> bool:
+    for token in tokens:
+        if token.kind == IDENT and (token.text == first or token.text == second):
+            return True
+    return False
+
+
+def socket_endpoints(space: Workspace, defs: Defs, project: int, source: SourceFile) -> None:
+    tokens: list[Token] = source.tokens
+    language: str = source.language
+    datagram: bool = language == "py" and _mentions(tokens, "SOCK_DGRAM", "SOCK_DGRAM")
+    web: bool = _mentions(tokens, "axum", "express") or _mentions(tokens, "createServer", "http")
+    for number in range(len(tokens)):
+        if tokens[number].kind != IDENT or not is_punct(tokens, number + 1, "("):
+            continue
+        if number > 0 and tokens[number - 1].kind == IDENT and tokens[number - 1].text in ["def", "fn", "func", "function"]:
+            continue
+        dotted: bool = is_punct(tokens, number - 1, ".") or is_punct(tokens, number - 1, "::")
+        owner: str = tokens[number - 2].text if dotted and number >= 2 else ""
+        call: _Call = _classify(language, tokens[number].text, owner, dotted, datagram)
+        if call.kind == "":
+            continue
+        limit: int = closing(tokens, number + 1)
+        # a bind that only tests whether the port is free serves nobody
+        if is_punct(tokens, limit + 1, ".") and (is_ident(tokens, limit + 2, "is_err") or is_ident(tokens, limit + 2, "is_ok")):
+            continue
+        spans: list[int] = _arguments(tokens, number + 1)
+        if len(spans) == 0:
+            continue
+        value: Value = Value(-1, "", False)
+        if call.argument == -2:
+            for pair in range(len(spans) // 2):
+                start: int = spans[pair * 2]
+                if is_ident(tokens, start, "port") and is_punct(tokens, start + 1, "="):
+                    value = evaluate_address(defs, source.path, tokens, start + 2, spans[pair * 2 + 1])
+        else:
+            pair: int = len(spans) // 2 - 1 if call.argument < 0 else call.argument
+            if pair * 2 >= len(spans):
+                continue
+            value = evaluate_address(defs, source.path, tokens, spans[pair * 2], spans[pair * 2 + 1])
+        # port 0 asks for any free port
+        if value.port == 0:
+            continue
+        # `.bind` and `.Run` on an unknown owner count only when an address is visible
+        if value.port < 0 and (call.protocol == "unknown" or tokens[number].text == "Run"):
+            continue
+        protocol: str = call.protocol
+        # Go names the network as a string argument: `net.Dial("udp", addr)`
+        if language == "go" and call.argument > 0:
+            network: int = spans[(call.argument - 1) * 2]
+            if is_string(tokens, network) and tokens[network].text.startswith("udp"):
+                protocol = "udp"
+        if call.kind == "listen" and (protocol == "tcp" or protocol == "unknown") and web:
+            protocol = "http"
+        confidence: str = "static" if value.direct else "inferred"
+        port: int = value.port if value.port > 0 else 0
+        space.add(WsEndpoint(project, source.path, tokens[number].line, call.kind, protocol, port, "", confidence, "socket"))

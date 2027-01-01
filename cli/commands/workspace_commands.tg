@@ -1,0 +1,41 @@
+"""The `workspace` command: projects that talk to each other over ports and routes."""
+
+from anything.workspace.model import Workspace
+from anything.workspace.report import workspace_json, workspace_text
+from anything.workspace.service import analyze_workspace
+from scan_host import FsError
+
+WORKSPACE_USAGE: str = "       tigr-anything workspace <root>... [--json]"
+
+
+def workspace_command(args: list[str]) -> int:
+    """Run `workspace` with the arguments after the command name: 0 on success, 2 for invalid
+    input."""
+    roots: list[str] = []
+    wants_json: bool = False
+    try:
+        for item in args:
+            if item == "--json":
+                wants_json = True
+            elif item.startswith("--"):
+                raise ValueError("unknown option " + item)
+            else:
+                roots.append(item)
+        if len(roots) == 0:
+            print("Usage: " + WORKSPACE_USAGE.strip())
+            return 2
+        space: Workspace = analyze_workspace(roots)
+        if wants_json:
+            print(workspace_json(space))
+        else:
+            print(workspace_text(space, 200))
+        return 0
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2
+    except FsError as error:
+        print(str(error))
+        return 2

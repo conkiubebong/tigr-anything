@@ -1,0 +1,198 @@
+"""HTTP and WebSocket: declared routes, URL literals and requests to a path."""
+
+from anything.analysis.link.lexer import Token, IDENT, STRING, TEMPLATE, PUNCT, argument_end, closing, is_ident, is_punct, is_string
+from anything.analysis.link.model import LinkResult, LinkEndpoint
+from anything.analysis.link.routes import rust_routes, go_routes
+from anything.workspace.address import Address, parse_address, protocol_of, clean_path
+from anything.workspace.defs import Defs, Value, resolve_name
+from anything.workspace.model import Workspace, WsEndpoint
+from anything.workspace.source import SourceFile
+
+_VERBS: list[str] = ["get", "post", "put", "delete", "patch"]
+_SERVERS: list[str] = ["app", "router", "fastify", "server", "srv", "routes", "bp", "blueprint"]
+
+
+def _route(space: Workspace, project: int, file: str, line: int, path: str, protocol: str, confidence: str) -> None:
+    if path.startswith("/") and len(path) > 1:
+        space.add(WsEndpoint(project, file, line, "listen", protocol, 0, path, confidence, "route"))
+
+
+def _script_routes(space: Workspace, project: int, source: SourceFile) -> None:
+    """Express style `app.get("/x", handler)`, Python decorators and path comparisons."""
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        if not is_string(tokens, number) or not tokens[number].text.startswith("/"):
+            continue
+        path: str = tokens[number].text
+        protocol: str = "ws" if path == "/ws" or path.startswith("/ws/") else "http"
+        if is_punct(tokens, number - 1, "(") and number >= 4 and is_punct(tokens, number - 3, "."):
+            verb: str = tokens[number - 2].text
+            owner: str = tokens[number - 4].text
+            declared: bool = owner in _SERVERS and (verb in _VERBS or verb == "route" or verb == "websocket" or verb == "all" or verb == "use")
+            decorated: bool = number >= 5 and is_punct(tokens, number - 5, "@") and (verb in _VERBS or verb == "route" or verb == "websocket")
+            if decorated or (declared and source.language == "js" and is_punct(tokens, number + 1, ",")):
+                _route(space, project, source.path, tokens[number].line, path, "ws" if verb == "websocket" else protocol, "static")
+        elif source.language == "py" and is_punct(tokens, number - 1, "==") and number >= 2 and tokens[number - 2].text in ["path", "route"]:
+            _route(space, project, source.path, tokens[number].line, path, protocol, "inferred")
+
+
+def route_endpoints(space: Workspace, project: int, source: SourceFile) -> None:
+    if source.language == "js" or source.language == "py":
+        _script_routes(space, project, source)
+        return
+    result: LinkResult = LinkResult()
+    if source.language == "rust":
+        rust_routes(result, source.path, source.tokens)
+    else:
+        go_routes(result, source.path, source.tokens)
+    for found in result.endpoints:
+        _route(space, project, source.path, found.line, found.path, found.protocol, found.provenance)
+
+
+def _callee(tokens: list[Token], number: int) -> int:
+    """Index of the function name whose argument list holds the token at `number`, or -1."""
+    depth: int = 0
+    cursor: int = number - 1
+    while cursor >= 0 and cursor > number - 40:
+        if tokens[cursor].kind == PUNCT:
+            text: str = tokens[cursor].text
+            if text == ")" or text == "]" or text == "}":
+                depth += 1
+            elif text == "(":
+                if depth == 0:
+                    if cursor > 0 and tokens[cursor - 1].kind == IDENT:
+                        return cursor - 1
+                    if is_punct(tokens, cursor - 1, "!") and cursor > 1:
+                        return cursor - 2
+                    return -1
+                depth -= 1
+            elif text == "[" or text == "{":
+                if depth == 0:
+                    return -1
+                depth -= 1
+            elif text == ";":
+                return -1
+        cursor -= 1
+    return -1
+
+
+def _compared(tokens: list[Token], number: int) -> bool:
+    for near in [number - 1, number + 1]:
+        if is_punct(tokens, near, "==") or is_punct(tokens, near, "!=") or is_punct(tokens, near, "=>"):
+            return True
+    return False
+
+
+def _excluded(tokens: list[Token], number: int) -> bool:
+    """A comparison, an assertion, a string test, or an allowed-origin list."""
+    if _compared(tokens, number):
+        return True
+    cursor: int = number - 1
+    line: int = tokens[number].line
+    while cursor >= 0 and tokens[cursor].line == line:
+        if tokens[cursor].kind == IDENT:
+            lowered: str = tokens[cursor].text.lower()
+            if lowered.find("assert") >= 0 or lowered.find("origin") >= 0 or lowered.find("cors") >= 0 or lowered in ["starts_with", "startswith", "ends_with", "endswith", "includes", "contains", "matches", "strip_prefix", "indexof", "route", "nest", "handlefunc"]:
+                return True
+        cursor -= 1
+    return False
+
+
+def _client_call(tokens: list[Token], number: int, language: str) -> bool:
+    """Whether the path literal at `number` is handed to something that sends a request."""
+    at: int = _callee(tokens, number)
+    if at >= 0 and (tokens[at].text == "format" or tokens[at].text == "Sprintf"):
+        if language == "rust" or language == "go":
+            return True
+        at = _callee(tokens, at)
+    if at < 0:
+        return False
+    name: str = tokens[at].text
+    lowered: str = name.lower()
+    owner: str = tokens[at - 2].text if at >= 2 and is_punct(tokens, at - 1, ".") else ""
+    if lowered in _VERBS:
+        return owner not in _SERVERS and name != name.upper()
+    if lowered.find("url") >= 0 or lowered.find("fetch") >= 0 or lowered.find("upstream") >= 0 or lowered.find("proxy") >= 0:
+        return True
+    if lowered in ["request", "api", "req", "join", "websocket", "eventsource", "send", "call", "newrequest", "sendbeacon", "open", "ws"]:
+        return owner not in _SERVERS
+    # a script wrapper of any name; servers in other languages declare routes with literals
+    return language == "js" and owner not in _SERVERS and lowered not in ["route", "push", "navigate", "replace", "split", "use", "redirect", "test", "match", "includes", "startswith"]
+
+
+def _base_value(defs: Defs, source: SourceFile, number: int, expression: str) -> Value:
+    """The port of the base variable of `{}/path`, `{base}/path` or `${base}/path`."""
+    tokens: list[Token] = source.tokens
+    name: str = expression
+    if name == "":
+        if not is_punct(tokens, number + 1, ","):
+            return Value(-1, "", False)
+        end: int = argument_end(tokens, number + 2)
+        for cursor in range(number + 2, end):
+            if tokens[cursor].kind == IDENT and not is_punct(tokens, cursor + 1, "("):
+                name = tokens[cursor].text
+    dot: int = name.rfind(".")
+    if dot >= 0:
+        name = name[dot + 1:]
+    return resolve_name(defs, name, source.path, tokens[number].line, 0)
+
+
+def request_endpoints(space: Workspace, defs: Defs, project: int, source: SourceFile) -> None:
+    """Connect endpoints from URL literals and from requests to `/api`, `/ws` or `{base}/x`."""
+    tokens: list[Token] = source.tokens
+    for number in range(len(tokens)):
+        token: Token = tokens[number]
+        if token.kind != STRING and token.kind != TEMPLATE:
+            continue
+        text: str = token.text
+        if len(text) > 300 or text.find(" ") >= 0 or text.find("\n") >= 0:
+            continue
+        address: Address = parse_address(text)
+        if address.scheme != "none" and address.scheme != "":
+            # a URL without port and path names no endpoint (often built for display)
+            if _excluded(tokens, number) or (address.port == 0 and address.path == ""):
+                continue
+            port: int = address.port
+            confidence: str = "inferred"
+            at: int = _callee(tokens, number)
+            if at >= 0:
+                lowered: str = tokens[at].text.lower()
+                if lowered in _VERBS or lowered == "fetch" or lowered == "websocket":
+                    confidence = "static"
+            space.add(WsEndpoint(project, source.path, token.line, "connect", protocol_of(address.scheme), port, address.path, confidence, "url"))
+            continue
+        base: str = ""
+        templated: bool = False
+        if text.startswith(chr(1)):
+            end: int = text.find(chr(2))
+            base = text[1:end]
+            text = text[end + 1:]
+            templated = True
+        elif text.startswith("{") and source.language != "js":
+            end: int = text.find("}")
+            if end < 0:
+                continue
+            base = text[1:end]
+            text = text[end + 1:]
+            templated = True
+        if not text.startswith("/") or len(text) < 2:
+            continue
+        api: bool = text.startswith("/api/") or text == "/ws" or text.startswith("/ws/") or text.startswith("/ws?")
+        if not api and not templated:
+            continue
+        if _excluded(tokens, number) or (not templated and not _client_call(tokens, number, source.language)):
+            continue
+        # `{}/name` is a file path far more often than a request
+        if templated and not api and not _client_call(tokens, number, source.language):
+            continue
+        path: str = clean_path(text)
+        if path == "":
+            continue
+        port: int = 0
+        if templated:
+            value: Value = _base_value(defs, source, number, base)
+            if value.port > 0:
+                port = value.port
+        protocol: str = "ws" if path == "/ws" or path.startswith("/ws/") else "http"
+        confidence: str = "static" if not templated and text.find(chr(1)) < 0 else "inferred"
+        space.add(WsEndpoint(project, source.path, token.line, "connect", protocol, port, path, confidence, "call"))

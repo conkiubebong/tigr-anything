@@ -1,0 +1,156 @@
+"""The readable files of one root, from the project inventory. Secret files are never opened,
+except environment *templates* whose names say they hold no secrets."""
+
+from scan_host import read_file, FsError
+from anything.scan.engine import scan_project
+from anything.scan.model import ScanInventory, ScanOptions
+from anything.analysis.link.lexer import Token, IDENT, STRING, PUNCT, closing, is_ident, is_punct, scan_tokens
+from anything.wire.json_wire import utf8_line
+
+_MAX_BYTES: int = 786432
+
+
+class SourceFile:
+    """`language` is js, rust, go, py (Python and Tigr) or config."""
+    path: str
+    name: str
+    language: str
+    text: str
+    tokens: list[Token]
+
+    def __init__(self, path: str, language: str, text: str, tokens: list[Token]) -> None:
+        self.path = path
+        self.name = path[path.rfind("/") + 1:].lower()
+        self.language = language
+        self.text = text
+        self.tokens = tokens
+
+
+def env_template(path: str) -> bool:
+    """`.env.example` and friends, outside any secrets directory."""
+    parts: list[str] = path.lower().split("/")
+    for part in parts:
+        if part in ["secrets", ".secrets"]:
+            return False
+    name: str = parts[len(parts) - 1]
+    return name in [".env.example", ".env.sample", ".env.template", ".env.dist", "env.example", "example.env"] or name.endswith(".env.example")
+
+
+def _language(path: str, kind: str) -> str:
+    if env_template(path):
+        return "config"
+    if kind not in ["source", "config", "build"]:
+        return ""
+    name: str = path[path.rfind("/") + 1:].lower()
+    if name in ["package.json", "package-lock.json", "tsconfig.json", "cargo.toml", "pnpm-lock.yaml"] or name.endswith(".lock"):
+        return ""
+    dot: int = name.rfind(".")
+    ending: str = name[dot + 1:] if dot >= 0 else ""
+    if ending in ["js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "vue", "svelte"]:
+        return "js"
+    if ending == "rs":
+        return "rust"
+    if ending == "go":
+        return "go"
+    if ending in ["py", "tg"]:
+        return "py"
+    if ending in ["json", "toml", "yaml", "yml"]:
+        return "config"
+    return ""
+
+
+def code_only(text: str) -> str:
+    """Python/Tigr source with comments and docstrings removed and `//` turned into `/`,
+    so the shared C-style token scanner can read it. Line numbers are kept."""
+    chars: list[str] = []
+    for char in text:
+        chars.append(char)
+    size: int = len(chars)
+    out: list[str] = []
+    cursor: int = 0
+    quote: str = ""
+    while cursor < size:
+        char: str = chars[cursor]
+        if quote != "":
+            out.append(char)
+            if char == "\\" and cursor + 1 < size:
+                out.append(chars[cursor + 1])
+                cursor += 2
+                continue
+            if char == quote or char == "\n":
+                quote = ""
+            cursor += 1
+            continue
+        if (char == '"' or char == "'") and cursor + 2 < size and chars[cursor + 1] == char and chars[cursor + 2] == char:
+            cursor += 3
+            while cursor < size:
+                if cursor + 2 < size and chars[cursor] == char and chars[cursor + 1] == char and chars[cursor + 2] == char:
+                    cursor += 3
+                    break
+                if chars[cursor] == "\n":
+                    out.append("\n")
+                cursor += 1
+            continue
+        if char == "#":
+            while cursor < size and chars[cursor] != "\n":
+                cursor += 1
+            continue
+        if char == "/" and cursor + 1 < size and chars[cursor + 1] == "/":
+            cursor += 1
+        if char == '"' or char == "'":
+            quote = char
+        out.append(char)
+        cursor += 1
+    return "".join(out)
+
+
+def _drop_tests(tokens: list[Token]) -> list[Token]:
+    """Rust tokens without `#[cfg(test)]` items."""
+    kept: list[Token] = []
+    number: int = 0
+    while number < len(tokens):
+        if is_ident(tokens, number, "cfg") and is_punct(tokens, number + 1, "(") and is_ident(tokens, number + 2, "test"):
+            cursor: int = number + 3
+            while cursor < len(tokens) and not is_punct(tokens, cursor, "{") and not is_punct(tokens, cursor, ";"):
+                cursor += 1
+            if is_punct(tokens, cursor, "{"):
+                cursor = closing(tokens, cursor)
+            number = cursor + 1
+            continue
+        kept.append(tokens[number])
+        number += 1
+    return kept
+
+
+def load_sources(root: str) -> list[SourceFile]:
+    """Every source and configuration file of `root`, sorted by path."""
+    options: ScanOptions = ScanOptions()
+    options.max_file_bytes = _MAX_BYTES
+    inventory: ScanInventory = scan_project(root, options)
+    files: list[SourceFile] = []
+    for item in inventory.files:
+        language: str = _language(item.path, item.kind)
+        if language == "" or item.size > _MAX_BYTES or item.binary_content:
+            continue
+        text: str = ""
+        try:
+            data: list[int] = read_file(inventory.root + "/" + item.path)
+            text = utf8_line(data)
+        except ValueError:
+            continue
+        except FsError as failure:
+            del failure
+            continue
+        tokens: list[Token] = []
+        if language == "py":
+            code: str = code_only(text)
+            tokens = scan_tokens(code, "c", 1)
+        elif language != "config":
+            tokens = scan_tokens(text, language, 1)
+        if language == "rust":
+            tokens = _drop_tests(tokens)
+        if language == "config" or item.path[item.path.rfind("/") + 1:].startswith("vite.config."):
+            files.append(SourceFile(item.path, language, text, tokens))
+        else:
+            files.append(SourceFile(item.path, language, "", tokens))
+    return files

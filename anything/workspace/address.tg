@@ -1,0 +1,125 @@
+"""Read a URL, `host:port` or `:port` literal. Public domain names are not ours to link."""
+
+
+class Address:
+    """`port` is 0 when unknown. `scheme` is "" for a bare `host:port`."""
+    scheme: str
+    port: int
+    path: str
+
+    def __init__(self, scheme: str, port: int, path: str) -> None:
+        self.scheme = scheme
+        self.port = port
+        self.path = path
+
+
+def digits(text: str) -> bool:
+    if text == "" or len(text) > 9:
+        return False
+    for char in text:
+        if char < "0" or char > "9":
+            return False
+    return True
+
+
+def port_number(text: str) -> int:
+    """The port a number token such as `15090u16` or `18_444` spells, else -1."""
+    cleaned: str = text.replace("_", "")
+    for suffix in ["u16", "u32", "i32", "i64", "usize"]:
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[:len(cleaned) - len(suffix)]
+    if not digits(cleaned):
+        return -1
+    number: int = int(cleaned)
+    return number if number <= 65535 else -1
+
+
+def local_host(host: str) -> bool:
+    """An address literal, `localhost`, a single label or a private suffix."""
+    if host == "" or host == "localhost" or host.startswith("[") or host.find("{") >= 0:
+        return True
+    numeric: bool = True
+    dotted: bool = False
+    for char in host:
+        if char == ".":
+            dotted = True
+        elif char < "0" or char > "9":
+            numeric = False
+    if numeric:
+        return dotted
+    if not dotted:
+        return True
+    return host.endswith(".local") or host.endswith(".lan") or host.endswith(".internal")
+
+
+def clean_path(path: str) -> str:
+    """Drop the query and turn every substitution into `{}`."""
+    for mark in ["?", "#"]:
+        cut: int = path.find(mark)
+        if cut >= 0:
+            path = path[:cut]
+    parts: list[str] = []
+    for segment in path.split("/"):
+        if segment.find(chr(1)) >= 0 or segment.find("{") >= 0 or segment.find("%") >= 0:
+            parts.append("{}")
+        else:
+            parts.append(segment)
+    joined: str = "/".join(parts)
+    while len(joined) > 1 and joined.endswith("/"):
+        joined = joined[:len(joined) - 1]
+    return "" if joined == "/" else joined
+
+
+def parse_address(text: str) -> Address:
+    """An Address with scheme "none" when `text` is not one or names a public host."""
+    nothing: Address = Address("none", 0, "")
+    if len(text) < 2 or len(text) > 300 or text.find(" ") >= 0 or text.find("\n") >= 0:
+        return nothing
+    scheme: str = ""
+    rest: str = text
+    mark: int = text.find("://")
+    if mark >= 0:
+        scheme = text[:mark].lower()
+        if scheme not in ["http", "https", "ws", "wss", "tcp", "udp", "quic"]:
+            return nothing
+        rest = text[mark + 3:]
+    slash: int = rest.find("/")
+    authority: str = rest if slash < 0 else rest[:slash]
+    path: str = "" if slash < 0 else clean_path(rest[slash:])
+    if scheme == "" and slash >= 0:
+        return nothing
+    at: int = authority.rfind("@")
+    if at >= 0:
+        authority = authority[at + 1:]
+    colon: int = authority.rfind(":")
+    port: int = 0
+    host: str = authority
+    if colon >= 0 and not authority.endswith("]"):
+        host = authority[:colon]
+        tail: str = authority[colon + 1:]
+        if digits(tail):
+            port = port_number(tail)
+        elif scheme == "" or (tail != "" and tail.find("{") < 0 and tail.find(chr(1)) < 0):
+            return nothing
+    if not local_host(host) or port < 0:
+        return nothing
+    if scheme == "":
+        # `host:port` or `:port`; `a:1` style text is not an address
+        if port == 0 or (host != "" and host != "localhost" and host.find(".") < 0 and not host.startswith("[")):
+            return nothing
+    elif host == "":
+        return nothing
+    elif port == 0 and colon < 0:
+        if host == "localhost" or host.find(".") >= 0:
+            port = 443 if scheme == "https" or scheme == "wss" else 80
+    return Address(scheme, port, path)
+
+
+def protocol_of(scheme: str) -> str:
+    if scheme == "ws" or scheme == "wss":
+        return "ws"
+    if scheme == "http" or scheme == "https":
+        return "http"
+    if scheme == "udp" or scheme == "quic":
+        return "udp"
+    return "tcp" if scheme == "tcp" else "unknown"
