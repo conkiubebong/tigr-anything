@@ -19,6 +19,13 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Lệch bản gốc: ghi `PORT_DEVIATIONS.md`, sửa trước khi làm đơn vị tiếp, thêm test hồi quy.
 - Chưa kiểm = chưa đạt; sổ còn mục mở thì không được báo xong.
 
+### Định tuyến skill port theo loại mã
+
+- Bộ skill port nằm ở repo TigrGraph: <https://github.com/conkiubebong/TigrGraph/tree/main/docs/skills>. Có bản checkout TigrGraph thì đọc `docs/skills` của bản đó.
+- Đọc `RULES.md` (bắt buộc), rồi `port-workflow`.
+- Theo lớp: `port-ui-skeleton` → `port-ui-logic` → `port-backend` (phụ thuộc thắng thứ tự).
+- Theo nguồn: `port-html-css`, `port-js-ts`, `port-rust`, `port-go`, `port-python`.
+
 ## 2. Module
 
 - Phân biệt thư viện Tigr và module cài trong ứng dụng trước khi chọn quy trình.
