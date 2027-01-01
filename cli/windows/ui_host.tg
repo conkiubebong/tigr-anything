@@ -1,0 +1,11 @@
+"""Windows adapter for the `ui` command."""
+
+from cli.commands.ui_commands import UI_USAGE, ui_command
+
+
+def ui_usage() -> str:
+    return UI_USAGE
+
+
+def ui_run(args: list[str]) -> int:
+    return ui_command(args)

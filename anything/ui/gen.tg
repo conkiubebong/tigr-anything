@@ -1,0 +1,378 @@
+"""Rule-based DaoMaiUI code from a layout tree.
+
+One rule per node kind; positions are the captured CSS pixels as points:
+  box        painted rounded rectangle, border, first box shadow
+  text       one `paint_text` per captured line
+  button     `dk_button_at` styled by a generated sheet (hover, focus, disabled)
+  link       as button
+  input      `din_line_edit` styled by the sheet; password echoes dots
+  checkbox   an interactive `paint_check`
+Everything else is listed as unresolved and nothing is drawn in its place."""
+
+from anything.ui.ir import UiDoc, UiNode, ui_rgba
+
+
+_PER_PART: int = 30
+
+
+class UiApp:
+    """The generated program and what the rules left out."""
+    source: str
+    unresolved: list[str]
+    drawn: int
+
+    def __init__(self) -> None:
+        self.source = ""
+        self.unresolved = []
+        self.drawn = 0
+
+
+def _str(value: str) -> str:
+    """`value` as a Tigr string literal."""
+    out: list[str] = ['"']
+    for ch in value:
+        code: int = ord(ch)
+        if ch == '"' or ch == "\\":
+            out.append("\\" + ch)
+        elif code == 10:
+            out.append("\\n")
+        elif code < 32:
+            out.append(" ")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _color(value: str) -> str:
+    c: list[int] = ui_rgba(value)
+    return "dui_rgba(" + str(c[0]) + ", " + str(c[1]) + ", " + str(c[2]) + ", " + str(c[3]) + ")"
+
+
+def _system_family(stack: str) -> str:
+    """The installed face the browser would reach first in a CSS font stack."""
+    for entry in stack.split(","):
+        name: str = entry.strip().lower()
+        if name == "segoe ui" or name == "system-ui":
+            return "segoe"
+        if name == "arial" or name == "helvetica" or name == "sans-serif":
+            return "arial"
+        if name == "consolas" or name == "monospace":
+            return "mono"
+    return ""
+
+
+def _face(node: UiNode) -> str:
+    family: str = _system_family(node.font_family)
+    heavy: bool = node.font_weight >= 600
+    if family == "arial":
+        return "st.arial_bold" if heavy else "st.arial"
+    if family == "mono":
+        return "st.mono"
+    if node.font_weight >= 700:
+        return "st.bold"
+    if heavy:
+        return "st.semi"
+    return "st.regular"
+
+
+def _px(value: int) -> str:
+    return "ui.px(" + str(value) + ")"
+
+
+def _rect(x: int, y: int, w: int, h: int) -> str:
+    return _px(x) + ", " + _px(y) + ", " + _px(w) + ", " + _px(h)
+
+
+def _fixed(x: int, y: int, w: int, h: int) -> str:
+    return _px(x) + " * 256, " + _px(y) + " * 256, " + _px(w) + " * 256, " + _px(h) + " * 256"
+
+
+def _paint_box(node: UiNode, out: list[str]) -> None:
+    corners: str = _px(node.radius[0]) + " * 256, " + _px(node.radius[1]) + " * 256, " + _px(node.radius[2]) + " * 256, " + _px(node.radius[3]) + " * 256"
+    if len(node.shadow) == 4 and node.shadow_c != "":
+        out.append("    ui.paint_shadow1(" + _fixed(node.x, node.y, node.w, node.h) + ", " + _px(node.radius[0]) + " * 256, " + _px(node.shadow[0]) + " * 256, " + _px(node.shadow[1]) + " * 256, " + _px(node.shadow[2]) + " * 256, " + _px(node.shadow[3]) + " * 256, " + _color(node.shadow_c) + ", False)")
+    if node.bg != "":
+        out.append("    ui.paint_rrect4(" + _fixed(node.x, node.y, node.w, node.h) + ", " + corners + ", " + _color(node.bg) + ")")
+    if node.grad_from != "":
+        out.append("    ui.paint_gradient(" + _fixed(node.x, node.y, node.w, node.h) + ", " + corners + ", " + str(node.grad_angle) + " * 256, " + _color(node.grad_from) + ", " + _color(node.grad_to) + ")")
+    if not node.bordered():
+        return
+    top: int = node.border_w[0]
+    if top > 0 and top == node.border_w[1] and top == node.border_w[2] and top == node.border_w[3]:
+        out.append("    ui.paint_stroke4(" + _fixed(node.x, node.y, node.w, node.h) + ", " + corners + ", " + _px(top) + " * 256, DUI_STROKE_INSIDE, " + _color(node.border_c) + ")")
+        return
+    color: str = _color(node.border_c)
+    sides: list[str] = []
+    if node.border_w[0] > 0:
+        sides.append(_fixed(node.x, node.y, node.w, node.border_w[0]))
+    if node.border_w[1] > 0:
+        sides.append(_fixed(node.x + node.w - node.border_w[1], node.y, node.border_w[1], node.h))
+    if node.border_w[2] > 0:
+        sides.append(_fixed(node.x, node.y + node.h - node.border_w[2], node.w, node.border_w[2]))
+    if node.border_w[3] > 0:
+        sides.append(_fixed(node.x, node.y, node.border_w[3], node.h))
+    for side in sides:
+        out.append("    ui.paint_rrect(" + side + ", 0, " + color + ")")
+
+
+def _paint_lines(node: UiNode, color: str, out: list[str]) -> None:
+    size: int = (node.font_size10 + 5) // 10
+    for line in node.lines:
+        out.append("    ui.paint_text(" + _px(line.x) + ", " + _px(line.y) + ", " + _str(line.text) + ", dui_font_handle(" + _face(node) + ", " + _px(size) + "), " + color + ")")
+
+
+def _sheet_rule(selector: str, node: UiNode, bg: str, fg: str, bc: str) -> str:
+    width: int = node.border_w[0]
+    fill: str = bg if bg != "" else "transparent"
+    if node.grad_from != "":
+        fill = "linear-gradient(" + str(node.grad_angle) + "deg, " + node.grad_from + ", " + node.grad_to + ")"
+    rule: str = selector + " { background: " + fill + "; color: " + fg
+    rule += "; border: " + str(width) + "px solid " + (bc if bc != "" else "transparent")
+    rule += "; border-radius: " + str(node.radius[0]) + "px " + str(node.radius[1]) + "px " + str(node.radius[2]) + "px " + str(node.radius[3]) + "px"
+    rule += "; font-size: " + str((node.font_size10 + 5) // 10) + "px; font-weight: " + str(node.font_weight)
+    if len(node.shadow) == 4 and node.shadow_c != "":
+        rule += "; box-shadow: " + str(node.shadow[0]) + "px " + str(node.shadow[1]) + "px " + str(node.shadow[2]) + "px " + str(node.shadow[3]) + "px " + node.shadow_c
+    return rule
+
+
+def _states(selector: str, node: UiNode, sheet: list[str]) -> None:
+    if node.hover_bg != "" or node.hover_fg != "" or node.hover_bc != "":
+        rule: str = selector + ":hover {"
+        if node.hover_bg != "":
+            rule += " background: " + node.hover_bg + ";"
+        if node.hover_fg != "":
+            rule += " color: " + node.hover_fg + ";"
+        if node.hover_bc != "":
+            rule += " border-color: " + node.hover_bc + ";"
+        sheet.append(rule + " }")
+    if node.focus_bg != "" or node.focus_bc != "" or node.focus_ring != "":
+        rule: str = selector + ":focus {"
+        if node.focus_bg != "":
+            rule += " background: " + node.focus_bg + ";"
+        if node.focus_bc != "":
+            rule += " border-color: " + node.focus_bc + ";"
+        if node.focus_ring != "":
+            rule += " outline: 2px solid " + node.focus_ring + ";"
+        sheet.append(rule + " }")
+
+
+def _button(node: UiNode, out: list[str], sheet: list[str]) -> None:
+    ident: str = "n" + str(node.id)
+    selector: str = "button." + ident
+    sheet.append(_sheet_rule(selector, node, node.bg, node.fg, node.border_c) + "; padding: 0px; }")
+    _states(selector, node, sheet)
+    if node.disabled:
+        # A :disabled rule is painted as written, without the kit's extra fade.
+        sheet.append(_sheet_rule(selector + ":disabled", node, node.bg, node.fg, node.border_c) + "; }")
+    out.append("    wid = ui.make_id(\"##" + ident + "\")")
+    if node.disabled:
+        out.append("    ui.begin_disabled(True)")
+    out.append("    if dk_button_at(ui, wid, " + _rect(node.x, node.y, node.w, node.h) + ", \"\", DK_BTN_PLAIN, DK_ICON_NONE, \"" + ident + "\"):")
+    out.append("        st.clicked = " + str(node.id))
+    out.append("    ui.inspect_label(wid, " + _str(node.name) + ")")
+    out.append("    ui.inspect_int(wid, \"node\", " + str(node.id) + ")")
+    if node.disabled:
+        out.append("    ui.end_disabled()")
+    # The label is painted here: the kit's own label would lose the captured
+    # face, line positions and alignment.
+    color: str = _color(node.fg)
+    if node.hover_fg != "":
+        out.append("    ink" + ident + ": int = " + color)
+        out.append("    if ui.last.hovered:")
+        out.append("        ink" + ident + " = " + _color(node.hover_fg))
+        color = "ink" + ident
+    _paint_lines(node, color, out)
+
+
+def _input(node: UiNode, slot: int, out: list[str], sheet: list[str]) -> None:
+    ident: str = "n" + str(node.id)
+    selector: str = "line-edit." + ident
+    rule: str = _sheet_rule(selector, node, node.bg, node.fg, node.border_c)
+    rule += "; height: " + str(node.h) + "px; padding: 0px " + str(node.pad[1]) + "px 0px " + str(node.pad[3]) + "px; }"
+    sheet.append(rule)
+    _states(selector, node, sheet)
+    options: str = "o" + str(node.id)
+    out.append("    " + options + " = DinLineOpts()")
+    out.append("    " + options + ".width_pt = " + str(node.w))
+    out.append("    " + options + ".placeholder = " + _str(node.placeholder))
+    if node.kind == "password":
+        out.append("    " + options + ".echo = DIN_ECHO_PASSWORD")
+    out.append("    ui.begin_at(" + _px(node.x) + ", " + _px(node.y) + ", " + _px(node.w) + ")")
+    out.append("    value" + str(node.id) + " = din_line_edit(ui, \"##" + ident + "\", st.texts[" + str(slot) + "], " + options + ", \"" + ident + "\")")
+    out.append("    st.texts[" + str(slot) + "] = value" + str(node.id))
+    out.append("    ui.inspect_label(ui.make_id(\"##" + ident + "\"), " + _str(node.name) + ")")
+    out.append("    ui.inspect_int(ui.make_id(\"##" + ident + "\"), \"node\", " + str(node.id) + ")")
+    out.append("    ui.end_at()")
+
+
+def _checkbox(node: UiNode, slot: int, out: list[str]) -> None:
+    flag: str = "st.flags[" + str(slot) + "]"
+    out.append("    wid = ui.make_id(\"##n" + str(node.id) + "\")")
+    out.append("    ui.interact(wid, " + _rect(node.x, node.y, node.w, node.h) + ", DUI_SENSE_HOVER | DUI_SENSE_CLICK | DUI_SENSE_FOCUS, \"checkbox\")")
+    out.append("    if ui.last.clicked:")
+    out.append("        " + flag + " = 2 - " + flag)
+    out.append("    ui.paint_check(" + _px(node.x) + ", " + _px(node.y) + ", " + _px(node.w) + ", " + flag + ", ui.last.hovered)")
+    out.append("    ui.focus_ring()")
+    out.append("    ui.inspect_label(wid, " + _str(node.name) + ")")
+    out.append("    ui.inspect_int(wid, \"node\", " + str(node.id) + ")")
+
+
+def ui_generate(doc: UiDoc, title: str) -> UiApp:
+    """A complete DaoMaiUI program. The same tree always gives the same text."""
+    app: UiApp = UiApp()
+    sheet: list[str] = []
+    parts: list[str] = []
+    calls: list[str] = []
+    body: list[str] = []
+    texts: int = 0
+    flags: list[int] = []
+    count: int = 0
+    part: int = 0
+    families: list[str] = []
+    for node in doc.nodes:
+        kind: str = node.kind
+        if kind.startswith("unsupported:"):
+            app.unresolved.append(str(node.id) + " " + kind[12:] + " " + str(node.w) + "x" + str(node.h) + ": no rule")
+            continue
+        if len(node.lines) > 0 and _system_family(node.font_family) == "":
+            seen: bool = False
+            for family in families:
+                if family == node.font_family:
+                    seen = True
+            if not seen:
+                families.append(node.font_family)
+                app.unresolved.append("font " + node.font_family + ": drawn with Segoe UI")
+        body.append("    # " + str(node.id) + " " + kind)
+        if kind == "button" or kind == "link":
+            _button(node, body, sheet)
+        elif kind == "input" or kind == "password":
+            _input(node, texts, body, sheet)
+            texts += 1
+        elif kind == "checkbox":
+            _checkbox(node, len(flags), body)
+            flags.append(2 if node.checked else 0)
+        else:
+            if kind == "box":
+                body.append("    wid = ui.make_id(\"##n" + str(node.id) + "\")")
+                body.append("    ui.interact(wid, " + _rect(node.x, node.y, node.w, node.h) + ", 0, \"box\")")
+                body.append("    ui.inspect_int(wid, \"node\", " + str(node.id) + ")")
+                _paint_box(node, body)
+            _paint_lines(node, _color(node.fg), body)
+        app.drawn += 1
+        count += 1
+        if count == _PER_PART:
+            parts.append("def _part" + str(part) + "(ui: Ui, st: _State) -> None:\n" + "\n".join(body) + "\n")
+            calls.append("    _part" + str(part) + "(ui, st)")
+            part += 1
+            count = 0
+            body = []
+    if count > 0:
+        parts.append("def _part" + str(part) + "(ui: Ui, st: _State) -> None:\n" + "\n".join(body) + "\n")
+        calls.append("    _part" + str(part) + "(ui, st)")
+    for gap in doc.unresolved:
+        if gap.why != "no rule":
+            app.unresolved.append(str(gap.id) + " " + gap.kind + ": " + gap.why)
+
+    out: list[str] = []
+    out.append("\"\"\"Generated by `tigr-anything ui gen`; regenerate rather than edit the layout.\n\n    app [--mcp PORT --token T] [--frames N]\"\"\"\n")
+    out.append("import sys")
+    out.append("from daomaiui.core.context import Ui, DUI_SENSE_HOVER, DUI_SENSE_CLICK, DUI_SENSE_FOCUS")
+    out.append("from daomaiui.core.types import UiInput")
+    out.append("from daomaiui.platform.win32 import UiWindow")
+    out.append("from daomaiui.render.raster import UiFramebuffer")
+    out.append("from daomaiui.render.paint import dui_rgba, DUI_STROKE_INSIDE")
+    out.append("from daomaiui.theme.viewphone import dui_viewphone_light, dui_viewphone_dark")
+    out.append("from daomaiui.theme.style_sheet import dss_load")
+    out.append("from daomaiui.text.font_registry_faces import dui_fonts_load_file")
+    out.append("from daomaiui.text.labels import dui_font_handle")
+    out.append("from daomaiui.kit.button import dk_button_at")
+    out.append("from daomaiui.kit.constants import DK_BTN_PLAIN, DK_ICON_NONE")
+    out.append("from daomaiui.inputs.line_edit_widget import din_line_edit")
+    out.append("from daomaiui.inputs.line_edit_options import DinLineOpts")
+    out.append("from daomaiui.inputs.constants import DIN_ECHO_PASSWORD")
+    out.append("from daomaiui.debug.server import UiDebugServer")
+    out.append("\n")
+    out.append("_SHEET: str = " + _str("\n".join(sheet)))
+    out.append("\n")
+    out.append("class _State:")
+    out.append("    regular: int\n    semi: int\n    bold: int\n    arial: int\n    arial_bold: int\n    mono: int\n    clicked: int\n    texts: list[str]\n    flags: list[int]\n")
+    out.append("    def __init__(self) -> None:")
+    out.append("        self.regular = dui_fonts_load_file(\"C:/Windows/Fonts/segoeui.ttf\")")
+    out.append("        self.semi = dui_fonts_load_file(\"C:/Windows/Fonts/seguisb.ttf\")")
+    out.append("        self.bold = dui_fonts_load_file(\"C:/Windows/Fonts/segoeuib.ttf\")")
+    out.append("        self.arial = dui_fonts_load_file(\"C:/Windows/Fonts/arial.ttf\")")
+    out.append("        self.arial_bold = dui_fonts_load_file(\"C:/Windows/Fonts/arialbd.ttf\")")
+    out.append("        self.mono = dui_fonts_load_file(\"C:/Windows/Fonts/consola.ttf\")")
+    out.append("        self.clicked = 0")
+    out.append("        self.texts = []")
+    i: int = 0
+    while i < texts:
+        out.append("        self.texts.append(\"\")")
+        i += 1
+    out.append("        self.flags = []")
+    for flag in flags:
+        out.append("        self.flags.append(" + str(flag) + ")")
+    out.append("\n")
+    for text in parts:
+        out.append(text)
+        out.append("")
+    out.append("def _draw(ui: Ui, st: _State, width: int, height: int) -> None:")
+    out.append("    ui.paint_rrect(0, 0, width * 256, height * 256, 0, " + _color(doc.bg) + ")")
+    for call in calls:
+        out.append(call)
+    out.append("\n")
+    out.append("def _arg(name: str, fallback: str) -> str:\n    i: int = 1\n    while i + 1 < len(sys.argv):\n        if sys.argv[i] == name:\n            return sys.argv[i + 1]\n        i += 1\n    return fallback\n\n")
+    out.append("def _run() -> int:")
+    out.append("    window: UiWindow = UiWindow()")
+    out.append("    if not window.open(" + _str(title) + ", " + str(doc.width) + ", " + str(doc.height) + "):")
+    out.append("        print(\"could not open the window\")")
+    out.append("        return 2")
+    out.append("    ui: Ui = Ui()")
+    out.append("    ui.style = dui_viewphone_" + ("dark" if doc.theme == "dark" else "light") + "()")
+    out.append("    state: _State = _State()")
+    out.append("    ui.style.set_fonts_px(state.regular, state.semi, 14)")
+    out.append("    errors: int = dss_load(_SHEET)")
+    out.append("    if errors != 0:")
+    out.append("        print(\"style sheet errors:\", errors)")
+    out.append("    inp: UiInput = UiInput()")
+    out.append("    fb: UiFramebuffer = UiFramebuffer()")
+    out.append("    port_text: str = _arg(\"--mcp\", \"\")")
+    out.append("    frames_text: str = _arg(\"--frames\", \"0\")")
+    out.append("    frames: int = int(frames_text)")
+    out.append("    server: list[UiDebugServer] = []")
+    out.append("    if port_text != \"\":")
+    out.append("        token: str = _arg(\"--token\", \"\")")
+    out.append("        inspector: UiDebugServer = UiDebugServer(int(port_text), token)")
+    out.append("        if not inspector.ok:")
+    out.append("            print(\"could not open the inspector port\")")
+    out.append("            window.close()")
+    out.append("            return 2")
+    out.append("        server.append(inspector)")
+    out.append("    drawn: int = 0")
+    out.append("    wait: int = 0")
+    out.append("    while window.poll(inp, wait):")
+    out.append("        ui.begin_frame(inp)")
+    out.append("        _draw(ui, state, window.client_w(), window.client_h())")
+    out.append("        ui.end_frame()")
+    out.append("        inp.frame_done()")
+    out.append("        window.apply(ui.out)")
+    out.append("        window.render_and_present(fb, ui.draw)")
+    out.append("        wait = ui.out.repaint_after_ms")
+    out.append("        if len(server) > 0:")
+    out.append("            server[0].poll_frame(ui, fb)")
+    out.append("            wait = 10")
+    out.append("        drawn += 1")
+    out.append("        if frames > 0:")
+    out.append("            wait = 0")
+    out.append("            if drawn >= frames:")
+    out.append("                break")
+    out.append("    if len(server) > 0:")
+    out.append("        server[0].close()")
+    out.append("    window.close()")
+    out.append("    return 0")
+    out.append("\n")
+    out.append("status: int = _run()")
+    out.append("sys.exit(status)")
+    app.source = "\n".join(out) + "\n"
+    return app

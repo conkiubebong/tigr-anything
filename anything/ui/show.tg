@@ -1,0 +1,101 @@
+"""The compact text form of a layout tree: one line per node, for an agent to read."""
+
+from anything.ui.ir import UiDoc, UiNode
+
+
+def _four(values: list[int]) -> str:
+    if values[0] == values[1] and values[0] == values[2] and values[0] == values[3]:
+        return str(values[0])
+    if values[0] == values[2] and values[1] == values[3]:
+        return str(values[0]) + "," + str(values[1])
+    return str(values[0]) + "," + str(values[1]) + "," + str(values[2]) + "," + str(values[3])
+
+
+def _any(values: list[int]) -> bool:
+    return values[0] != 0 or values[1] != 0 or values[2] != 0 or values[3] != 0
+
+
+def _label(node: UiNode) -> str:
+    text: str = node.name
+    if text == "" and len(node.lines) > 0:
+        text = node.lines[0].text
+    if len(text) > 48:
+        text = text[:47] + "~"
+    return text
+
+
+def ui_show_node(node: UiNode) -> str:
+    out: str = str(node.id) + " " + node.kind
+    label: str = _label(node)
+    if label != "":
+        out += " \"" + label + "\""
+    out += " " + str(node.x) + "," + str(node.y) + " " + str(node.w) + "x" + str(node.h)
+    if node.bg != "":
+        out += " bg" + node.bg
+    if len(node.lines) > 0 or node.kind == "input" or node.kind == "password":
+        out += " fg" + node.fg + " " + str(node.font_size10 // 10)
+        if node.font_weight != 400:
+            out += "/" + str(node.font_weight)
+    if _any(node.radius):
+        out += " r" + _four(node.radius)
+    if node.bordered():
+        out += " bd" + _four(node.border_w) + node.border_c
+    if _any(node.pad):
+        out += " pad" + _four(node.pad)
+    if _any(node.margin):
+        out += " mar" + _four(node.margin)
+    if node.gap != 0:
+        out += " gap" + str(node.gap)
+    if len(node.shadow) == 4:
+        out += " shadow"
+    if node.grad_from != "":
+        out += " gradient(" + str(node.grad_angle) + "," + node.grad_from + "," + node.grad_to + ")"
+    if node.disabled:
+        out += " disabled"
+    if node.checked:
+        out += " checked"
+    if node.hover_bg != "" or node.hover_fg != "" or node.hover_bc != "":
+        out += " hover(" + node.hover_bg + ("," + node.hover_fg if node.hover_fg != "" else "") + ")"
+    if node.focus_ring != "" or node.focus_bc != "":
+        out += " focus(" + (node.focus_ring if node.focus_ring != "" else node.focus_bc) + ")"
+    return out
+
+
+def _walk(doc: UiDoc, parent: int, depth: int, out: list[str], limit: int) -> None:
+    for node in doc.nodes:
+        if node.parent != parent:
+            continue
+        if len(out) >= limit:
+            return
+        out.append(" " * depth + ui_show_node(node))
+        _walk(doc, node.id, depth + 1, out, limit)
+
+
+def ui_show(doc: UiDoc, limit: int) -> str:
+    """The tree in indented lines, at most `limit` nodes, then what has no rule."""
+    out: list[str] = ["viewport " + str(doc.width) + "x" + str(doc.height) + " " + doc.theme + " bg" + doc.bg + " nodes " + str(len(doc.nodes))]
+    _walk(doc, 0, 0, out, limit + 1)
+    if len(doc.nodes) > limit:
+        out.append("... " + str(len(doc.nodes) - limit) + " more nodes")
+    if len(doc.unresolved) > 0:
+        kinds: list[str] = []
+        counts: list[int] = []
+        for gap in doc.unresolved:
+            at: int = -1
+            i: int = 0
+            while i < len(kinds):
+                if kinds[i] == gap.kind:
+                    at = i
+                i += 1
+            if at < 0:
+                kinds.append(gap.kind)
+                counts.append(1)
+            else:
+                counts[at] += 1
+        parts: list[str] = []
+        i: int = 0
+        while i < len(kinds):
+            parts.append(kinds[i] + " x" + str(counts[i]))
+            i += 1
+        out.append("unresolved: " + ", ".join(parts))
+    return "\n".join(out)

@@ -1,0 +1,205 @@
+"""A headless Chromium of our own, driven over the DevTools protocol. Windows.
+
+The browser gets a fresh profile directory and resolves no host name but
+loopback (unless asked otherwise), so a page under capture cannot reach a
+real backend."""
+
+import time
+import tigrfs_windows as tfs
+from proc_command import ProcCommand
+from proc_windows import proc_spawn, ProcChild
+from tigr_net import Conn, dial
+from tigr_websocket import WsConn, WsEvent, ws_client, client_request, generate_key, EV_TEXT, EV_CLOSE, EV_ERROR
+
+from anything.ui.ir import ui_json_str, ui_object
+
+
+def ui_find_browser(asked: str) -> str:
+    """`asked`, else an installed Chrome or Edge."""
+    if asked != "":
+        return asked
+    found: list[str] = [
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        "C:/Program Files/Microsoft/Edge/Application/msedge.exe"]
+    for path in found:
+        if tfs.exists(path):
+            return path
+    raise ValueError("no Chrome or Edge found; pass --browser PATH")
+
+
+class CdpBrowser:
+    child: list[ProcChild]
+    conn: list[Conn]
+    ws: list[WsConn]
+    session: str
+    next_id: int
+    profile: str
+    chunk: list[u8]
+
+    def __init__(self) -> None:
+        self.child = []
+        self.conn = []
+        self.ws = []
+        self.session = ""
+        self.next_id = 0
+        self.profile = ""
+        self.chunk = bytearray(65536)
+
+    def open(self, browser: str, remote: bool) -> None:
+        self.profile = tfs.make_temp_dir("", "tigr-ui-browser-")
+        command: ProcCommand = ProcCommand(browser)
+        args: list[str] = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + self.profile,
+                           "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                           "--disable-background-networking", "--disable-sync", "--hide-scrollbars",
+                           "--force-color-profile=srgb", "--ignore-certificate-errors"]
+        if not remote:
+            args.append("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost")
+        args.append("about:blank")
+        command.args = args
+        command.max_output = 65536
+        child: ProcChild = proc_spawn(command)
+        if not child.result_value.started:
+            raise OSError("could not start the browser: " + child.result_value.error)
+        self.child.append(child)
+        marker: str = self.profile + "/DevToolsActivePort"
+        tries: int = 0
+        lines: list[str] = []
+        while tries < 600:
+            child.drain()
+            if tfs.exists(marker):
+                text: str = tfs.read_text(marker)
+                lines = text.split("\n")
+                if len(lines) >= 2 and lines[1] != "":
+                    break
+            time.sleep(0.05)
+            tries += 1
+        if len(lines) < 2:
+            raise OSError("the browser did not report its DevTools port")
+        self._connect(int(lines[0].strip()), lines[1].strip())
+        created: str = self.call("Target.createTarget", "{\"url\":\"about:blank\"}")
+        made = ui_object(created)
+        target: str = made.text("targetId", "")
+        attached: str = self.call("Target.attachToTarget", "{\"targetId\":" + ui_json_str(target) + ",\"flatten\":true}")
+        joined = ui_object(attached)
+        self.session = joined.text("sessionId", "")
+
+    def _connect(self, port: int, path: str) -> None:
+        conn: Conn = dial("127.0.0.1:" + str(port), 5000)
+        if conn.err != 0:
+            raise OSError("cannot connect to the browser")
+        conn.set_deadline(30000)
+        self.conn.append(conn)
+        seed: list[int] = []
+        stamp: int = int(time.time() * 1000.0)
+        i: int = 0
+        while i < 16:
+            seed.append((stamp >> (i % 5)) & 255)
+            i += 1
+        key: str = generate_key(seed)
+        protocols: list[str] = []
+        extra: dict[str, str] = {}
+        host: str = "127.0.0.1:" + str(port)
+        request: str = client_request(host, path, key, protocols, extra)
+        conn.write_text(request)
+        head: list[u8] = []
+        one: list[u8] = bytearray(1)
+        while len(head) < 8192:
+            got: int = conn.read(one, 0, 1)
+            if got <= 0:
+                raise OSError("the browser closed the DevTools handshake")
+            head.append(one[0])
+            n: int = len(head)
+            if n >= 4 and int(head[n - 1]) == 10 and int(head[n - 2]) == 13 and int(head[n - 3]) == 10:
+                break
+        head.append(u8(0))
+        reply: str = head.decode_utf8()
+        if not reply.startswith("HTTP/1.1 101"):
+            raise OSError("the browser refused the DevTools connection: " + reply)
+        ws: WsConn = ws_client(seed)
+        ws.max_frame = 67108864
+        ws.max_message = 67108864
+        self.ws.append(ws)
+
+    def _flush(self) -> None:
+        out: list[int] = self.ws[0].take_output()
+        if len(out) == 0:
+            return
+        wire: list[u8] = bytearray(len(out))
+        i: int = 0
+        while i < len(out):
+            wire[i] = u8(out[i])
+            i += 1
+        sent: int = 0
+        while sent < len(wire):
+            n: int = self.conn[0].write(wire, sent, len(wire) - sent)
+            if n <= 0:
+                raise OSError("the DevTools connection broke while sending")
+            sent += n
+
+    def call(self, method: str, params: str) -> str:
+        """Send one command and return its `result` object as JSON text."""
+        self.next_id += 1
+        ident: str = str(self.next_id)
+        message: str = "{\"id\":" + ident + ",\"method\":\"" + method + "\",\"params\":" + params
+        if self.session != "":
+            message += ",\"sessionId\":" + ui_json_str(self.session)
+        message += "}"
+        self.ws[0].send_text(message)
+        self._flush()
+        prefix: str = "{\"id\":" + ident + ","
+        while True:
+            events: list[WsEvent] = self.ws[0].take_events()
+            for event in events:
+                if event.kind == EV_CLOSE or event.kind == EV_ERROR:
+                    raise OSError("the browser closed the DevTools connection")
+                if event.kind != EV_TEXT or not event.text.startswith(prefix):
+                    continue
+                reply = ui_object(event.text)
+                if reply.has("error"):
+                    raise ValueError(method + " failed: " + reply.raw("error", ""))
+                return reply.raw("result", "{}")
+            got: int = self.conn[0].read(self.chunk, 0, len(self.chunk))
+            if got <= 0:
+                raise OSError("no reply from the browser to " + method)
+            data: list[int] = []
+            i: int = 0
+            while i < got:
+                data.append(int(self.chunk[i]))
+                i += 1
+            self.ws[0].feed(data)
+            self._flush()
+
+    def evaluate(self, expression: str) -> str:
+        """The string value of a JavaScript expression ("" for anything else)."""
+        body: str = ui_json_str(expression)
+        params: str = "{\"expression\":" + body + ",\"returnByValue\":true,\"awaitPromise\":true}"
+        raw: str = self.call("Runtime.evaluate", params)
+        reply = ui_object(raw)
+        if reply.has("exceptionDetails"):
+            detail: str = reply.raw("exceptionDetails", "")
+            if len(detail) > 400:
+                detail = detail[:400]
+            raise ValueError("page script failed: " + detail)
+        value_raw: str = reply.raw("result", "{}")
+        value = ui_object(value_raw)
+        return value.text("value", "")
+
+    def close(self) -> None:
+        """End the browser and its children, then delete the profile."""
+        if len(self.conn) > 0:
+            self.conn[0].close()
+        if len(self.child) > 0:
+            self.child[0].kill()
+            rounds: int = 0
+            while self.child[0].pump(50) and rounds < 100:
+                rounds += 1
+        tries: int = 0
+        while self.profile != "" and tries < 40:
+            try:
+                tfs.remove_all(self.profile)
+                break
+            except OSError as error:
+                tries += 1
+                time.sleep(0.1)

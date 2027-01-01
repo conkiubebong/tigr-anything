@@ -1,0 +1,244 @@
+"""Dump a running DaoMaiUI program through its UI debug inspector.
+
+The inspector is the loopback server behind DaoMaiUI's debug MCP
+(`ui.inspect_tree`, `ui.screenshot`); this reads the same two documents."""
+
+import tigrfs_windows as tfs
+from tigr_net import Conn, dial
+from tigr_json import JsonArray, JsonObject
+from image.png_encoder import encode_png
+
+from anything.ui.ir import ui_array, ui_ints, ui_json_str, ui_object
+
+
+_TILE_W: int = 320
+_TILE_H: int = 240
+
+
+class UiSeen:
+    """A widget or a text run of the port, in CSS pixels."""
+    node: int          # the generator's node id, 0 for hand-written code
+    kind: str
+    name: str
+    text: str
+    enabled: bool
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def __init__(self) -> None:
+        self.node = 0
+        self.kind = ""
+        self.name = ""
+        self.text = ""
+        self.enabled = True
+        self.x = 0
+        self.y = 0
+        self.w = 0
+        self.h = 0
+
+
+class UiNativeDump:
+    width: int          # device pixels of the image
+    height: int
+    scale: int          # permille
+    widgets: list[UiSeen]
+    texts: list[UiSeen]
+    pixels: list[int]   # 0xRRGGBB, row by row
+
+    def __init__(self) -> None:
+        self.width = 0
+        self.height = 0
+        self.scale = 1000
+        self.widgets = []
+        self.texts = []
+        self.pixels = []
+
+    def pixel(self, x: int, y: int) -> int:
+        """Colour at device pixel (x, y), -1 outside the frame."""
+        if x < 0 or y < 0 or x >= self.width or y >= self.height:
+            return -1
+        return self.pixels[y * self.width + x]
+
+
+def _get(port: int, token: str, path: str) -> list[u8]:
+    conn: Conn = dial("127.0.0.1:" + str(port), 3000)
+    if conn.err != 0:
+        raise OSError("no inspector on 127.0.0.1:" + str(port))
+    conn.set_deadline(20000)
+    head: str = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + str(port) + "\r\n"
+    if token != "":
+        head += "Authorization: Bearer " + token + "\r\n"
+    head += "\r\n"
+    conn.write_text(head)
+    data: list[u8] = []
+    chunk: list[u8] = bytearray(65536)
+    while len(data) < 16777216:
+        got: int = conn.read(chunk, 0, len(chunk))
+        if got <= 0:
+            break
+        i: int = 0
+        while i < got:
+            data.append(chunk[i])
+            i += 1
+    conn.close()
+    n: int = len(data)
+    start: int = 0
+    while start + 4 <= n:
+        if int(data[start]) == 13 and int(data[start + 1]) == 10 and int(data[start + 2]) == 13 and int(data[start + 3]) == 10:
+            break
+        start += 1
+    if start + 4 > n or n < 12 or int(data[9]) != 50:
+        raise OSError("the inspector refused " + path + " (token?)")
+    body: list[u8] = []
+    i: int = start + 4
+    while i < n:
+        body.append(data[i])
+        i += 1
+    return body
+
+
+def _tile(dump: UiNativeDump, port: int, token: str, x: int, y: int) -> None:
+    data: list[u8] = _get(port, token, "/screenshot?x=" + str(x) + "&y=" + str(y) + "&w=" + str(_TILE_W) + "&h=" + str(_TILE_H))
+    values: list[int] = []
+    number: int = -1
+    i: int = 2
+    n: int = len(data)
+    while i < n:
+        b: int = int(data[i])
+        if b >= 48 and b <= 57:
+            if number < 0:
+                number = 0
+            number = number * 10 + b - 48
+        elif number >= 0:
+            values.append(number)
+            number = -1
+        i += 1
+    if number >= 0:
+        values.append(number)
+    if len(values) < 3 or len(values) < 3 + values[0] * values[1] * 3:
+        raise OSError("short screenshot from the inspector")
+    w: int = values[0]
+    h: int = values[1]
+    row: int = 0
+    while row < h:
+        column: int = 0
+        while column < w:
+            at: int = 3 + (row * w + column) * 3
+            dump.pixels[(y + row) * dump.width + x + column] = (values[at] << 16) | (values[at + 1] << 8) | values[at + 2]
+            column += 1
+        row += 1
+
+
+def _css(value: int, scale: int) -> int:
+    return (value * 1000 + scale // 2) // scale
+
+
+def _place(seen: UiSeen, item: JsonObject, scale: int) -> None:
+    seen.x = _css(item.integer("x", 0), scale)
+    seen.y = _css(item.integer("y", 0), scale)
+    seen.w = _css(item.integer("w", 0), scale)
+    seen.h = _css(item.integer("h", 0), scale)
+
+
+def _tree(dump: UiNativeDump, source: str) -> None:
+    root: JsonObject = ui_object(source)
+    screen_raw: str = root.raw("screen", "{}")
+    screen: JsonObject = ui_object(screen_raw)
+    dump.width = screen.integer("w", 0)
+    dump.height = screen.integer("h", 0)
+    dump.scale = screen.integer("scale_permille", 1000)
+    if dump.width < 1 or dump.height < 1 or dump.width > 8192 or dump.height > 8192 or dump.scale < 1:
+        raise ValueError("the inspector reports no screen")
+    widgets_raw: str = root.raw("widgets", "[]")
+    widgets: JsonArray = ui_array(widgets_raw)
+    i: int = 0
+    while i < widgets.size():
+        raw: str = widgets.raw(i, "{}")
+        item: JsonObject = ui_object(raw)
+        seen: UiSeen = UiSeen()
+        _place(seen, item, dump.scale)
+        seen.kind = item.text("kind", "")
+        seen.name = item.text("label", "")
+        seen.enabled = item.boolean("enabled", True)
+        state_raw: str = item.raw("state", "{}")
+        state: JsonObject = ui_object(state_raw)
+        seen.node = state.integer("node", 0)
+        inside_raw: str = item.raw("texts", "[]")
+        inside: JsonArray = ui_array(inside_raw)
+        if inside.size() > 0:
+            first: str = inside.raw(0, "\"\"")
+            wrapped: JsonObject = ui_object("{\"t\":" + first + "}")
+            seen.text = wrapped.text("t", "")
+        dump.widgets.append(seen)
+        i += 1
+    texts_raw: str = root.raw("texts", "[]")
+    texts: JsonArray = ui_array(texts_raw)
+    i = 0
+    while i < texts.size():
+        raw: str = texts.raw(i, "{}")
+        item: JsonObject = ui_object(raw)
+        seen: UiSeen = UiSeen()
+        _place(seen, item, dump.scale)
+        seen.text = item.text("text", "")
+        dump.texts.append(seen)
+        i += 1
+
+
+def ui_dump_native(port: int, token: str) -> UiNativeDump:
+    """The tree and the pixels of the program listening on `port`."""
+    body: list[u8] = _get(port, token, "/snapshot")
+    body.append(u8(0))
+    source: str = body.decode_utf8()
+    dump: UiNativeDump = UiNativeDump()
+    _tree(dump, source)
+    total: int = dump.width * dump.height
+    i: int = 0
+    while i < total:
+        dump.pixels.append(0)
+        i += 1
+    y: int = 0
+    while y < dump.height:
+        x: int = 0
+        while x < dump.width:
+            _tile(dump, port, token, x, y)
+            x += _TILE_W
+        y += _TILE_H
+    return dump
+
+
+def ui_save_png(dump: UiNativeDump, path: str) -> None:
+    samples: list[int] = []
+    for value in dump.pixels:
+        samples.append((value >> 16) & 255)
+        samples.append((value >> 8) & 255)
+        samples.append(value & 255)
+    png: list[int] = encode_png(dump.width, dump.height, 2, 8, samples)
+    tfs.write_file(path, png)
+
+
+def _seen_json(seen: UiSeen) -> str:
+    out: str = "{\"r\":[" + str(seen.x) + "," + str(seen.y) + "," + str(seen.w) + "," + str(seen.h) + "]"
+    if seen.node != 0:
+        out += ",\"node\":" + str(seen.node)
+    if seen.kind != "":
+        out += ",\"k\":" + ui_json_str(seen.kind)
+    if seen.name != "":
+        out += ",\"name\":" + ui_json_str(seen.name)
+    if seen.text != "":
+        out += ",\"t\":" + ui_json_str(seen.text)
+    if not seen.enabled:
+        out += ",\"dis\":1"
+    return out + "}"
+
+
+def ui_native_json(dump: UiNativeDump) -> str:
+    """The dump without its pixels."""
+    widgets: list[str] = []
+    for seen in dump.widgets:
+        widgets.append(_seen_json(seen))
+    texts: list[str] = []
+    for seen in dump.texts:
+        texts.append(_seen_json(seen))
+    return "{\"schema\":\"tigr-anything/ui@1\",\"source\":\"daomaiui\",\"viewport\":{\"w\":" + str(dump.width) + ",\"h\":" + str(dump.height) + ",\"dpr\":" + str(dump.scale // 10) + "},\"widgets\":[" + ",\n".join(widgets) + "],\"texts\":[" + ",\n".join(texts) + "]}\n"

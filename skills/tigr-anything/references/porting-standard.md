@@ -73,7 +73,7 @@ Ngưỡng mặc định (CSS px, kênh màu 0–255), lấy từ `anything/ui/di
 
 - Chụp cùng viewport, DPI, theme, font, dữ liệu, trạng thái. So pixel của `ui diff` cần ảnh cùng cỡ và scale 100%.
 - Luôn **nhìn** ảnh sau khi đo: công cụ không thấy hết.
-- Nguồn web: `ui capture <url> <web.json> --shot web.png` → `ui show` / `ui gen` → `ui diff <web.json> --port N --web-shot web.png`. **Đang phát triển**: mã ở `cli/commands/ui_commands.tg`, chưa nối vào CLI `tigr-anything` (kiểm 2027-01-01). Chưa dùng được thì đo theo [Web → DaoMaiUI](../../framework-to-daomaiui/references/web-to-daomaiui.md).
+- Nguồn web: `ui capture <url> <web.json> --shot web.png` → `ui show` / `ui gen` → `ui diff <web.json> --port N --web-shot web.png`. Lệnh `ui` chạy trên Windows; chưa xử lý img, svg, icon, select, canvas và không thu giá trị ô nhập. Phần đó đo theo [Web → DaoMaiUI](../../framework-to-daomaiui/references/web-to-daomaiui.md).
 - Nguồn không phải web: chụp ảnh hai bên, đo theo bảng trên, ghi phương pháp.
 - `graph`, `card match`, test logic **không** chứng minh hình ảnh đúng.
 

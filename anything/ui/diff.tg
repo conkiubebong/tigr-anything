@@ -1,0 +1,477 @@
+"""Compare a captured web tree with a dump of the port, property by property.
+
+Widgets the generator registered are matched by node id; everything else
+(a hand-written port) by the text it shows, nearest first. Colours, borders
+and radii are read from the port's pixels, not from what its code asked for.
+
+The thresholds are V1-V6 of skills/tigr-anything/references/porting-standard.md;
+change both together. V7/V8 (fonts, assets, shadows) are not measured."""
+
+from anything.ui.ir import UiDoc, UiNode, UiLine, ui_backdrop, ui_blend, ui_hex, ui_rgba
+from anything.ui.native import UiNativeDump, UiSeen
+from image import decode_png_file, PngImage
+
+
+class UiDelta:
+    score: int
+    line: str
+
+    def __init__(self, score: int, line: str) -> None:
+        self.score = score
+        self.line = line
+
+
+class UiDiff:
+    deltas: list[UiDelta]
+    names: list[str]          # property families
+    checked: list[int]
+    off: list[int]
+    nodes: int
+    matched: int
+    extra: list[str]
+    pixels: str
+
+    def __init__(self) -> None:
+        self.pixels = ""
+        self.deltas = []
+        self.names = []
+        self.checked = []
+        self.off = []
+        self.nodes = 0
+        self.matched = 0
+        self.extra = []
+
+    def count(self, family: str, bad: bool) -> None:
+        i: int = 0
+        while i < len(self.names):
+            if self.names[i] == family:
+                self.checked[i] += 1
+                if bad:
+                    self.off[i] += 1
+                return
+            i += 1
+        self.names.append(family)
+        self.checked.append(1)
+        self.off.append(1 if bad else 0)
+
+
+def _abs(value: int) -> int:
+    return value if value >= 0 else -value
+
+
+def _number(diff: UiDiff, who: str, family: str, prop: str, web: int, port: int, allowed: int) -> None:
+    gap: int = _abs(web - port)
+    diff.count(family, gap > allowed)
+    if gap > allowed:
+        diff.deltas.append(UiDelta(gap, who + ": " + prop + " " + str(web) + " -> " + str(port)))
+
+
+def _distance(a: list[int], b: list[int]) -> int:
+    worst: int = _abs(a[0] - b[0])
+    if _abs(a[1] - b[1]) > worst:
+        worst = _abs(a[1] - b[1])
+    if _abs(a[2] - b[2]) > worst:
+        worst = _abs(a[2] - b[2])
+    return worst
+
+
+def _colour(diff: UiDiff, who: str, family: str, web: list[int], port: list[int], allowed: int) -> None:
+    gap: int = _distance(web, port)
+    diff.count(family, gap > allowed)
+    if gap > allowed:
+        diff.deltas.append(UiDelta(gap // 3 + 3, who + ": " + family + " " + ui_hex(web) + " -> " + ui_hex(port)))
+
+
+def _rgb(value: int) -> list[int]:
+    return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+
+
+def _device(value: int, dump: UiNativeDump) -> int:
+    return (value * dump.scale + 500) // 1000
+
+
+def _common(dump: UiNativeDump, x: int, y: int, w: int, h: int, inset: int) -> int:
+    """The most frequent colour on the ring `inset` CSS pixels inside a box, -1 if off screen."""
+    left: int = _device(x + inset, dump)
+    top: int = _device(y + inset, dump)
+    right: int = _device(x + w - inset, dump) - 1
+    bottom: int = _device(y + h - inset, dump) - 1
+    seen: list[int] = []
+    counts: list[int] = []
+    px: int = left
+    while px <= right:
+        _tally(seen, counts, dump.pixel(px, top))
+        _tally(seen, counts, dump.pixel(px, bottom))
+        px += 1
+    py: int = top
+    while py <= bottom:
+        _tally(seen, counts, dump.pixel(left, py))
+        _tally(seen, counts, dump.pixel(right, py))
+        py += 1
+    best: int = -1
+    most: int = 0
+    i: int = 0
+    while i < len(seen):
+        if counts[i] > most:
+            most = counts[i]
+            best = seen[i]
+        i += 1
+    return best
+
+
+def _tally(seen: list[int], counts: list[int], value: int) -> None:
+    if value < 0:
+        return
+    i: int = 0
+    while i < len(seen):
+        if seen[i] == value:
+            counts[i] += 1
+            return
+        i += 1
+    seen.append(value)
+    counts.append(1)
+
+
+def _ink(dump: UiNativeDump, seen: UiSeen, behind: list[int]) -> list[int]:
+    """The colour in a text run farthest from what is behind it."""
+    best: list[int] = [behind[0], behind[1], behind[2]]
+    far: int = 0
+    y: int = _device(seen.y, dump)
+    bottom: int = _device(seen.y + seen.h, dump)
+    right: int = _device(seen.x + seen.w, dump)
+    while y < bottom:
+        x: int = _device(seen.x, dump)
+        while x < right:
+            value: int = dump.pixel(x, y)
+            if value >= 0:
+                rgb: list[int] = _rgb(value)
+                gap: int = _distance(rgb, behind)
+                if gap > far:
+                    far = gap
+                    best = [rgb[0], rgb[1], rgb[2]]
+            x += 1
+        y += 1
+    return best
+
+
+def _radius(dump: UiNativeDump, x: int, y: int, w: int, h: int) -> int:
+    """Corner radius (CSS px) read along the top row of the box; -1 when the
+    box does not stand out enough from what surrounds it."""
+    left: int = _device(x, dump)
+    top: int = _device(y, dump)
+    wide: int = _device(w, dump)
+    outside_value: int = dump.pixel(left - 1, top - 1)
+    edge_value: int = dump.pixel(left + wide // 2, top)
+    if outside_value < 0 or edge_value < 0:
+        return -1
+    outside: list[int] = _rgb(outside_value)
+    edge: list[int] = _rgb(edge_value)
+    contrast: int = _distance(outside, edge)
+    if contrast < 10:
+        return -1
+    missing: int = 0     # uncovered length, in 1/256 pixel
+    i: int = 0
+    limit: int = wide // 2
+    while i < limit:
+        value: int = dump.pixel(left + i, top)
+        rgb: list[int] = _rgb(value)
+        cover: int = _distance(outside, rgb) * 256 // contrast
+        if cover >= 250:
+            break
+        missing += 256 - cover
+        i += 1
+    if missing < 160:
+        return 0
+    # On the first pixel row a corner of radius r leaves r - sqrt(r - 1/4) uncovered.
+    best: int = 0
+    closest: int = 1000000000
+    r: int = 1
+    while r <= 64:
+        root: int = _isqrt((r * 4 - 1) * 16384)
+        uncovered: int = r * 256 - root
+        if _abs(uncovered - missing) < closest:
+            closest = _abs(uncovered - missing)
+            best = r
+        r += 1
+    return (best * 1000 + dump.scale // 2) // dump.scale
+
+
+def _isqrt(value: int) -> int:
+    if value <= 0:
+        return 0
+    guess: int = value
+    better: int = (guess + 1) // 2
+    while better < guess:
+        guess = better
+        better = (guess + value // guess) // 2
+    return guess
+
+
+def _far(seen: UiSeen, x: int, y: int) -> int:
+    return _abs(seen.x - x) + _abs(seen.y - y)
+
+
+def _text_match(dump: UiNativeDump, used: list[bool], line: UiLine) -> int:
+    best: int = -1
+    score: int = 1000000000
+    for exact in [True, False]:
+        i: int = 0
+        while i < len(dump.texts):
+            text: str = dump.texts[i].text
+            same: bool = text == line.text
+            if not exact:
+                same = len(text) >= 4 and len(line.text) >= 4 and (line.text.startswith(text) or text.startswith(line.text))
+            if same and not used[i]:
+                far: int = _far(dump.texts[i], line.x, line.y)
+                if far < score:
+                    score = far
+                    best = i
+            i += 1
+        if best >= 0:
+            break
+    return best
+
+
+def _widget_match(dump: UiNativeDump, used: list[bool], node: UiNode) -> int:
+    i: int = 0
+    while i < len(dump.widgets):
+        if dump.widgets[i].node == node.id:
+            return i
+        i += 1
+    if node.kind != "button" and node.kind != "link" and node.kind != "input" and node.kind != "password" and node.kind != "checkbox":
+        return -1
+    label: str = node.lines[0].text if len(node.lines) > 0 else ""
+    best: int = -1
+    score: int = 400      # farther than this in CSS px is another widget
+    i = 0
+    while i < len(dump.widgets):
+        seen: UiSeen = dump.widgets[i]
+        if seen.node == 0 and not used[i]:
+            named: bool = (label != "" and (seen.text == label or seen.name == label)) or (node.name != "" and seen.name == node.name)
+            far: int = _far(seen, node.x, node.y)
+            # An unnamed control of the same family standing where the web one stands.
+            same_family: bool = (node.kind == "input" or node.kind == "password") and (seen.kind.find("edit") >= 0 or seen.kind.find("input") >= 0) and far < 60
+            if (named or same_family) and far < score:
+                score = far
+                best = i
+        i += 1
+    return best
+
+
+def _glyph_only(text: str) -> bool:
+    """An icon font glyph (private use area), not words."""
+    for ch in text:
+        code: int = ord(ch)
+        if code < 57344 or code > 63743:
+            return False
+    return True
+
+
+def _who(node: UiNode) -> str:
+    name: str = node.name
+    if name == "" and len(node.lines) > 0:
+        name = node.lines[0].text
+    if len(name) > 28:
+        name = name[:27] + "~"
+    if name == "":
+        return node.kind + " #" + str(node.id)
+    return node.kind + " \"" + name + "\""
+
+
+def ui_diff(doc: UiDoc, dump: UiNativeDump) -> UiDiff:
+    diff: UiDiff = UiDiff()
+    used_text: list[bool] = []
+    i: int = 0
+    while i < len(dump.texts):
+        used_text.append(False)
+        i += 1
+    used_widget: list[bool] = []
+    i = 0
+    while i < len(dump.widgets):
+        used_widget.append(False)
+        i += 1
+    index: int = 0
+    while index < len(doc.nodes):
+        node: UiNode = doc.nodes[index]
+        at_node: int = index
+        index += 1
+        # A text element whose words belong to the button around it has nothing to compare.
+        if node.kind.startswith("unsupported:") or (node.kind == "text" and len(node.lines) == 0 and node.bg == ""):
+            continue
+        diff.nodes += 1
+        who: str = _who(node)
+        behind: list[int] = ui_backdrop(doc, at_node)
+        fill: list[int] = ui_blend(behind, node.bg)
+        x: int = node.x
+        y: int = node.y
+        w: int = node.w
+        h: int = node.h
+        found: bool = False
+        widget: int = _widget_match(dump, used_widget, node)
+        if widget >= 0:
+            used_widget[widget] = True
+            seen: UiSeen = dump.widgets[widget]
+            found = True
+            x = seen.x
+            y = seen.y
+            w = seen.w
+            h = seen.h
+            _number(diff, who, "position", "x", node.x, seen.x, 2)
+            _number(diff, who, "position", "y", node.y, seen.y, 2)
+            _number(diff, who, "size", "width", node.w, seen.w, 2)
+            _number(diff, who, "size", "height", node.h, seen.h, 2)
+            if node.kind == "button" or node.kind == "input" or node.kind == "checkbox":
+                diff.count("disabled", node.disabled == seen.enabled)
+                if node.disabled == seen.enabled:
+                    diff.deltas.append(UiDelta(40, who + ": disabled " + str(node.disabled) + " -> " + str(not seen.enabled)))
+        for line in node.lines:
+            text: int = _text_match(dump, used_text, line)
+            if text < 0:
+                diff.count("text", True)
+                diff.deltas.append(UiDelta(100, who + ": text missing \"" + line.text[:40] + "\""))
+                continue
+            used_text[text] = True
+            found = True
+            diff.count("text", dump.texts[text].text != line.text)
+            if dump.texts[text].text != line.text:
+                diff.deltas.append(UiDelta(30, who + ": text \"" + line.text[:30] + "\" -> \"" + dump.texts[text].text[:30] + "\""))
+            run: UiSeen = dump.texts[text]
+            _number(diff, who, "text position", "text x", line.x, run.x, 2)
+            _number(diff, who, "text position", "text y", line.y, run.y, 2)
+            allowed: int = line.w // 25
+            if allowed < 3:
+                allowed = 3
+            _number(diff, who, "font size", "text width", line.w, run.w, allowed)
+            _number(diff, who, "font size", "text height", line.h, run.h, 3)
+            if node.fg != "":
+                wanted: list[int] = ui_blend(fill, node.fg)
+                # What the port really has behind the run, not what the page does.
+                around: int = _common(dump, run.x, run.y, run.w, run.h, 0)
+                under: list[int] = _rgb(around) if around >= 0 else fill
+                painted: list[int] = _ink(dump, run, under)
+                _colour(diff, who, "text colour", wanted, painted, 48)
+        # Surfaces: only what the web node paints itself.
+        bordered: bool = node.bordered()
+        # A native check box is drawn by the browser; its computed box says nothing.
+        if node.kind != "checkbox" and (node.bg != "" or bordered) and node.w >= 8 and node.h >= 8:
+            if node.bg != "":
+                value: int = _common(dump, x, y, w, h, 3)
+                if value >= 0:
+                    got: list[int] = _rgb(value)
+                    _colour(diff, who, "background", fill, got, 8)
+                    if widget < 0 and len(node.lines) == 0 and _distance(fill, got) <= 8:
+                        found = True
+            if bordered and node.border_w[3] > 0:
+                value: int = dump.pixel(_device(x, dump), _device(y + h // 2, dump))
+                if value >= 0:
+                    wanted: list[int] = ui_blend(fill, node.border_c)
+                    got: list[int] = _rgb(value)
+                    _colour(diff, who, "border", wanted, got, 16)
+            corner: int = _radius(dump, x, y, w, h)
+            if corner >= 0:
+                _number(diff, who, "radius", "radius", node.radius[0], corner, 2)
+        if found:
+            diff.matched += 1
+    for node in doc.nodes:
+        if node.placeholder == "":
+            continue
+        i = 0
+        while i < len(dump.texts):
+            if not used_text[i] and dump.texts[i].text == node.placeholder:
+                used_text[i] = True
+                break
+            i += 1
+    i = 0
+    while i < len(dump.texts):
+        if not used_text[i] and dump.texts[i].text != "" and not _glyph_only(dump.texts[i].text):
+            diff.extra.append(dump.texts[i].text)
+        i += 1
+    return diff
+
+
+def _differs(shot: PngImage, dump: UiNativeDump, x: int, y: int) -> bool:
+    value: int = dump.pixels[y * dump.width + x]
+    red: int = _abs(shot.pixel_r(x, y) - ((value >> 16) & 255))
+    green: int = _abs(shot.pixel_g(x, y) - ((value >> 8) & 255))
+    blue: int = _abs(shot.pixel_b(x, y) - (value & 255))
+    return red > 24 or green > 24 or blue > 24
+
+
+def _share(shot: PngImage, dump: UiNativeDump, x: int, y: int, w: int, h: int) -> int:
+    """Per mille of the pixels of a box that differ between the page and the port."""
+    left: int = max(x, 0)
+    top: int = max(y, 0)
+    right: int = min(x + w, min(shot.width, dump.width))
+    bottom: int = min(y + h, min(shot.height, dump.height))
+    total: int = 0
+    wrong: int = 0
+    row: int = top
+    while row < bottom:
+        column: int = left
+        while column < right:
+            total += 1
+            if _differs(shot, dump, column, row):
+                wrong += 1
+            column += 1
+        row += 1
+    return wrong * 1000 // total if total > 0 else 0
+
+
+def ui_diff_pixels(diff: UiDiff, doc: UiDoc, dump: UiNativeDump, path: str) -> None:
+    """Compare the port's frame with the page image taken at capture: this sees
+    what no property check can (missing images and icons, invisible text)."""
+    shot: PngImage = decode_png_file(path)
+    if shot.error != 0 or shot.sample_depth != 8 or dump.scale != 1000 or shot.width != dump.width or shot.height != dump.height:
+        diff.pixels = "pixels: not compared (image size or display scale differs)"
+        return
+    for node in doc.nodes:
+        share: int = _share(shot, dump, node.x, node.y, node.w, node.h)
+        # Glyph edges alone differ between the two rasterisers.
+        allowed: int = 400 if node.kind == "text" else 200
+        diff.count("looks", share > allowed)
+        if share > allowed:
+            diff.deltas.append(UiDelta(share // 10, _who(node) + ": " + str(share // 10) + "% of its pixels differ at " + str(node.x) + "," + str(node.y) + " " + str(node.w) + "x" + str(node.h)))
+    whole: int = _share(shot, dump, 0, 0, dump.width, dump.height)
+    diff.pixels = "pixels differing from the page: " + str(whole // 10) + "." + str(whole % 10) + "%"
+
+
+def ui_diff_report(diff: UiDiff, limit: int) -> str:
+    """At most `limit` differences, largest first, then the totals."""
+    taken: list[bool] = []
+    for item in diff.deltas:
+        taken.append(False)
+    out: list[str] = []
+    while len(out) < limit and len(out) < len(diff.deltas):
+        best: int = -1
+        score: int = -1
+        i: int = 0
+        while i < len(diff.deltas):
+            if not taken[i] and diff.deltas[i].score > score:
+                score = diff.deltas[i].score
+                best = i
+            i += 1
+        taken[best] = True
+        out.append(diff.deltas[best].line)
+    if len(diff.deltas) > len(out):
+        out.append("... " + str(len(diff.deltas) - len(out)) + " smaller differences")
+    total: int = 0
+    wrong: int = 0
+    parts: list[str] = []
+    i: int = 0
+    while i < len(diff.names):
+        total += diff.checked[i]
+        wrong += diff.off[i]
+        parts.append(diff.names[i] + " " + str(diff.checked[i] - diff.off[i]) + "/" + str(diff.checked[i]))
+        i += 1
+    percent: int = (total - wrong) * 100 // total if total > 0 else 0
+    out.append("located " + str(diff.matched) + "/" + str(diff.nodes) + " nodes; " + str(total - wrong) + "/" + str(total) + " checks within tolerance (" + str(percent) + "%)")
+    out.append(", ".join(parts))
+    if diff.pixels != "":
+        out.append(diff.pixels)
+    if len(diff.extra) > 0:
+        shown: list[str] = []
+        for text in diff.extra:
+            if len(shown) < 5:
+                shown.append("\"" + text[:30] + "\"")
+        out.append("only in the port: " + str(len(diff.extra)) + " texts, e.g. " + ", ".join(shown))
+    return "\n".join(out)

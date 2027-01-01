@@ -13,7 +13,9 @@ from zip_reader import ZipEntry, list_entries, verify_stored_crc
 from pack_host import TARGET, PLATFORM_DIR, EXE_SUFFIX, SEPARATOR, exists, is_dir, is_file, read_file, write_file, write_text, create_dir_all, walk, copy_file, path_join, proc_run
 
 # Every Tigr module the native CLI and MCP server are built from.
-MODULES: list[str] = ["tigr_json", "tigr_fs", "tigr_win32", "tigr_xxhash"]
+MODULES: list[str] = ["tigr_json", "tigr_fs", "tigr_win32", "tigr_xxhash", "tigr_process", "tigr_posix", "tigr_net",
+                      "tigr_http", "tigr_websocket", "tigr_task", "tigr_base64", "tigr_sha256", "tigr_image",
+                      "tigr_deflate", "tigr_bytesutil", "tigr_checksums"]
 
 
 class Bundle:

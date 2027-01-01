@@ -1,0 +1,212 @@
+"""`tigr-anything ui capture|show|gen|diff`. Windows: it drives a browser."""
+
+import tigrfs_windows as tfs
+
+from anything.ui.capture import ui_capture, UiCaptureOptions
+from anything.ui.gen import ui_generate, UiApp
+from anything.ui.diff import ui_diff, ui_diff_pixels, ui_diff_report, UiDiff
+from anything.ui.native import ui_dump_native, ui_native_json, ui_save_png, UiNativeDump
+from anything.ui.ir import ui_parse, UiDoc
+from anything.ui.show import ui_show
+
+
+UI_USAGE: str = "       tigr-anything ui capture <url> <web.json> [--viewport WxH] [--theme light|dark] [--wait MS] [--preload JS] [--setup JS] [--shot PNG] [--scripts DIR] [--browser EXE] [--no-states] [--allow-remote]\n       tigr-anything ui show <web.json> [--limit N] [--sources FILE...]\n       tigr-anything ui gen <web.json> <out-dir> [--title T]\n       tigr-anything ui diff <web.json> --port N [--token T] [--max N] [--dump FILE] [--shot PNG] [--web-shot PNG]"
+
+
+def _int(text: str, name: str) -> int:
+    if len(text) == 0 or len(text) > 7:
+        raise ValueError("invalid " + name)
+    for ch in text:
+        if ch < "0" or ch > "9":
+            raise ValueError("invalid " + name)
+    return int(text)
+
+
+def _value(args: list[str], at: int) -> str:
+    if at + 1 >= len(args):
+        raise ValueError("missing value after " + args[at])
+    return args[at + 1]
+
+
+def _capture(args: list[str]) -> int:
+    if len(args) < 2:
+        raise ValueError("ui capture needs a URL and an output file")
+    options: UiCaptureOptions = UiCaptureOptions()
+    options.url = args[0]
+    options.out = args[1]
+    i: int = 2
+    while i < len(args):
+        flag: str = args[i]
+        if flag == "--no-states":
+            options.states = False
+            i += 1
+            continue
+        if flag == "--allow-remote":
+            options.remote = True
+            i += 1
+            continue
+        value: str = _value(args, i)
+        if flag == "--viewport":
+            parts: list[str] = value.split("x")
+            if len(parts) != 2:
+                raise ValueError("--viewport wants WxH")
+            options.width = _int(parts[0], "width")
+            options.height = _int(parts[1], "height")
+        elif flag == "--theme" and (value == "light" or value == "dark"):
+            options.theme = value
+        elif flag == "--wait":
+            options.wait_ms = _int(value, "wait")
+        elif flag == "--preload":
+            options.preload = value
+        elif flag == "--setup":
+            options.setup = value
+        elif flag == "--shot":
+            options.shot = value
+        elif flag == "--scripts":
+            options.scripts = value
+        elif flag == "--browser":
+            options.browser = value
+        else:
+            raise ValueError("unknown ui capture option: " + flag)
+        i += 2
+    doc: UiDoc = ui_capture(options)
+    print("captured", len(doc.nodes), "nodes,", len(doc.unresolved), "unresolved ->", options.out)
+    return 0
+
+
+def _read_doc(path: str) -> UiDoc:
+    text: str = tfs.read_text(path)
+    return ui_parse(text)
+
+
+def _show(args: list[str]) -> int:
+    if len(args) < 1:
+        raise ValueError("ui show needs a captured file")
+    limit: int = 200
+    sources: list[str] = []
+    i: int = 1
+    while i < len(args):
+        if args[i] == "--limit":
+            limit = _int(_value(args, i), "limit")
+            i += 2
+        elif args[i] == "--sources":
+            i += 1
+            while i < len(args):
+                sources.append(args[i])
+                i += 1
+        else:
+            raise ValueError("unknown ui show option: " + args[i])
+    doc: UiDoc = _read_doc(args[0])
+    text: str = ui_show(doc, limit)
+    print(text)
+    if len(sources) > 0:
+        total: int = 0
+        for path in sources:
+            total += tfs.file_size(path)
+        tree: int = tfs.file_size(args[0])
+        shown: list[u8] = []
+        shown = tfs_bytes(text)
+        print("estimated tokens (bytes/4): sources", total // 4, "(" + str(len(sources)) + " files), tree json", tree // 4, "show", len(shown) // 4)
+    return 0
+
+
+def _gen(args: list[str]) -> int:
+    if len(args) != 2 and not (len(args) == 4 and args[2] == "--title"):
+        raise ValueError("ui gen <web.json> <out-dir> [--title T]")
+    doc: UiDoc = _read_doc(args[0])
+    title: str = args[3] if len(args) == 4 else "ui port"
+    app: UiApp = ui_generate(doc, title)
+    tfs.create_dir_all(args[1])
+    tfs.write_text(args[1] + "/main.tg", app.source)
+    print("generated", args[1] + "/main.tg", "nodes", app.drawn, "unresolved", len(app.unresolved))
+    shown: int = 0
+    for line in app.unresolved:
+        if shown == 20:
+            print("  ... " + str(len(app.unresolved) - shown) + " more")
+            break
+        print("  " + line)
+        shown += 1
+    return 0
+
+
+def _diff(args: list[str]) -> int:
+    if len(args) < 1:
+        raise ValueError("ui diff needs the captured web.json")
+    port: int = 0
+    token: str = ""
+    dump_path: str = ""
+    shot: str = ""
+    web_shot: str = ""
+    limit: int = 30
+    i: int = 1
+    while i < len(args):
+        value: str = _value(args, i)
+        if args[i] == "--port":
+            port = _int(value, "port")
+        elif args[i] == "--token":
+            token = value
+        elif args[i] == "--max":
+            limit = _int(value, "max")
+        elif args[i] == "--dump":
+            dump_path = value
+        elif args[i] == "--shot":
+            shot = value
+        elif args[i] == "--web-shot":
+            web_shot = value
+        else:
+            raise ValueError("unknown ui diff option: " + args[i])
+        i += 2
+    if port < 1 or port > 65535:
+        raise ValueError("ui diff needs --port of the port's UI inspector")
+    doc: UiDoc = _read_doc(args[0])
+    dump: UiNativeDump = ui_dump_native(port, token)
+    if dump_path != "":
+        text: str = ui_native_json(dump)
+        tfs.write_text(dump_path, text)
+    if shot != "":
+        ui_save_png(dump, shot)
+    result: UiDiff = ui_diff(doc, dump)
+    if web_shot == "":
+        web_shot = args[0] + ".png"
+    if tfs.exists(web_shot):
+        ui_diff_pixels(result, doc, dump, web_shot)
+    else:
+        result.pixels = "pixels: not compared (no page image)"
+    report: str = ui_diff_report(result, limit)
+    print(report)
+    # 0 only when everything was compared and matched: an unchecked pixel pass is not a pass.
+    same: bool = len(result.deltas) == 0 and len(result.extra) == 0 and result.pixels.startswith("pixels differing")
+    return 0 if same else 1
+
+
+def tfs_bytes(text: str) -> list[u8]:
+    out: list[u8] = []
+    encoded: list[int] = tfs.utf8_bytes(text)
+    for value in encoded:
+        out.append(u8(value))
+    return out
+
+
+def ui_command(args: list[str]) -> int:
+    """0 done, 1 differences beyond the thresholds, 2 error."""
+    if len(args) == 0:
+        print(UI_USAGE)
+        return 2
+    rest: list[str] = args[1:]
+    try:
+        if args[0] == "capture":
+            return _capture(rest)
+        if args[0] == "show":
+            return _show(rest)
+        if args[0] == "gen":
+            return _gen(rest)
+        if args[0] == "diff":
+            return _diff(rest)
+        print(UI_USAGE)
+        return 2
+    except ValueError as error:
+        print(str(error))
+        return 2
+    except OSError as error:
+        print(str(error))
+        return 2

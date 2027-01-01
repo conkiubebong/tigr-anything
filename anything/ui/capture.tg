@@ -1,0 +1,130 @@
+"""Capture the layout tree of a running web page at a fixed viewport. Windows."""
+
+import time
+import tigrfs_windows as tfs
+from tigr_websocket import b64_decode
+
+from anything.ui.cdp import CdpBrowser, ui_find_browser
+from anything.ui.ir import ui_json_str, ui_object, ui_parse, UiDoc
+
+
+class UiCaptureOptions:
+    url: str
+    out: str
+    width: int
+    height: int
+    theme: str
+    wait_ms: int
+    states: bool
+    remote: bool
+    browser: str
+    scripts: str
+    setup: str          # JavaScript file run after load (reach a screen)
+    preload: str        # JavaScript file run before the page's own (fixtures)
+    shot: str           # PNG of the page
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.out = ""
+        self.width = 1280
+        self.height = 720
+        self.theme = "light"
+        self.wait_ms = 1000
+        self.states = True
+        self.remote = False
+        self.browser = ""
+        self.scripts = "skills/framework-to-daomaiui/scripts"
+        self.setup = ""
+        self.preload = ""
+        self.shot = ""
+
+
+def _settle(browser: CdpBrowser, wait_ms: int) -> None:
+    tries: int = 0
+    while tries < 200:
+        state: str = browser.evaluate("document.readyState")
+        if state == "complete":
+            break
+        time.sleep(0.05)
+        tries += 1
+    browser.evaluate("document.fonts.ready.then(() => \"\")")
+    time.sleep(float(wait_ms) / 1000.0)
+
+
+def _states(browser: CdpBrowser, ids: str) -> int:
+    """Force :hover and :focus on each interactive node and record what changes."""
+    if ids == "":
+        return 0
+    browser.call("DOM.enable", "{}")
+    browser.call("CSS.enable", "{}")
+    tree: str = browser.call("DOM.getDocument", "{\"depth\":0}")
+    root = ui_object(tree)
+    root_raw: str = root.raw("root", "{}")
+    node = ui_object(root_raw)
+    root_id: str = str(node.integer("nodeId", 0))
+    done: int = 0
+    for ident in ids.split(","):
+        if done >= 120:
+            break
+        found: str = browser.call("DOM.querySelector", "{\"nodeId\":" + root_id + ",\"selector\":\"[data-tui=\\\"" + ident + "\\\"]\"}")
+        hit = ui_object(found)
+        dom: int = hit.integer("nodeId", 0)
+        if dom == 0:
+            continue
+        target: str = "{\"nodeId\":" + str(dom) + ",\"forcedPseudoClasses\":["
+        browser.call("CSS.forcePseudoState", target + "\"hover\"]}")
+        browser.evaluate("__tuiState(" + ident + ",\"hov\")")
+        browser.call("CSS.forcePseudoState", target + "\"focus\",\"focus-visible\"]}")
+        browser.evaluate("__tuiState(" + ident + ",\"foc\")")
+        browser.call("CSS.forcePseudoState", target + "]}")
+        done += 1
+    return done
+
+
+def ui_capture(options: UiCaptureOptions) -> UiDoc:
+    """Write the tree to `options.out` (and the page image to `options.shot`)."""
+    collector: str = tfs.read_text(options.scripts + "/capture-web-widgets.js")
+    walker: str = tfs.read_text(options.scripts + "/capture-ui-ir.js")
+    executable: str = ui_find_browser(options.browser)
+    browser: CdpBrowser = CdpBrowser()
+    text: str = ""
+    try:
+        browser.open(executable, options.remote)
+        browser.call("Page.enable", "{}")
+        metrics: str = "{\"width\":" + str(options.width) + ",\"height\":" + str(options.height) + ",\"deviceScaleFactor\":1,\"mobile\":false}"
+        browser.call("Emulation.setDeviceMetricsOverride", metrics)
+        media: str = "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"" + options.theme + "\"},{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}"
+        browser.call("Emulation.setEmulatedMedia", media)
+        if options.preload != "":
+            source: str = tfs.read_text(options.preload)
+            quoted: str = ui_json_str(source)
+            browser.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + quoted + "}")
+        address: str = ui_json_str(options.url)
+        browser.call("Page.navigate", "{\"url\":" + address + "}")
+        time.sleep(0.3)
+        _settle(browser, options.wait_ms)
+        if options.setup != "":
+            script: str = tfs.read_text(options.setup)
+            browser.evaluate(script)
+            _settle(browser, options.wait_ms)
+        browser.evaluate(collector + "\n;\"\"")
+        browser.evaluate(walker + "\n;\"\"")
+        browser.evaluate("__tuiFreeze()")
+        time.sleep(0.2)
+        if options.shot == "":
+            options.shot = options.out + ".png"
+        if options.shot != "":
+            image: str = browser.call("Page.captureScreenshot", "{\"format\":\"png\"}")
+            shot = ui_object(image)
+            encoded: str = shot.text("data", "")
+            png: list[int] = b64_decode(encoded)
+            tfs.write_file(options.shot, png)
+        ids: str = browser.evaluate("__tuiCapture({theme:\"" + options.theme + "\"})")
+        if options.states:
+            _states(browser, ids)
+        text = browser.evaluate("__tuiResult()")
+    finally:
+        browser.close()
+    doc: UiDoc = ui_parse(text)
+    tfs.write_text(options.out, text)
+    return doc

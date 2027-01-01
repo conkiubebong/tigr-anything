@@ -1,0 +1,380 @@
+"""The `tigr-anything/ui@1` layout tree and its JSON form."""
+
+from tigr_json import JsonArray, JsonObject, parse_array, parse_object
+
+
+UI_SCHEMA: str = "tigr-anything/ui@1"
+UI_LIMIT: int = 16777216
+
+
+class UiLine:
+    """One visible line of text and its box."""
+    text: str
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def __init__(self, text: str, x: int, y: int, w: int, h: int) -> None:
+        self.text = text
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+
+
+class UiNode:
+    """One element. Colours are "#rrggbb[aa]", "" when not painted; sizes are CSS pixels."""
+    id: int
+    parent: int
+    kind: str
+    name: str
+    placeholder: str
+    x: int
+    y: int
+    w: int
+    h: int
+    pad: list[int]
+    margin: list[int]
+    gap: int
+    bg: str
+    fg: str
+    border_w: list[int]
+    border_c: str
+    radius: list[int]
+    shadow: list[int]
+    shadow_c: str
+    grad_angle: int
+    grad_from: str
+    grad_to: str
+    font_size10: int
+    font_weight: int
+    font_family: str
+    lines: list[UiLine]
+    disabled: bool
+    checked: bool
+    center: bool
+    hover_bg: str
+    hover_fg: str
+    hover_bc: str
+    focus_bg: str
+    focus_bc: str
+    focus_ring: str
+
+    def __init__(self) -> None:
+        self.id = 0
+        self.parent = 0
+        self.kind = ""
+        self.name = ""
+        self.placeholder = ""
+        self.x = 0
+        self.y = 0
+        self.w = 0
+        self.h = 0
+        self.pad = [0, 0, 0, 0]
+        self.margin = [0, 0, 0, 0]
+        self.gap = 0
+        self.bg = ""
+        self.fg = ""
+        self.border_w = [0, 0, 0, 0]
+        self.border_c = ""
+        self.radius = [0, 0, 0, 0]
+        self.shadow = []
+        self.shadow_c = ""
+        self.grad_angle = 180
+        self.grad_from = ""
+        self.grad_to = ""
+        self.font_size10 = 140
+        self.font_weight = 400
+        self.font_family = ""
+        self.lines = []
+        self.disabled = False
+        self.checked = False
+        self.center = False
+        self.hover_bg = ""
+        self.hover_fg = ""
+        self.hover_bc = ""
+        self.focus_bg = ""
+        self.focus_bc = ""
+        self.focus_ring = ""
+
+    def bordered(self) -> bool:
+        return self.border_c != "" and (self.border_w[0] > 0 or self.border_w[1] > 0 or self.border_w[2] > 0 or self.border_w[3] > 0)
+
+
+class UiGap:
+    """Something the rules cannot reproduce."""
+    id: int
+    kind: str
+    why: str
+
+    def __init__(self, id: int, kind: str, why: str) -> None:
+        self.id = id
+        self.kind = kind
+        self.why = why
+
+
+class UiDoc:
+    width: int
+    height: int
+    dpr: int
+    theme: str
+    bg: str
+    nodes: list[UiNode]
+    unresolved: list[UiGap]
+
+    def __init__(self) -> None:
+        self.width = 0
+        self.height = 0
+        self.dpr = 100
+        self.theme = "light"
+        self.bg = "#ffffff"
+        self.nodes = []
+        self.unresolved = []
+
+    def find(self, id: int) -> int:
+        """Index of node `id`, else -1."""
+        i: int = 0
+        while i < len(self.nodes):
+            if self.nodes[i].id == id:
+                return i
+            i += 1
+        return -1
+
+
+def ui_json_str(value: str) -> str:
+    """`value` as an ASCII JSON string literal."""
+    digits: str = "0123456789abcdef"
+    out: list[str] = ['"']
+    for ch in value:
+        code: int = ord(ch)
+        if ch == '"' or ch == "\\":
+            out.append("\\" + ch)
+        elif code == 10:
+            out.append("\\n")
+        elif code < 32 or code > 126:
+            if code > 65535:
+                rest: int = code - 65536
+                out.append("\\u" + _hex4(55296 + (rest >> 10)) + "\\u" + _hex4(56320 + (rest & 1023)))
+            else:
+                out.append("\\u" + _hex4(code))
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _hex4(code: int) -> str:
+    digits: str = "0123456789abcdef"
+    return digits[(code >> 12) & 15] + digits[(code >> 8) & 15] + digits[(code >> 4) & 15] + digits[code & 15]
+
+
+def ui_object(source: str) -> JsonObject:
+    result: JsonObject = parse_object(source, UI_LIMIT, 64)
+    if result.error_code != 0:
+        raise ValueError("invalid JSON object (code " + str(result.error_code) + ")")
+    return result
+
+
+def ui_array(source: str) -> JsonArray:
+    result: JsonArray = parse_array(source, UI_LIMIT, 64)
+    if result.error_code != 0:
+        raise ValueError("invalid JSON array (code " + str(result.error_code) + ")")
+    return result
+
+
+def ui_ints(source: str, fallback: list[int]) -> list[int]:
+    """A flat JSON array of integers; `fallback` (copied) when absent."""
+    out: list[int] = []
+    if source == "":
+        for value in fallback:
+            out.append(value)
+        return out
+    items: JsonArray = ui_array(source)
+    i: int = 0
+    while i < items.size():
+        token: str = items.raw(i, "0")
+        out.append(int(token))
+        i += 1
+    return out
+
+
+def _lines(source: str) -> list[UiLine]:
+    out: list[UiLine] = []
+    if source == "":
+        return out
+    items: JsonArray = ui_array(source)
+    i: int = 0
+    while i < items.size():
+        raw: str = items.raw(i, "{}")
+        item: JsonObject = ui_object(raw)
+        box_raw: str = item.raw("r", "")
+        none: list[int] = [0, 0, 0, 0]
+        box: list[int] = ui_ints(box_raw, none)
+        out.append(UiLine(item.text("t", ""), box[0], box[1], box[2], box[3]))
+        i += 1
+    return out
+
+
+def _node(source: str) -> UiNode:
+    item: JsonObject = ui_object(source)
+    node: UiNode = UiNode()
+    zero: list[int] = [0, 0, 0, 0]
+    empty: list[int] = []
+    node.id = item.integer("id", 0)
+    node.parent = item.integer("p", 0)
+    node.kind = item.text("k", "")
+    node.name = item.text("name", "")
+    node.placeholder = item.text("ph", "")
+    box_raw: str = item.raw("r", "")
+    box: list[int] = ui_ints(box_raw, zero)
+    node.x = box[0]
+    node.y = box[1]
+    node.w = box[2]
+    node.h = box[3]
+    pad_raw: str = item.raw("pad", "")
+    node.pad = ui_ints(pad_raw, zero)
+    mar_raw: str = item.raw("mar", "")
+    node.margin = ui_ints(mar_raw, zero)
+    node.gap = item.integer("gap", 0)
+    node.bg = item.text("bg", "")
+    node.fg = item.text("fg", "")
+    if item.has("bd"):
+        bd_raw: str = item.raw("bd", "{}")
+        border: JsonObject = ui_object(bd_raw)
+        width_raw: str = border.raw("w", "")
+        node.border_w = ui_ints(width_raw, zero)
+        node.border_c = border.text("c", "")
+    rad_raw: str = item.raw("rad", "")
+    node.radius = ui_ints(rad_raw, zero)
+    if item.has("sh"):
+        sh_raw: str = item.raw("sh", "{}")
+        shadow: JsonObject = ui_object(sh_raw)
+        offsets: str = shadow.raw("o", "")
+        node.shadow = ui_ints(offsets, empty)
+        node.shadow_c = shadow.text("c", "")
+    if item.has("grad"):
+        grad_raw: str = item.raw("grad", "{}")
+        grad: JsonObject = ui_object(grad_raw)
+        node.grad_angle = grad.integer("a", 180)
+        node.grad_from = grad.text("c0", "")
+        node.grad_to = grad.text("c1", "")
+    if item.has("font"):
+        font_raw: str = item.raw("font", "{}")
+        font: JsonObject = ui_object(font_raw)
+        node.font_size10 = font.integer("s", 140)
+        node.font_weight = font.integer("w", 400)
+        node.font_family = font.text("f", "")
+    lines_raw: str = item.raw("lines", "")
+    node.lines = _lines(lines_raw)
+    node.disabled = item.integer("dis", 0) == 1
+    node.checked = item.integer("on", 0) == 1
+    node.center = item.integer("center", 0) == 1
+    if item.has("hov"):
+        hov_raw: str = item.raw("hov", "{}")
+        hover: JsonObject = ui_object(hov_raw)
+        node.hover_bg = hover.text("bg", "")
+        node.hover_fg = hover.text("fg", "")
+        node.hover_bc = hover.text("bc", "")
+    if item.has("foc"):
+        foc_raw: str = item.raw("foc", "{}")
+        focus: JsonObject = ui_object(foc_raw)
+        node.focus_bg = focus.text("bg", "")
+        node.focus_bc = focus.text("bc", "")
+        node.focus_ring = focus.text("ring", "")
+    return node
+
+
+def ui_parse(source: str) -> UiDoc:
+    """Read a captured tree. Raises ValueError for another schema."""
+    root: JsonObject = ui_object(source)
+    if root.text("schema", "") != UI_SCHEMA:
+        raise ValueError("not a " + UI_SCHEMA + " file")
+    doc: UiDoc = UiDoc()
+    view_raw: str = root.raw("viewport", "{}")
+    view: JsonObject = ui_object(view_raw)
+    doc.width = view.integer("w", 0)
+    doc.height = view.integer("h", 0)
+    doc.dpr = view.integer("dpr", 100)
+    doc.theme = view.text("theme", "light")
+    doc.bg = root.text("bg", "#ffffff")
+    nodes_raw: str = root.raw("nodes", "[]")
+    nodes: JsonArray = ui_array(nodes_raw)
+    i: int = 0
+    while i < nodes.size():
+        raw: str = nodes.raw(i, "{}")
+        doc.nodes.append(_node(raw))
+        i += 1
+    gaps_raw: str = root.raw("unresolved", "[]")
+    gaps: JsonArray = ui_array(gaps_raw)
+    i = 0
+    while i < gaps.size():
+        raw: str = gaps.raw(i, "{}")
+        gap: JsonObject = ui_object(raw)
+        doc.unresolved.append(UiGap(gap.integer("id", 0), gap.text("kind", ""), gap.text("why", "")))
+        i += 1
+    return doc
+
+
+def _hex_digit(ch: str) -> int:
+    code: int = ord(ch)
+    if code >= 48 and code <= 57:
+        return code - 48
+    if code >= 97 and code <= 102:
+        return code - 87
+    if code >= 65 and code <= 70:
+        return code - 55
+    return 0
+
+
+def ui_rgba(color: str) -> list[int]:
+    """[r, g, b, a] of "#rrggbb[aa]"; fully transparent for ""."""
+    if len(color) < 7:
+        return [0, 0, 0, 0]
+    r: int = _hex_digit(color[1]) * 16 + _hex_digit(color[2])
+    g: int = _hex_digit(color[3]) * 16 + _hex_digit(color[4])
+    b: int = _hex_digit(color[5]) * 16 + _hex_digit(color[6])
+    a: int = 255
+    if len(color) >= 9:
+        a = _hex_digit(color[7]) * 16 + _hex_digit(color[8])
+    return [r, g, b, a]
+
+
+def ui_blend(under: list[int], color: str) -> list[int]:
+    """`color` painted over the opaque [r, g, b]."""
+    top: list[int] = ui_rgba(color)
+    out: list[int] = []
+    i: int = 0
+    while i < 3:
+        out.append((top[i] * top[3] + under[i] * (255 - top[3]) + 127) // 255)
+        i += 1
+    return out
+
+
+def ui_hex(rgb: list[int]) -> str:
+    digits: str = "0123456789abcdef"
+    return "#" + digits[rgb[0] >> 4] + digits[rgb[0] & 15] + digits[rgb[1] >> 4] + digits[rgb[1] & 15] + digits[rgb[2] >> 4] + digits[rgb[2] & 15]
+
+
+def ui_backdrop(doc: UiDoc, index: int) -> list[int]:
+    """The opaque colour seen behind node `index`: every painted ancestor, outermost first."""
+    chain: list[int] = []
+    parent: int = doc.nodes[index].parent
+    while parent != 0:
+        at: int = doc.find(parent)
+        if at < 0:
+            break
+        chain.append(at)
+        parent = doc.nodes[at].parent
+    white: list[int] = [255, 255, 255]
+    seen: list[int] = ui_blend(white, doc.bg)
+    i: int = len(chain) - 1
+    while i >= 0:
+        node: UiNode = doc.nodes[chain[i]]
+        seen = ui_blend(seen, node.bg)
+        if node.grad_from != "":
+            first: list[int] = ui_blend(seen, node.grad_from)
+            second: list[int] = ui_blend(seen, node.grad_to)
+            seen = [(first[0] + second[0]) // 2, (first[1] + second[1]) // 2, (first[2] + second[2]) // 2]
+        i -= 1
+    return seen

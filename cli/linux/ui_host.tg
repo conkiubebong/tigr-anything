@@ -1,0 +1,10 @@
+"""Linux adapter: `ui` drives a Windows browser and inspector and is not ported yet."""
+
+
+def ui_usage() -> str:
+    return "       tigr-anything ui ... (Windows only)"
+
+
+def ui_run(args: list[str]) -> int:
+    print("tigr-anything ui is not available on Linux yet")
+    return 2

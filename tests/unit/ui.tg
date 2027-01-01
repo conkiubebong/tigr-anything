@@ -1,0 +1,119 @@
+"""The layout tree, its compact form, the generator and the diff (no browser, no window)."""
+
+import sys
+from anything.ui.diff import ui_diff, ui_diff_report, UiDiff
+from anything.ui.gen import ui_generate, UiApp
+from anything.ui.ir import ui_backdrop, ui_blend, ui_hex, ui_json_str, ui_parse, UiDoc
+from anything.ui.native import UiNativeDump, UiSeen
+from anything.ui.show import ui_show
+
+
+_WEB: str = "{\"schema\":\"tigr-anything/ui@1\",\"source\":\"web\",\"viewport\":{\"w\":200,\"h\":100,\"dpr\":100,\"theme\":\"light\"},\"bg\":\"#ffffff\",\"nodes\":[" + "{\"id\":1,\"p\":0,\"k\":\"button\",\"name\":\"L\\u01b0u\",\"r\":[20,20,120,40],\"bg\":\"#2563eb\",\"fg\":\"#ffffff\",\"rad\":[8,8,8,8],\"font\":{\"s\":140,\"w\":600,\"f\":\"Segoe UI\"},\"hov\":{\"bg\":\"#1d4ed8\"},\"lines\":[{\"t\":\"L\\u01b0u\",\"r\":[66,30,28,20]}]}," + "{\"id\":2,\"p\":0,\"k\":\"unsupported:svg\",\"r\":[150,20,20,20],\"fg\":\"#000000\"}]," + "\"unresolved\":[{\"id\":2,\"kind\":\"svg\",\"why\":\"no rule\"}]}"
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        print("FAIL", label)
+        sys.exit(1)
+
+
+def rounded(dump: UiNativeDump, x: int, y: int, w: int, h: int, r: int, color: int) -> None:
+    """A filled rounded box; pixel centres inside the circle count, no blending."""
+    row: int = 0
+    while row < h:
+        column: int = 0
+        while column < w:
+            dx: int = max(0, max((r * 2) - (column * 2 + 1), (column * 2 + 1) - (w - r) * 2))
+            dy: int = max(0, max((r * 2) - (row * 2 + 1), (row * 2 + 1) - (h - r) * 2))
+            if dx * dx + dy * dy <= r * r * 4:
+                dump.pixels[(y + row) * dump.width + x + column] = color
+            column += 1
+        row += 1
+
+
+def port(radius: int, shift: int, text: str) -> UiNativeDump:
+    dump: UiNativeDump = UiNativeDump()
+    dump.width = 200
+    dump.height = 100
+    i: int = 0
+    while i < dump.width * dump.height:
+        dump.pixels.append(16777215)
+        i += 1
+    rounded(dump, 20 + shift, 20, 120, 40, radius, 2450411)
+    widget: UiSeen = UiSeen()
+    widget.node = 1
+    widget.kind = "button"
+    widget.x = 20 + shift
+    widget.y = 20
+    widget.w = 120
+    widget.h = 40
+    dump.widgets.append(widget)
+    run: UiSeen = UiSeen()
+    run.text = text
+    run.x = 66 + shift
+    run.y = 30
+    run.w = 28
+    run.h = 20
+    dump.texts.append(run)
+    y: int = 36
+    while y < 44:
+        dump.pixels[y * dump.width + 70 + shift] = 16777215
+        y += 1
+    return dump
+
+
+def main() -> int:
+    doc: UiDoc = ui_parse(_WEB)
+    check(len(doc.nodes) == 2 and doc.nodes[0].name == "Lưu" and doc.nodes[0].radius[0] == 8, "parse")
+    quoted: str = ui_json_str("a\"b\\Lưu\n")
+    check(quoted == "\"a\\\"b\\\\L\\u01b0u\\n\"", "ascii json string")
+
+    shown: str = ui_show(doc, 10)
+    check(shown.find("1 button \"Lưu\" 20,20 120x40 bg#2563eb fg#ffffff 14/600 r8 hover(#1d4ed8)") >= 0, "show line")
+    check(shown.find("unresolved: svg x1") >= 0, "show unresolved")
+    short: str = ui_show(doc, 1)
+    check(short.find("... 1 more nodes") >= 0, "show limit")
+
+    white: list[int] = [255, 255, 255]
+    half: list[int] = ui_blend(white, "#00000080")
+    check(ui_hex(half) == "#7f7f7f", "blend")
+    behind: list[int] = ui_backdrop(doc, 0)
+    check(ui_hex(behind) == "#ffffff", "backdrop")
+
+    first: UiApp = ui_generate(doc, "t")
+    second: UiApp = ui_generate(doc, "t")
+    check(first.source == second.source, "same tree, same code")
+    check(first.drawn == 1 and len(first.unresolved) == 1 and first.unresolved[0].find("svg") >= 0, "unsupported is listed")
+    check(first.source.find("dk_button_at(ui, wid, ui.px(20), ui.px(20), ui.px(120), ui.px(40)") >= 0, "real button")
+    check(first.source.find("button.n1:hover { background: #1d4ed8; }") >= 0, "hover rule")
+    check(first.source.find("# 2 ") < 0, "nothing is drawn for the unsupported node")
+
+    same: UiNativeDump = port(8, 0, "Lưu")
+    good: UiDiff = ui_diff(doc, same)
+    text: str = ui_diff_report(good, 20)
+    check(len(good.deltas) == 0, "matching port: " + text)
+
+    # Thresholds V1 and V4 of porting-standard.md: 2 px passes, more does not.
+    near: UiNativeDump = port(8, 2, "Lưu")
+    close: UiDiff = ui_diff(doc, near)
+    text = ui_diff_report(close, 20)
+    check(text.find(": x 20 -> 22") < 0, "2 px is within tolerance: " + text)
+    off: UiNativeDump = port(8, 3, "Lưu")
+    beyond: UiDiff = ui_diff(doc, off)
+    text = ui_diff_report(beyond, 20)
+    check(text.find("button \"Lưu\": x 20 -> 23") >= 0, "3 px is not: " + text)
+
+    other: UiNativeDump = port(4, 6, "Luu")
+    bad: UiDiff = ui_diff(doc, other)
+    report: str = ui_diff_report(bad, 20)
+    check(report.find("button \"Lưu\": radius 8 -> 4") >= 0, "radius: " + report)
+    check(report.find("button \"Lưu\": x 20 -> 26") >= 0, "position: " + report)
+    check(report.find("button \"Lưu\": text missing \"Lưu\"") >= 0, "text: " + report)
+    limited: str = ui_diff_report(bad, 1)
+    check(limited.find("smaller differences") >= 0, "diff limit")
+    print("ui ok")
+    return 0
+
+
+status: int = main()
+sys.exit(status)

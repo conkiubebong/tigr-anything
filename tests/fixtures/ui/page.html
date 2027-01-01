@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>UI capture fixture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", sans-serif; font-size: 14px; color: #1f2933; background: #f4f5f7; width: 960px; height: 600px; position: relative; }
+  header { position: absolute; left: 0; top: 0; width: 960px; height: 56px; background: #ffffff; border-bottom: 1px solid #d9dee5; }
+  header h1 { position: absolute; left: 24px; top: 16px; font-size: 18px; line-height: 24px; font-weight: 600; }
+  .card { position: absolute; left: 24px; top: 80px; width: 420px; height: 300px; background: #ffffff; border: 1px solid #d9dee5; border-radius: 12px; }
+  .card h2 { position: absolute; left: 20px; top: 16px; font-size: 16px; line-height: 22px; font-weight: 700; }
+  label { position: absolute; left: 20px; line-height: 20px; color: #52606d; }
+  input[type=text], input[type=password] { position: absolute; left: 20px; width: 378px; height: 36px; border: 1px solid #b8c1cc; border-radius: 8px; padding: 0 12px; font: 14px "Segoe UI", sans-serif; background: #ffffff; }
+  input:focus { border-color: #2563eb; }
+  button { position: absolute; height: 36px; border: 0; border-radius: 8px; font: 600 14px "Segoe UI", sans-serif; cursor: pointer; }
+  .primary { left: 20px; top: 244px; width: 120px; background: #2563eb; color: #ffffff; }
+  .primary:hover { background: #1d4ed8; }
+  .ghost { left: 152px; top: 244px; width: 96px; background: #ffffff; color: #1f2933; border: 1px solid #b8c1cc; }
+  .ghost:hover { background: #eef2f7; }
+  .off { left: 260px; top: 244px; width: 138px; background: #e4e7eb; color: #9aa5b1; }
+  .check { position: absolute; left: 20px; top: 204px; width: 16px; height: 16px; }
+  .side { position: absolute; left: 468px; top: 80px; width: 468px; height: 140px; background: #fff7ed; border-radius: 4px; border: 2px solid #fdba74; }
+  .side p { position: absolute; left: 16px; top: 12px; width: 430px; line-height: 20px; }
+  .pill { position: absolute; left: 16px; top: 92px; width: 88px; height: 28px; border-radius: 14px; background: #16a34a; color: #ffffff; text-align: center; line-height: 28px; font-size: 12px; }
+  .chart { position: absolute; left: 468px; top: 240px; width: 200px; height: 140px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header><h1>Bảng điều khiển mẫu</h1></header>
+<section class="card">
+  <h2>Đăng nhập thử</h2>
+  <label style="top:48px" for="u">Tên người dùng</label>
+  <input id="u" type="text" style="top:70px" placeholder="vd: an.nguyen">
+  <label style="top:118px" for="p">Mật khẩu</label>
+  <input id="p" type="password" style="top:140px" value="fixture-secret-value">
+  <input id="r" class="check" type="checkbox" checked aria-label="Ghi nhớ">
+  <label style="top:202px;left:44px" for="r">Ghi nhớ đăng nhập</label>
+  <button class="primary" type="button">Lưu</button>
+  <button class="ghost" type="button">Huỷ</button>
+  <button class="off" type="button" disabled>Không dùng được</button>
+</section>
+<aside class="side">
+  <p>Đoạn văn dài để kiểm tra ngắt dòng: mỗi dòng được ghi lại kèm toạ độ riêng, nhờ vậy bản port vẽ đúng từng dòng chữ.</p>
+  <div class="pill">Trực tuyến</div>
+</aside>
+<svg class="chart" viewBox="0 0 200 140"><rect x="10" y="40" width="30" height="90" fill="#2563eb"/></svg>
+<div class="hidden">không hiển thị</div>
+</body>
+</html>
