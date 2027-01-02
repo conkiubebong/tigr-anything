@@ -1,14 +1,22 @@
 {
   "name": "tigr-anything",
-  "description": "Analyze Python migration dependencies, rank port candidates, and verify CLI behavior in Tigr.",
+  "description": "Scan projects and track graph build progress, plan ports to Tigr, and verify CLI behavior. The native scanner and MCP support TigrGraph 0.1.x and 0.2.x.",
   "imports": [
     "anything"
   ],
   "verified_targets": [
     "windows-x64"
   ],
-  "latest": "v0.2.0",
+  "latest": "v0.3.0",
   "versions": {
+    "v0.3.0": {
+      "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.3.0/tigr-anything-v0.3.0.zip",
+      "sha256": "e2e582925c43696fc933e8acd7b1c21b4f2428c2483c693ea5b03dac385ff331",
+      "date": "2027-01-02",
+      "dependencies": {
+        "tigr_json": "v0.4.5"
+      }
+    },
     "v0.2.0": {
       "url": "https://github.com/conkiubebong/tigr-anything/releases/download/v0.2.0/tigr-anything-v0.2.0.zip",
       "sha256": "fe05877913d87038008ab910ae65382f0654d608b266dd43af32e925bf7afb23",
