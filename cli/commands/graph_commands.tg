@@ -2,6 +2,7 @@
 
 `graph_host` (cli/windows or cli/linux) runs the tool; `scan_host` reads the project."""
 
+from anything.context.graph import tigrgraph_version_supported
 from anything.index.build import build_graph_progress
 from anything.index.progress import Progress
 from anything.index.jsonl import graph_summary
@@ -111,12 +112,12 @@ def _answer(result: ProcessResult, schema: str) -> str:
 
 
 def _version(tool: str) -> str:
-    """Accept tigrgraph 0.1.x only; a newer contract has to be reviewed first."""
+    """Require a reviewed release line of the v1 graph CLI."""
     result: ProcessResult = _run(tool, ["--version"])
     text: str = _answer(result, "tigrgraph/version@1")
     version: str = _field(text, "version")
-    if result.capture.status != 0 or not version.startswith("0.1."):
-        raise ValueError("unsupported tigrgraph version \"" + version + "\": this command needs 0.1.x from " + _LINK)
+    if result.capture.status != 0 or not tigrgraph_version_supported(version):
+        raise ValueError("unsupported tigrgraph version \"" + version + "\": this command needs 0.1.x or 0.2.x from " + _LINK)
     return version
 
 def _forward_stderr(result: ProcessResult) -> None:

@@ -8,6 +8,7 @@ path (native Linux `sys.argv` has no program name)."""
 
 import sys
 from scan_host import absolute, create_dir_all, exists, read_file, remove_all, write_atomic
+from anything.context.graph import tigrgraph_version_supported
 from anything.wire.json_wire import framed_object, utf8_bytes, utf8_line
 from tigr_json import JsonObject
 from cli.commands.graph_commands import graph_command
@@ -42,6 +43,10 @@ def progressed(path: str) -> None:
 
 def main(self_path: str, tool: str, work: str) -> None:
     check(not exists(work), "work directory must not exist")
+    check(tigrgraph_version_supported("0.1.0"), "0.1.x release")
+    check(tigrgraph_version_supported("0.2.1"), "0.2.x release")
+    for version in ["", "0.2.", "0.2.01", "0.2.bad", "0.3.0", "9.0.0"]:
+        check(not tigrgraph_version_supported(version), "reject version " + version)
     try:
         create_dir_all(work + "/project/pkg")
         write_atomic(work + "/project/pkg/__init__.py", utf8_bytes(""))

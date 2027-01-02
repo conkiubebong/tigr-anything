@@ -88,7 +88,7 @@ Tigr programs call `anything.scan.engine.scan_project(root, options)` and receiv
 
 ### Build a project graph
 
-`graph` turns the inventory into a graph and hands it to [TigrGraph](https://github.com/conkiubebong/TigrGraph) 0.1.x, a separate executable. Give its path with `--tigrgraph PATH` or the `TIGRGRAPH` environment variable.
+`graph` turns the inventory into a graph and hands it to [TigrGraph](https://github.com/conkiubebong/TigrGraph) 0.1.x or 0.2.x, a separate executable. Give its path with `--tigrgraph PATH` or the `TIGRGRAPH` environment variable.
 
 ```sh
 ./tigr-anything graph build /workspace/project --state /scratch/graph --tigrgraph /opt/tigrgraph
@@ -301,7 +301,7 @@ On Windows replace each `linux` directory with `windows` and build `tigr-anythin
 | `symbol_context` | `root`, `id`, optional `maxBytes` | One symbol's source and the imports of its file. |
 | `context_packet` | `root`, `state`, `id`, optional `budgetBytes` | Source, imports, signatures of directly imported files and related test files, with omitted counts, a fingerprint and a token estimate. |
 
-Paging is `offset`, `limit` (default 50, at most 200) and `maxBytes` (default 32768, 4096 to 262144). A page shrinks until it fits; no tool returns a whole graph or repository by default. The graph tools run `tigrgraph` 0.1.x from the `TIGRGRAPH` environment variable of the server; a tool call cannot name another program. `graph_build`, and `project_scan` with `state`, write only under `state`. `context_packet` needs a graph built for the same root, reports changed files as `graphStale`, recognises tests by file name and does not analyze callers or callees. `budgetBytes` bounds source and list entries, not the surrounding metadata; the token figure is `usedBytes/4`, an estimate.
+Paging is `offset`, `limit` (default 50, at most 200) and `maxBytes` (default 32768, 4096 to 262144). A page shrinks until it fits; no tool returns a whole graph or repository by default. The graph tools use TigrGraph 0.1.x or 0.2.x from the server's `TIGRGRAPH` environment variable. `graph_build`, and `project_scan` with `state`, write only under `state`. `context_packet` needs a graph built for the same root, reports changed files as `graphStale`, recognises tests by file name and does not analyze callers or callees. `budgetBytes` bounds source and list entries, not the surrounding metadata; the token figure is `usedBytes/4`, an estimate.
 
 The server handles one request at a time over a local connection, with UTF-8 request lines up to 65,536 bytes. The tools read paths under the server process's OS permissions. The tools share their core actions with the CLI. `compiler_capabilities` identifies the paired compiler through `daomai mcp --json`; the compiler-wide feature `mcp` implies `ui-debug`, including manifest builds. The plugin setup uses an already built executable and requires no separate runtime process beyond the MCP server itself.
 

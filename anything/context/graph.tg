@@ -21,8 +21,21 @@ _TIMEOUT_MS: int = 600000
 _ANSWER_BYTES: int = 16777216
 
 
+def tigrgraph_version_supported(version: str) -> bool:
+    """The reviewed release lines sharing the v1 graph CLI schemas."""
+    if not version.startswith("0.1.") and not version.startswith("0.2."):
+        return False
+    patch: str = version[4:]
+    if patch == "" or (len(patch) > 1 and patch.startswith("0")):
+        return False
+    for digit in patch:
+        if digit < "0" or digit > "9":
+            return False
+    return True
+
+
 def graph_tool() -> str:
-    """The `tigrgraph` 0.1.x executable named by TIGRGRAPH."""
+    """The supported `tigrgraph` executable named by TIGRGRAPH."""
     path: str = environment_value("TIGRGRAPH")
     if path == "" or not exists(path):
         raise ValueError("tigrgraph not found: set TIGRGRAPH to the executable before starting the server")
@@ -30,8 +43,8 @@ def graph_tool() -> str:
     text: str = _run(path, args)
     answer: JsonObject = parse_object(text, _ANSWER_BYTES)
     version: str = answer.text("version", "")
-    if answer.text("schema", "") != "tigrgraph/version@1" or not version.startswith("0.1."):
-        raise ValueError("unsupported tigrgraph: this server needs 0.1.x")
+    if answer.text("schema", "") != "tigrgraph/version@1" or not tigrgraph_version_supported(version):
+        raise ValueError("unsupported tigrgraph: this server needs 0.1.x or 0.2.x")
     return path
 
 
