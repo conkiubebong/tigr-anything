@@ -3,6 +3,7 @@ CALLS what `anything.calls` resolves. Unresolved calls get no edge, only a count
 
 from anything.calls.load import graph_calls
 from anything.calls.model import CallProject, Unit
+from anything.analysis.tigr.state import StateAnalysis, analyze_state
 from anything.index.model import GraphNode, ProjectGraph
 from anything.index.progress import Progress
 from anything.scan.model import ScanInventory
@@ -19,3 +20,23 @@ def add_call_edges(graph: ProjectGraph, inventory: ScanInventory, progress: Prog
             callee: Unit = project.units[unit.callees[position]]
             graph.add_edge("sym:" + unit.symbol.id, "sym:" + callee.symbol.id, "CALLS", unit.modes[position])
     graph.calls_unresolved = project.unresolved_sites
+    state: StateAnalysis = analyze_state(project)
+    for field in state.fields:
+        graph.add_node(GraphNode(field.key, "state-field", field.name, field.path, "", "type-level shared field; instance identity and runtime flow unverified", field.line))
+        graph.add_edge("file:" + field.path, field.key, "CONTAINS", "static")
+    for access in state.accesses:
+        unit: Unit = project.units[access.unit]
+        suffix: str = "write" if access.write else "read"
+        key: str = "state-access:" + unit.symbol.id + ":" + str(access.token) + ":" + suffix
+        field_key: str = state.fields[access.field].key
+        graph.add_node(GraphNode(key, "state-access", suffix + " " + state.fields[access.field].name, unit.symbol.path, "", "typed lexical access; runtime unverified", access.line))
+        graph.add_edge(key, "sym:" + unit.symbol.id, "IN_FUNCTION", "static")
+        if access.write:
+            graph.add_edge("sym:" + unit.symbol.id, key, "WRITES_STATE", "static")
+            graph.add_edge(key, field_key, "STATE_FIELD", "inferred")
+        else:
+            graph.add_edge(field_key, key, "READ_BY", "inferred")
+            graph.add_edge("sym:" + unit.symbol.id, key, "READS_STATE", "static")
+    graph.state_accesses = len(state.accesses)
+    graph.state_unresolved = state.unresolved
+    graph.state_gaps = state.gaps

@@ -269,11 +269,72 @@ def manifest_classes(root: str) -> None:
     check(has(started, "file:app/src/main/AndroidManifest.xml", "file:app/src/main/cpp/boot.cpp", "IMPORTS", "static"), "native activity")
     check(has(started, "file:app/src/main/java/org/sample/Screen.kt", "file:app/src/main/cpp/bridge.cpp", "BINDS_FFI", "static"), "kotlin JNI edge")
 
+def state_access(graph: ProjectGraph, function: str, field: str, line: int, write: bool) -> bool:
+    relation: str = "WRITES_STATE" if write else "READS_STATE"
+    for edge in graph.edges:
+        if edge.source != function or edge.kind != relation:
+            continue
+        for node in graph.nodes:
+            if node.key == edge.target and node.line == line:
+                if not has(graph, node.key, function, "IN_FUNCTION", "static"):
+                    continue
+                if write and has(graph, node.key, field, "STATE_FIELD", "inferred"):
+                    return True
+                if not write and has(graph, field, node.key, "READ_BY", "inferred"):
+                    return True
+    return False
+
+
+def typed_state(root: str) -> None:
+    put(root, "login.tg", "class LoginForm:\n    job: bool\n    frames: int\nclass Other:\n    job: bool\ndef submit(f: LoginForm) -> None:\n    # f.frames = 99\n    text: str = 'f.job = False'\n    f.job = True\ndef poll(f: LoginForm) -> bool:\n    if f.job:\n        f.frames += 1\n    return f.job\ndef wrong(f: Other) -> bool:\n    return f.job\ndef rebound(f: LoginForm) -> bool:\n    f = Other()\n    return f.job\ndef outer(f: LoginForm) -> None:\n    def nested() -> None:\n        f.job = False\ndef shadow(f: LoginForm) -> bool:\n    for f in []:\n        pass\n    return f.job\ndef multi(\n    f: LoginForm,\n) -> bool:\n    return f.job\ndef nested_shadow(f: LoginForm) -> bool:\n    def f() -> None:\n        pass\n    return f.job\n")
+    put(root, "other.tg", "class LoginForm:\n    job: bool\ndef poll(f: LoginForm) -> bool:\n    return f.job\n")
+    put(root, "ambiguous.tg", "class LoginForm:\n    job: bool\nclass LoginForm:\n    job: bool\ndef poll(f: LoginForm) -> bool:\n    return f.job\n")
+    put(root, "imported.tg", "from external import LoginForm\nclass LoginForm:\n    job: bool\ndef poll(f: LoginForm) -> bool:\n    return f.job\n")
+    put(root, "remote.tg", "from external import Remote\ndef poll(f: Remote) -> bool:\n    return f.job\n")
+    put(root, "operators.tg", "class Form:\n    job: bool\n    frames: int\ndef ops(f: Form) -> bool:\n    if f.frames <= 1:\n        f.frames >>= 1\n    return consume(f.job, f.frames)\ndef tuple_shadow(f: Form) -> bool:\n    f, other = values()\n    return f.job\ndef typed_shadow(f: Form) -> bool:\n    f: Other = other()\n    return f.job\ndef parenthesized(f: Form) -> None:\n    (f.job, x) = value\ndef destructured(f: Form) -> None:\n    [x, f.job] = value\n")
+    budget: str = "class Form:\n    job: bool\ndef capped("
+    for parameter in range(33):
+        if parameter > 0:
+            budget += ", "
+        budget += "p" + str(parameter) + ": Form"
+    budget += ") -> bool:\n    return p0.job\n"
+    put(root, "budget.tg", budget)
+    graph: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    field: str = "state:login.tg::LoginForm.job"
+    frames: str = "state:login.tg::LoginForm.frames"
+    check(state_access(graph, "sym:login.tg::submit", field, 9, True), "typed write anchor")
+    check(state_access(graph, "sym:login.tg::poll", field, 11, False), "typed conditional read anchor")
+    check(state_access(graph, "sym:login.tg::poll", field, 13, False), "typed return read anchor")
+    check(state_access(graph, "sym:login.tg::poll", frames, 12, True) and state_access(graph, "sym:login.tg::poll", frames, 12, False), "augmented assignment reads and writes")
+    check(state_access(graph, "sym:login.tg::multi", field, 29, False), "multiline explicit parameter")
+    check(state_access(graph, "sym:login.tg::wrong", "state:login.tg::Other.job", 15, False), "same field name stays with its class")
+    check(not state_access(graph, "sym:login.tg::wrong", field, 15, False), "wrong class never joins")
+    check(state_access(graph, "sym:other.tg::poll", "state:other.tg::LoginForm.job", 4, False), "same class name stays with its file")
+    check(state_access(graph, "sym:operators.tg::ops", "state:operators.tg::Form.frames", 5, False) and not state_access(graph, "sym:operators.tg::ops", "state:operators.tg::Form.frames", 5, True), "comparison is a read")
+    check(state_access(graph, "sym:operators.tg::ops", "state:operators.tg::Form.frames", 6, False) and state_access(graph, "sym:operators.tg::ops", "state:operators.tg::Form.frames", 6, True), "shift assignment reads and writes")
+    check(state_access(graph, "sym:operators.tg::ops", "state:operators.tg::Form.job", 7, False), "argument comma is a read")
+    check(not state_access(graph, "sym:operators.tg::parenthesized", "state:operators.tg::Form.job", 15, False), "parenthesized assignment target never becomes a read")
+    check(not state_access(graph, "sym:operators.tg::destructured", "state:operators.tg::Form.job", 17, False), "destructured assignment target never becomes a read")
+    for node in graph.nodes:
+        if node.key == field:
+            check(node.line == 2 and "instance identity" in node.status, "field declaration and type-level caveat")
+    for edge in graph.edges:
+        if edge.kind == "READS_STATE" or edge.kind == "WRITES_STATE":
+            check(edge.source in ["sym:login.tg::submit", "sym:login.tg::poll", "sym:login.tg::wrong", "sym:login.tg::multi", "sym:other.tg::poll", "sym:operators.tg::ops"], "no shadow, ambiguous, imported or nested capture flow: " + edge.source)
+        check(not (edge.kind == "CALLS" and edge.source == "sym:login.tg::submit" and edge.target == "sym:login.tg::poll"), "state flow never invents a call")
+    check(graph.state_accesses == 13 and graph.state_unresolved >= 11 and len(graph.state_gaps) == 6, "state coverage counts and bounded gaps: " + str(graph.state_accesses) + "/" + str(graph.state_unresolved))
+    check("budget.tg: 1 unsupported typed state candidates (ambiguous, rebound, missing field, syntax or budget)" in graph.state_gaps, "parameter cap reports exactly one unresolved budget event and file gap")
+    summary: str = "{" + graph_summary(graph) + "}"
+    framed_object(summary)
+    check('"stateAccesses":13' in summary and '"stateUnresolved":' in summary and '"stateGaps":[' in summary, "state coverage JSON")
+
+
 def main(work: str) -> None:
     check(not exists(work), "work directory must not exist")
     try:
         fixture(work + "/project")
         records()
+        typed_state(work + "/state")
         for round in range(20):
             tigr_imports()
             script_imports()

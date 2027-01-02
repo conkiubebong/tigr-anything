@@ -98,4 +98,11 @@ def graph_summary(graph: ProjectGraph) -> str:
     text += ",\"linkUnresolved\":" + str(graph.link_unresolved) + ",\"linkErrors\":" + str(len(graph.link_errors))
     text += ",\"ffiDeclarations\":" + str(graph.ffi_declarations) + ",\"ffiBound\":" + str(graph.ffi_bound)
     text += ",\"callsUnresolved\":" + str(graph.calls_unresolved)
+    text += ",\"stateAccesses\":" + str(graph.state_accesses) + ",\"stateUnresolved\":" + str(graph.state_unresolved)
+    text += ",\"stateGaps\":["
+    for state_index in range(len(graph.state_gaps)):
+        if state_index > 0:
+            text += ","
+        text += json_string(graph.state_gaps[state_index])
+    text += "]"
     return text + ",\"noImportEdges\":[" + ",".join(missing) + "],\"languages\":[" + ",".join(languages) + "]"

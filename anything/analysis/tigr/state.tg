@@ -1,0 +1,252 @@
+"""Bounded lexical state flow over an already parsed call project, with no I/O.
+
+Fields are shared at type level. Instance identity and runtime flow are unverified;
+a writer never implies a call to a reader. Only plain explicitly typed parameters
+of a unique local top-level class qualify.
+"""
+
+from anything.calls.model import CallProject, SourceFile, Unit
+from anything.symbols.lexer import Tokens
+
+
+class StateField:
+    key: str
+    name: str
+    path: str
+    line: int
+
+    def __init__(self, key: str, name: str, path: str, line: int) -> None:
+        self.key = key
+        self.name = name
+        self.path = path
+        self.line = line
+
+
+class StateAccess:
+    field: int
+    unit: int
+    token: int
+    line: int
+    write: bool
+
+    def __init__(self, field: int, unit: int, token: int, line: int, write: bool) -> None:
+        self.field = field
+        self.unit = unit
+        self.token = token
+        self.line = line
+        self.write = write
+
+
+class StateAnalysis:
+    fields: list[StateField]
+    accesses: list[StateAccess]
+    unresolved: int
+    gaps: list[str]
+
+    def __init__(self) -> None:
+        self.fields = []
+        self.accesses = []
+        self.unresolved = 0
+        self.gaps = []
+
+
+def _assignment(tokens: Tokens, position: int) -> int:
+    """1 for plain assignment, 2 for augmented assignment, 0 otherwise."""
+    text: str = tokens.at(position)
+    if text == "=" and tokens.at(position + 1) != "=" and tokens.at(position - 1) not in ["=", "!", "<", ">", ":"]:
+        return 1
+    if text in ["+", "-", "*", "/", "%", "&", "|", "^", "<", ">"]:
+        if text not in ["<", ">"] and tokens.at(position + 1) == "=":
+            return 2
+        if tokens.at(position + 1) == text and tokens.at(position + 2) == "=":
+            return 2
+    return 0
+
+
+def _imports(source: SourceFile) -> set[str]:
+    names: set[str] = set()
+    active: bool = False
+    tokens: Tokens = source.tokens
+    for index in range(tokens.count):
+        if tokens.bol[index]:
+            active = tokens.at(index) == "from" or tokens.at(index) == "import"
+        if active and tokens.is_word(index):
+            names.add(tokens.at(index))
+    return names
+
+
+def _parameters(source: SourceFile, unit: Unit) -> dict[str, str]:
+    tokens: Tokens = source.tokens
+    found: dict[str, str] = {}
+    opening: int = unit.low
+    while opening < unit.high and tokens.at(opening) != "(":
+        opening += 1
+    if opening >= unit.high:
+        return found
+    closing: int = source.partner[opening]
+    if closing <= opening:
+        return found
+    position: int = opening + 1
+    count: int = 0
+    while position < closing:
+        end: int = position
+        while end < closing and tokens.at(end) != ",":
+            if tokens.at(end) in ["(", "[", "{"] and source.partner[end] > end:
+                end = source.partner[end]
+            end += 1
+        name: str = tokens.at(position)
+        if tokens.is_word(position):
+            type_name: str = "?" if tokens.at(position + 1) == ":" else ""
+            if end == position + 3 and tokens.at(position + 1) == ":" and tokens.is_word(position + 2):
+                type_name = tokens.at(position + 2)
+            if name in found:
+                found[name] = ""
+            else:
+                found[name] = type_name
+        count += 1
+        if count > 32:
+            # Empty names cannot be parameters: this sentinel reports a capped
+            # declaration to the caller without scanning its remaining sites.
+            return {"": "parameter-budget"}
+        position = end + 1
+    return found
+
+
+def _rebound(project: CallProject, source: SourceFile, number: int, params: dict[str, str]) -> set[str]:
+    """Reject a parameter throughout its scope after any binding."""
+    bad: set[str] = set()
+    unit: Unit = project.units[number]
+    tokens: Tokens = source.tokens
+    line_start: int = unit.low
+    assignment: int = -1
+    opening: int = unit.low
+    while opening < unit.high and tokens.at(opening) != "(":
+        opening += 1
+    header_end: int = source.partner[opening] if opening < unit.high else unit.low
+    for index in range(unit.low, unit.high):
+        if tokens.bol[index] or tokens.at(index - 1) == ";":
+            line_start = index
+            assignment = -1
+            end: int = index
+            while end < unit.high and (end == index or not tokens.bol[end]) and tokens.at(end) != ";":
+                if source.owner[end] == number and _assignment(tokens, end) > 0:
+                    assignment = end
+                    break
+                end += 1
+        if source.owner[index] != number:
+            continue
+        name: str = tokens.at(index)
+        if name not in params or tokens.at(index - 1) == ".":
+            continue
+        if index <= header_end:
+            continue
+        if tokens.at(index + 1) == ".":
+            # A field inside an unsupported assignment target, such as
+            # `(f.job, x) = value`, is not a read. Use the statement's already
+            # computed assignment position; do not rescan for each access.
+            if assignment > index and _assignment(tokens, index + 3) == 0:
+                bad.add(name)
+            continue
+        if assignment > index:
+            bad.add(name)
+        if tokens.at(index + 1) == ":" or tokens.at(index - 1) in ["for", "as", "del", "import"]:
+            bad.add(name)
+        if tokens.at(line_start) == "for":
+            end = line_start
+            while end < index and tokens.at(end) != "in":
+                end += 1
+            if end == index:
+                bad.add(name)
+    for child_index in range(source.first, source.first + source.count):
+        child: Unit = project.units[child_index]
+        if child.symbol.parent == unit.symbol.qualified and child.symbol.name in params:
+            bad.add(child.symbol.name)
+    return bad
+
+
+def analyze_state(project: CallProject) -> StateAnalysis:
+    """Limits per file: 131072 tokens, 4096 declarations, 8192 access records.
+    Also cap the sum of function spans and child-declaration scans at 1048576;
+    even deeply nested declarations cannot cause unbounded repeated traversal.
+    Count unsupported candidates, retaining only one bounded gap per affected file.
+    """
+    result: StateAnalysis = StateAnalysis()
+    for source in project.files:
+        if source.language != "tigr":
+            continue
+        before: int = result.unresolved
+        access_start: int = len(result.accesses)
+        tokens: Tokens = source.tokens
+        if tokens.count > 131072 or source.count > 4096:
+            result.unresolved += 1
+            result.gaps.append(source.path + ": typed state analysis budget exceeded")
+            continue
+        classes: dict[str, int] = {}
+        imported: set[str] = _imports(source)
+        for number in range(source.first, source.first + source.count):
+            unit: Unit = project.units[number]
+            if unit.symbol.kind == "class" and unit.symbol.parent == "":
+                name: str = unit.symbol.name
+                if name in classes or name in imported:
+                    classes[name] = -1
+                else:
+                    classes[name] = number
+        fields: dict[str, int] = {}
+        for index in range(tokens.count - 2):
+            owner: int = source.owner[index]
+            if owner < 0 or not tokens.bol[index] or not tokens.is_word(index) or tokens.at(index + 1) != ":":
+                continue
+            owner_unit: Unit = project.units[owner]
+            if owner_unit.symbol.name not in classes or classes[owner_unit.symbol.name] != owner:
+                continue
+            field_name: str = str(owner) + ":" + tokens.at(index)
+            if field_name in fields:
+                fields[field_name] = -1
+            else:
+                fields[field_name] = len(result.fields)
+                result.fields.append(StateField("state:" + owner_unit.symbol.id + "." + tokens.at(index), owner_unit.symbol.qualified + "." + tokens.at(index), source.path, tokens.line[index]))
+        work: int = 0
+        for number in range(source.first, source.first + source.count):
+            unit = project.units[number]
+            if not unit.function():
+                continue
+            work += (unit.high - unit.low) * 3 + source.count
+            if work > 1048576:
+                result.unresolved += 1
+                break
+            params: dict[str, str] = _parameters(source, unit)
+            if "" in params:
+                # One unresolved budget event per skipped declaration. The
+                # existing per-file gap below exposes it without site rescans.
+                result.unresolved += 1
+                continue
+            bad: set[str] = _rebound(project, source, number, params)
+            for index in range(unit.low, unit.high - 2):
+                if source.owner[index] != number or tokens.at(index) not in params or tokens.at(index + 1) != "." or not tokens.is_word(index + 2) or tokens.at(index - 1) == ".":
+                    continue
+                parameter: str = tokens.at(index)
+                type_name: str = params[parameter]
+                if type_name not in classes:
+                    if type_name != "" and type_name not in ["int", "float", "bool", "str", "bytes", "list", "dict", "set", "tuple"]:
+                        result.unresolved += 1
+                    continue
+                owner = classes[type_name]
+                field_name = str(owner) + ":" + tokens.at(index + 2)
+                if owner < 0 or parameter in bad or field_name not in fields or fields[field_name] < 0:
+                    result.unresolved += 1
+                    continue
+                if len(result.accesses) - access_start >= 8191:
+                    result.unresolved += 1
+                    break
+                mode: int = _assignment(tokens, index + 3)
+                if tokens.bol[index] and tokens.at(index + 3) in [",", ":"]:
+                    result.unresolved += 1
+                    continue
+                field: int = fields[field_name]
+                if mode != 1:
+                    result.accesses.append(StateAccess(field, number, index, tokens.line[index], False))
+                if mode > 0:
+                    result.accesses.append(StateAccess(field, number, index, tokens.line[index], True))
+        if result.unresolved > before:
+            result.gaps.append(source.path + ": " + str(result.unresolved - before) + " unsupported typed state candidates (ambiguous, rebound, missing field, syntax or budget)")
+    return result
