@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  DAOMAI_RELEASE: v0.2.71
+  DAOMAI_RELEASE: v0.2.75
 
 jobs:
   release:
@@ -40,9 +40,15 @@ jobs:
       - name: Get DaoMai
         shell: pwsh
         run: |
-          gh release download $env:DAOMAI_RELEASE --repo conkiubebong/Tigr --pattern '*-windows-x64-embeddable.zip' --dir "$env:RUNNER_TEMP/daomai"
-          Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP/daomai/*.zip")[0].FullName "$env:RUNNER_TEMP/daomai/x"
-          "DAOMAI=$env:RUNNER_TEMP/daomai/x/daomai.exe" >> $env:GITHUB_ENV
+          $folder = Join-Path $env:RUNNER_TEMP daomai
+          $name = "tigr-$env:DAOMAI_RELEASE-windows-x64-embeddable.zip"
+          gh release download $env:DAOMAI_RELEASE --repo conkiubebong/Tigr --pattern $name --pattern SHA256SUMS --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'DaoMai release download failed' }
+          $archive = Join-Path $folder $name
+          $line = Get-Content (Join-Path $folder SHA256SUMS) | Where-Object { $_.EndsWith($name) }
+          if (-not $line -or ($line -split '\s+')[0] -ine (Get-FileHash $archive).Hash) { throw "checksum mismatch: $name" }
+          Expand-Archive $archive "$folder/x"
+          "DAOMAI=$folder/x/daomai.exe" >> $env:GITHUB_ENV
       - name: Install the pinned modules
         shell: pwsh
         run: |

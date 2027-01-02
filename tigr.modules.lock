@@ -67,12 +67,6 @@ url = "https://github.com/conkiubebong/tigr_deflate/releases/download/v0.4.1/tig
 sha256 = "3931dd3f101ab43e7fad4a699bcda1ab42070fad274e72874f6f49e2119958ab"
 
 [[package]]
-name = "tigr_net"
-version = "v0.3.15"
-url = "https://github.com/conkiubebong/tigr_net/releases/download/v0.3.15/tigr_net-v0.3.15.zip"
-sha256 = "54f2c22e1c9caa61fc484fb7c1dcce9666e3209672d8eb582f797f0159ddaebf"
-
-[[package]]
 name = "tigr_websocket"
 version = "v0.6.13"
 url = "https://github.com/conkiubebong/tigr_websocket/releases/download/v0.6.13/tigr_websocket-v0.6.13.zip"
@@ -97,13 +91,19 @@ url = "https://github.com/conkiubebong/tigr_image/releases/download/v0.3.1/tigr_
 sha256 = "6537b97880554ea1cd5fcdbe808234c28b04c681dd967e92adc73af334478b47"
 
 [[package]]
-name = "tigr_daomaiui"
-version = "v0.4.16"
-url = "https://github.com/conkiubebong/tigr_daomaiui/releases/download/v0.4.16/tigr_daomaiui-v0.4.16.zip"
-sha256 = "a76d5a32d363f42eba3be31e97591c7a9a63108daa8df95790b6767244f2eaa7"
-
-[[package]]
 name = "tigr_base64"
 version = "v0.2.3"
 url = "https://github.com/conkiubebong/tigr_base64/releases/download/v0.2.3/tigr_base64-v0.2.3.zip"
 sha256 = "16311bf9b220fb3c19f887fe5231a28f59259854b92d56a60a509eb2dab8a873"
+
+[[package]]
+name = "tigr_net"
+version = "v0.3.17"
+url = "https://api.github.com/repos/conkiubebong/tigr_net/releases/assets/989578745"
+sha256 = "74be696407b98796d88b0a61b0c05717e58b47bc90b94263ae1cf0203b72908f"
+
+[[package]]
+name = "tigr_daomaiui"
+version = "v0.4.21"
+url = "https://api.github.com/repos/conkiubebong/tigr_daomaiui/releases/assets/987478293"
+sha256 = "cf68e2283f5f298fdba2530758620fcc2be53ed89fe72b5d98a8af1185a4f4e9"
