@@ -125,6 +125,28 @@ def link_relations() -> None:
     check("\"linkUnresolved\":" in graph_summary(graph), "links in the report")
 
 
+def route_handlers(root: str) -> None:
+    put(root, "main.rs", "fn list_metadata() {}\nfn save() {}\nfn routes() {\n Router::new().route(\"/items\", get(list_metadata).post(save)).nest(\"/v1\", nested());\n}\nfn nested() { Router::new().route(\"/items\", get(list_metadata)); }\nfn bad() { let save = dynamic; Router::new().route(\"/qualified\", get(other::list_metadata)).route(\"/closure\", get(|| list_metadata())).route(\"/dynamic\", get(make())).route(\"/shadowed\", post(save)).route(\"/method\", get(method)).route(\"/duplicate\", get(duplicate)).route(\"/imported\", get(imported)); }\nimpl Service { fn method() {} }\nfn duplicate() {}\nfn duplicate() {}\nuse other::imported;\nfn imported() {}\n")
+    graph: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    get: str = "endpoint:GET /items @main.rs"
+    post: str = "endpoint:POST /items @main.rs"
+    check(has(graph, get, "sym:main.rs::list_metadata", "HANDLED_BY", "static"), "GET handler symbol")
+    check(has(graph, post, "sym:main.rs::save", "HANDLED_BY", "static"), "binding in an unrelated function does not shadow route")
+    check(has(graph, "endpoint:GET /v1/items @main.rs", "sym:main.rs::list_metadata", "HANDLED_BY", "static"), "nested handler symbol")
+    for edge in graph.edges:
+        if edge.kind == "HANDLED_BY":
+            check(edge.source == get or edge.source == post or edge.source == "endpoint:GET /v1/items @main.rs", "no guessed handler edge: " + edge.source)
+    for node in graph.nodes:
+        if node.key == get:
+            check(node.line == 4 and '\"line\":4' in node_line(node), "endpoint declaration line")
+    put(root, "clean.rs", "fn list_metadata() {}\nfn save() {}\nfn routes() { Router::new().route(\"/items\", get(list_metadata).post(save)); }\n")
+    clean: ProjectGraph = build_graph(scan_project(root, ScanOptions()))
+    check(has(clean, "endpoint:GET /items @clean.rs", "sym:clean.rs::list_metadata", "HANDLED_BY", "static"), "GET selects list")
+    check(has(clean, "endpoint:POST /items @clean.rs", "sym:clean.rs::save", "HANDLED_BY", "static"), "POST selects save")
+    check(not has(clean, "endpoint:GET /items @clean.rs", "sym:clean.rs::save", "HANDLED_BY", "static"), "GET never selects POST handler")
+    check(has(clean, "endpoint:POST /items @clean.rs", "file:clean.rs", "SERVED_BY", "static"), "handler relation retains served by")
+
+
 def records() -> None:
     node: GraphNode = GraphNode("file:a \"b\"", "file", "a", "", "", "")
     check(node_line(node) == "{\"type\":\"node\",\"key\":\"file:a \\\"b\\\"\",\"kind\":\"file\",\"name\":\"a\"}", node_line(node))
@@ -257,6 +279,7 @@ def main(work: str) -> None:
             script_imports()
             link_relations()
         web_and_crates(work + "/web")
+        route_handlers(work + "/routes")
         manifest_classes(work + "/manifest")
         for round in range(20):
             languages_of_clike(work + "/clike" + str(round))

@@ -102,7 +102,7 @@ def build_graph_progress(inventory: ScanInventory, progress: Progress) -> Projec
         add_script_imports(graph, script_files, script_languages, script_configs, paths)
     if len(clike_files) > 0:
         add_clike_imports(graph, clike_files, clike_languages, pubspecs, paths)
-    add_link_edges(graph, inventory)
     add_manifest_edges(graph, inventory)
     add_call_edges(graph, inventory, progress)
+    add_link_edges(graph, inventory)
     return graph

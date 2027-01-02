@@ -25,9 +25,95 @@ def _protocol(path: str, handlers: list[str]) -> str:
     return "http"
 
 
-def _add(result: LinkResult, source: str, method: str, path: str, handlers: list[str], line: int, provenance: str) -> None:
+def _add(result: LinkResult, source: str, method: str, path: str, handlers: list[str], line: int, provenance: str, handler: str = "", handler_line: int = 0) -> None:
     if path.startswith("/"):
-        result.add_endpoint(LinkEndpoint(method, path, _protocol(path, handlers), source, line, provenance))
+        result.add_endpoint(LinkEndpoint(method, path, _protocol(path, handlers), source, line, provenance, handler, handler_line))
+
+
+def _rust_handlers(tokens: list[Token], tests: list[int]) -> dict[str, int]:
+    """Unique file-scope declarations; imports and duplicate names remain conservative."""
+    declarations: dict[str, int] = {}
+    blocked: set[str] = set()
+    seen: set[str] = set()
+    depth: int = 0
+    importing: bool = False
+    glob: bool = False
+    for number in range(len(tokens)):
+        if _inside(tests, number):
+            continue
+        token: Token = tokens[number]
+        if is_ident(tokens, number, "use"):
+            importing = True
+        if importing and is_punct(tokens, number, "*"):
+            glob = True
+        if is_punct(tokens, number, ";"):
+            importing = False
+        if token.kind == IDENT and (importing or (depth == 0 and (is_ident(tokens, number - 1, "const") or is_ident(tokens, number - 1, "static")))):
+            blocked.add(token.text)
+        if is_ident(tokens, number, "fn") and number + 1 < len(tokens) and tokens[number + 1].kind == IDENT:
+            name: str = tokens[number + 1].text
+            if name in seen or depth != 0:
+                blocked.add(name)
+            seen.add(name)
+            if depth == 0:
+                declarations[name] = token.line
+        if is_punct(tokens, number, "{"):
+            depth += 1
+        elif is_punct(tokens, number, "}"):
+            depth -= 1
+    safe: dict[str, int] = {}
+    for name in declarations:
+        if name not in blocked and not glob:
+            safe[name] = declarations[name]
+    return safe
+
+
+def _rust_shadowed(tokens: list[Token], name: str, site: int) -> bool:
+    """Inspect only lexical scopes containing the route, skipping completed function bodies.
+
+    Parameters and preceding bindings in an enclosing scope can hide a file function.
+    This uses the existing token stream; it never reads or parses the source again."""
+    number: int = 0
+    while number < site:
+        if is_ident(tokens, number, "fn"):
+            body: int = number + 1
+            while body < len(tokens) and not is_punct(tokens, body, "{") and not is_punct(tokens, body, ";"):
+                body += 1
+            if is_punct(tokens, body, "{") and closing(tokens, body) < site:
+                number = closing(tokens, body) + 1
+                continue
+            for parameter in range(number + 2, min(body, site)):
+                if is_ident(tokens, parameter, name):
+                    return True
+        if is_ident(tokens, number, "let") or is_ident(tokens, number, "for"):
+            pattern: int = number + 1
+            while pattern < site and not is_punct(tokens, pattern, "=") and not is_ident(tokens, pattern, "in") and not is_punct(tokens, pattern, ";"):
+                if is_ident(tokens, pattern, name):
+                    return True
+                pattern += 1
+        if is_punct(tokens, number, "|"):
+            end: int = number + 1
+            while end < site and not is_punct(tokens, end, "|") and not is_punct(tokens, end, ";"):
+                end += 1
+            if is_punct(tokens, end, "|"):
+                if is_punct(tokens, end + 1, "{") and closing(tokens, end + 1) < site:
+                    number = closing(tokens, end + 1) + 1
+                    continue
+                for parameter in range(number + 1, end):
+                    if is_ident(tokens, parameter, name):
+                        return True
+                number = end
+        if is_punct(tokens, number, "=>"):
+            pattern = number - 1
+            while pattern >= 0 and not is_punct(tokens, pattern, "{") and not is_punct(tokens, pattern, "=>"):
+                if is_ident(tokens, pattern, name):
+                    return True
+                pattern -= 1
+        if is_punct(tokens, number, "{") and closing(tokens, number) < site:
+            number = closing(tokens, number) + 1
+            continue
+        number += 1
+    return False
 
 
 def _test_ranges(tokens: list[Token]) -> list[int]:
@@ -66,6 +152,7 @@ def _nest_prefixes(tokens: list[Token]) -> dict[str, str]:
 
 def rust_routes(result: LinkResult, source: str, tokens: list[Token]) -> None:
     tests: list[int] = _test_ranges(tokens)
+    functions: dict[str, int] = _rust_handlers(tokens, tests)
     nests: dict[str, str] = _nest_prefixes(tokens)
     prefix: str = ""
     prefix_end: int = -1
@@ -85,22 +172,32 @@ def rust_routes(result: LinkResult, source: str, tokens: list[Token]) -> None:
             end: int = closing(tokens, number + 1)
             path: str = prefix + tokens[number + 2].text
             provenance: str = "static" if prefix == "" else "inferred"
-            methods: list[str] = []
-            handlers: list[str] = []
+            found: bool = False
+            cursor: int = number + 4
             for inner in range(number + 3, end):
-                if tokens[inner].kind != IDENT:
+                if inner < cursor or tokens[inner].kind != IDENT:
                     continue
                 name: str = tokens[inner].text
                 verb: str = _verb(name)
                 if verb != "" and is_punct(tokens, inner + 1, "("):
-                    methods.append(verb)
+                    found = True
+                    cursor = closing(tokens, inner + 1) + 1
+                    handlers: list[str] = []
+                    handler: str = ""
+                    handler_line: int = 0
                     last: int = argument_end(tokens, inner + 2) - 1
                     if last > inner and tokens[last].kind == IDENT:
                         handlers.append(tokens[last].text)
-            if len(methods) == 0:
-                methods.append("*")
-            for method in methods:
-                _add(result, source, method, path, handlers, token.line, provenance)
+                    if cursor == inner + 4 and tokens[inner + 2].kind == IDENT:
+                        if tokens[inner + 2].text in functions and not _rust_shadowed(tokens, tokens[inner + 2].text, number):
+                            handler = tokens[inner + 2].text
+                            handler_line = functions[handler]
+                    if handler == "":
+                        result.add_unresolved(source, token.line, verb + " " + path, "handler is not a unique same-file function")
+                    _add(result, source, verb, path, handlers, token.line, provenance, handler, handler_line)
+            if not found:
+                none: list[str] = []
+                _add(result, source, "*", path, none, token.line, provenance)
         elif is_punct(tokens, number, "#") and is_punct(tokens, number + 1, "["):
             cursor: int = number + 2
             while is_punct(tokens, cursor + 1, "::"):

@@ -123,7 +123,35 @@ def kotlin() -> None:
     check(bound == "8/8" and len(result.edges) == 3, "JNI counts " + bound + " " + str(len(result.edges)))
 
 
+def rust_handlers() -> None:
+    project: LinkProject = LinkProject()
+    project.add_text("main.rs", "fn list_metadata() {}\nfn save() {}\nfn ws_stream() {}\nfn routes() { Router::new().route(\"/items\", get(list_metadata).post(save)).route(\"/stream\", get(ws_stream).post(save)).nest(\"/v1\", nested()); }\nfn nested() { Router::new().route(\"/items\", get(list_metadata)); }\n")
+    result: LinkResult = analyze_links(project)
+    check(len(result.endpoints) == 5 and len(result.unresolved) == 0, "method-specific route extraction")
+    for endpoint in result.endpoints:
+        if endpoint.method == "POST":
+            check(endpoint.handler == "save" and endpoint.handler_line == 2 and endpoint.protocol == "http", "POST retains its own handler and protocol")
+        elif endpoint.path == "/stream":
+            check(endpoint.handler == "ws_stream" and endpoint.protocol == "ws", "GET WebSocket handler")
+        else:
+            check(endpoint.handler == "list_metadata" and endpoint.handler_line == 1, "GET handler including nest prefix")
+
+
+def rust_shadow_scopes() -> None:
+    project: LinkProject = LinkProject()
+    project.add_text("scopes.rs", "fn run() {}\nfn unrelated() { let run = dynamic; }\nfn routes() { { let run = dynamic; } Router::new().route(\"/run\", get(run)); }\nfn local() { let run = dynamic; Router::new().route(\"/local\", get(run)); }\nfn parameter(run: Handler) { Router::new().route(\"/parameter\", get(run)); }\nfn closure() { let make = |run| { Router::new().route(\"/closure\", get(run)) }; }\n")
+    result: LinkResult = analyze_links(project)
+    check(len(result.endpoints) == 4, "shadow scope routes extracted")
+    for endpoint in result.endpoints:
+        if endpoint.path == "/run":
+            check(endpoint.handler == "run" and endpoint.handler_line == 1, "unrelated function and completed block bindings do not shadow run")
+        else:
+            check(endpoint.handler == "", "in-scope local, parameter and closure bindings stay unresolved")
+
+
 def main() -> None:
+    rust_handlers()
+    rust_shadow_scopes()
     kotlin()
     inventory: ScanInventory = scan_project(sys.argv[1], ScanOptions())
     errors: list[str] = []

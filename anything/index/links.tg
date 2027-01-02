@@ -11,10 +11,10 @@ from anything.index.model import GraphNode, ProjectGraph
 from anything.scan.model import ScanInventory
 
 
-def _endpoint_node(graph: ProjectGraph, key: str, path: str, protocol: str, provenance: str) -> str:
+def _endpoint_node(graph: ProjectGraph, key: str, path: str, protocol: str, provenance: str, line: int = 0) -> str:
     """One node per route and declaring file."""
     identity: str = "endpoint:" + key + " @" + path
-    graph.add_node(GraphNode(identity, "endpoint", key, path, "", protocol))
+    graph.add_node(GraphNode(identity, "endpoint", key, path, "", protocol, line))
     graph.add_edge(identity, "file:" + path, "SERVED_BY", provenance)
     return identity
 
@@ -33,9 +33,19 @@ def add_link_edges(graph: ProjectGraph, inventory: ScanInventory) -> None:
     graph.link_unresolved = len(result.unresolved)
     graph.ffi_declarations = result.ffi_declarations
     graph.ffi_bound = result.ffi_bound
+    symbols: dict[str, int] = {}
+    for symbol_node in graph.nodes:
+        if symbol_node.kind == "symbol":
+            symbols[symbol_node.key] = symbol_node.line
     declared: dict[str, str] = {}
     for endpoint in result.endpoints:
-        _endpoint_node(graph, endpoint.key, endpoint.source_path, endpoint.protocol, endpoint.provenance)
+        identity: str = _endpoint_node(graph, endpoint.key, endpoint.source_path, endpoint.protocol, endpoint.provenance, endpoint.line)
+        if endpoint.handler != "":
+            target: str = "sym:" + endpoint.source_path + "::" + endpoint.handler
+            if target in symbols and symbols[target] == endpoint.handler_line:
+                graph.add_edge(identity, target, "HANDLED_BY", "static")
+            else:
+                graph.link_unresolved += 1
         declared[endpoint.source_path + "\n" + endpoint.path] = endpoint.provenance
     for edge in result.edges:
         source: str = "file:" + edge.source_path
