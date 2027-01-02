@@ -12,6 +12,7 @@ description: Checklist port project/module Tigr và DaoMaiUI.
 - Không trộn fix compiler/module vào project.
 - Cây project: theo skill `tigr-repository-layout` của repo Tigr ("Application (project)"); không tạo `tigr.toml` hoặc `tigr.lock`.
 - Dự án có giao diện: chọn style bằng skill `tigr-ui-styles` trước khi dựng màn hình đầu tiên, rồi ghi style đã chọn vào README.
+- Chia việc cho nhiều agent/đoạn chat: phối hợp bằng skill [TigrMCP_AI](../TigrMCP_AI/SKILL.md) (claim file) cùng `tigr-anything port-plan next <root> --claim` (nhận gói port).
 
 ### Port chính xác (bắt buộc)
 

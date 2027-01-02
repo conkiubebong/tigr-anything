@@ -34,6 +34,7 @@ Deep imports moved from `anything.<file>` to this tree, for example `anything.pr
 | Component | What it provides in this checkout |
 | --- | --- |
 | Agent Skill | Instructions for planning, implementing and verifying a standalone Tigr port. See [the Skill](skills/tigr-anything/SKILL.md) and the [Web → DaoMaiUI guide](skills/framework-to-daomaiui/references/web-to-daomaiui.md). |
+| TigrMCP_AI Skill | How AI chats on one project coordinate through the TigrMCP_AI MCP server: claims, questions, standby and tasks. See [the Skill](skills/TigrMCP_AI/SKILL.md). |
 | Native CLI | Source analysis for Rust crates and Cargo workspaces, Go and Python, C and C++ include graphs, Python workload profiling, Go CPU profile collection and ranking, HTTP recording and replay with optional service launch, saved HTTP response comparison, CLI recording and replay, library suite verification, saved-recording comparison and CLI performance gates. See [the native workflow](#record-replay-and-gate-a-cli-port). |
 | Native MCP server | Stdio tools for compiler capability discovery, Rust, Go and Python source analysis, saved Python profile ranking, and comparison of saved CLI or library recordings. See [the tool list](#run-the-mcp-server-and-local-plugin). |
 | Codex plugin | Agent integration that registers the Skill and configures MCP. A portable toolkit ZIP also bundles the native CLI for direct use. See [the local plugin manifest](.codex-plugin/plugin.json). |
