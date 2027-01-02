@@ -12,6 +12,8 @@ def node_line(node: GraphNode) -> str:
         text += ",\"name\":" + json_string(node.name)
     if node.path != "":
         text += ",\"path\":" + json_string(node.path)
+    if node.line > 0:
+        text += ",\"line\":" + str(node.line)
     if node.hash != "":
         text += ",\"hash\":" + json_string(node.hash)
     if node.status != "":

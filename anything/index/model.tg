@@ -9,14 +9,16 @@ class GraphNode:
     path: str
     hash: str
     status: str
+    line: int
 
-    def __init__(self, key: str, kind: str, name: str, path: str, hash: str, status: str) -> None:
+    def __init__(self, key: str, kind: str, name: str, path: str, hash: str, status: str, line: int = 0) -> None:
         self.key = key
         self.kind = kind
         self.name = name
         self.path = path
         self.hash = hash
         self.status = status
+        self.line = line
 
 
 class GraphEdge:

@@ -99,6 +99,11 @@ Tigr programs call `anything.scan.engine.scan_project(root, options)` and receiv
 
 `build` writes the scan index, `graph.jsonl` and `graph.db` into `--state` and nothing else; `graph.db` is replaced. It prints `tigr-anything/graph-build@1`. `node`, `neighbors`, `find`, `path`, `impact`, `sccs`, `stats` and `export` (optionally after `query`) pass their arguments to `tigrgraph` with `--db`, and return its output and exit status. Another `tigrgraph` version or answer schema is refused with exit 2.
 
+Symbol records retain the parser's 1-based declaration `line` in JSONL and the
+database, alongside the relative source path. A zero/unknown line is omitted;
+it is never guessed from the symbol name. These anchors locate static source
+evidence and do not establish runtime execution or branch conditions.
+
 | Node key | Kind | Meaning |
 | --- | --- | --- |
 | `workspace` | `workspace` | the project root; `CONTAINS` every file |

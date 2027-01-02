@@ -75,6 +75,16 @@ def relations(graph: ProjectGraph) -> None:
     check(has(graph, "file:crate/src/two.rs", "sym:crate/src/two.rs::f", "CONTAINS", "static"), "file contains symbol")
     check(has(graph, "sym:crate/src/one.rs::g", "sym:crate/src/two.rs::f", "CALLS", "static"), "symbol calls symbol")
     check(kind_of(graph, "sym:pkg/b.py::g") == "symbol", "symbol node")
+    go_symbols: int = 0
+    for symbol_node in graph.nodes:
+        if symbol_node.path == "util/util.go" and symbol_node.kind == "symbol":
+            go_symbols += 1
+            check(symbol_node.line == 3, "Go symbol line retained")
+        if symbol_node.key == "sym:crate/src/one.rs::g":
+            check(symbol_node.line == 2 and '\"line\":2' in node_line(symbol_node), "symbol source line survives graph construction and JSONL")
+        if symbol_node.key == "sym:pkg/b.py::g":
+            check(symbol_node.line == 1, "Python symbol line retained")
+    check(go_symbols == 1, "Go source anchor check reached its declaration")
     for edge in graph.edges:
         check(edge.provenance != "verified", "nothing is verified")
         check(edge.source != "file:vendor/x.py" and edge.source != "file:app.tg", "vendor and unresolved have no imports")
@@ -118,6 +128,9 @@ def link_relations() -> None:
 def records() -> None:
     node: GraphNode = GraphNode("file:a \"b\"", "file", "a", "", "", "")
     check(node_line(node) == "{\"type\":\"node\",\"key\":\"file:a \\\"b\\\"\",\"kind\":\"file\",\"name\":\"a\"}", node_line(node))
+    check(node.line == 0, "unspecified source line remains unknown")
+    node.line = 7
+    check('\"line\":7' in node_line(node), "positive source line emitted")
     edge: GraphEdge = GraphEdge("a", "b", "IMPORTS", "static")
     check(edge_line(edge) == "{\"type\":\"edge\",\"source\":\"a\",\"target\":\"b\",\"kind\":\"IMPORTS\",\"provenance\":\"static\"}", edge_line(edge))
 

@@ -12,7 +12,7 @@ def add_call_edges(graph: ProjectGraph, inventory: ScanInventory, progress: Prog
     project: CallProject = graph_calls(graph.root.rstrip("/"), inventory, progress)
     for unit in project.units:
         key: str = "sym:" + unit.symbol.id
-        graph.add_node(GraphNode(key, "symbol", unit.symbol.qualified, unit.symbol.path, unit.symbol.body_hash, unit.symbol.kind))
+        graph.add_node(GraphNode(key, "symbol", unit.symbol.qualified, unit.symbol.path, unit.symbol.body_hash, unit.symbol.kind, unit.symbol.line))
         graph.add_edge("file:" + unit.symbol.path, key, "CONTAINS", "static")
     for unit in project.units:
         for position in range(len(unit.callees)):
