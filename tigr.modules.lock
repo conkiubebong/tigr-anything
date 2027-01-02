@@ -102,8 +102,9 @@ version = "v0.3.17"
 url = "https://api.github.com/repos/conkiubebong/tigr_net/releases/assets/989578745"
 sha256 = "74be696407b98796d88b0a61b0c05717e58b47bc90b94263ae1cf0203b72908f"
 
+
 [[package]]
 name = "tigr_daomaiui"
-version = "v0.4.21"
-url = "https://api.github.com/repos/conkiubebong/tigr_daomaiui/releases/assets/987478293"
-sha256 = "cf68e2283f5f298fdba2530758620fcc2be53ed89fe72b5d98a8af1185a4f4e9"
+version = "v0.4.22"
+url = "https://github.com/conkiubebong/tigr_daomaiui/releases/download/v0.4.22/tigr_daomaiui-v0.4.22.zip"
+sha256 = "1f1f73311c500fb9229bbe044d884268a1ae1314366125bb760ae0a8f9770529"

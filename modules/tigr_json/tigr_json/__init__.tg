@@ -347,23 +347,28 @@ def parse_object(source: str, max_bytes: int = 1048576, max_depth: int = 32) -> 
     return result
 
 
-def _array_values(source: str, start: int, max_depth: int) -> tuple[list[str], int]:
-    values: list[str] = []
+def _array_values(source: str, start: int, max_depth: int, result: JsonArray) -> int:
+    """Append array tokens directly to the result and return the parse error code.
+
+    The compiler's current ownership model cannot safely represent a list inside a
+    tuple return value. Mutating the caller-owned result also avoids moving a list
+    field out of a temporary parser record.
+    """
     index: int = _skip_space(source, start)
     if index < len(source) and source[index] == "]":
-        return values, 0 if _skip_space(source, index + 1) == len(source) else 6
+        return 0 if _skip_space(source, index + 1) == len(source) else 6
     while index < len(source):
         value_end: int = _scan_value(source, index, 1, max_depth)
         if value_end < 0:
-            return values, 3
-        values.append(source[index:value_end])
+            return 3
+        result.values.append(source[index:value_end])
         index = _skip_space(source, value_end)
         if index < len(source) and source[index] == "]":
-            return values, 0 if _skip_space(source, index + 1) == len(source) else 6
+            return 0 if _skip_space(source, index + 1) == len(source) else 6
         if index >= len(source) or source[index] != ",":
-            return values, 4
+            return 4
         index = _skip_space(source, index + 1)
-    return values, 5
+    return 5
 
 
 def parse_array(source: str, max_bytes: int = 1048576, max_depth: int = 32) -> JsonArray:
@@ -376,7 +381,6 @@ def parse_array(source: str, max_bytes: int = 1048576, max_depth: int = 32) -> J
     if index >= len(source) or source[index] != "[":
         result.error_code = 2
         return result
-    values: tuple[list[str], int] = _array_values(source, index + 1, max_depth)
-    result.values = values[0]
-    result.error_code = values[1]
+    error_code: int = _array_values(source, index + 1, max_depth, result)
+    result.error_code = error_code
     return result
